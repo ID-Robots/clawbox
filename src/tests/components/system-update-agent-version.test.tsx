@@ -156,6 +156,28 @@ describe("SystemUpdateApp — the agent version the box actually runs", () => {
     expect(block.getByText("Hermes")).toBeTruthy();
   });
 
+  it("says a newer OpenClaw was kept, with both versions, and not as an error (TASK-4205)", async () => {
+    const block = await openUpdateScreen({
+      ...payloads.dual,
+      openclaw: { current: "OpenClaw 2026.9.9 (3e72c03)", target: null, updateAvailable: false },
+      openclawKept: { installed: "2026.9.9", tested: "2026.8.1" },
+    });
+
+    const note = block.getByTestId("openclaw-kept");
+    expect(note.textContent).toContain("Your newer OpenClaw is kept");
+    expect(note.textContent).toContain("This box runs OpenClaw 2026.9.9, newer than 2026.8.1, the version ClawBox tested.");
+    expect(note.textContent).toContain("Some things may not work.");
+    expect(note.getAttribute("role")).not.toBe("alert");
+    // It is not at ClawBox's pin; the Hermes beside it is.
+    expect(block.getAllByText("Pinned by ClawBox — updated with it")).toHaveLength(1);
+  });
+
+  it("says nothing of the kind for an equal or older core", async () => {
+    const block = await openUpdateScreen(payloads.dual);
+
+    expect(block.queryByTestId("openclaw-kept")).toBeNull();
+  });
+
   it("renders an OpenClaw row for a body with no edition field at all", async () => {
     // Defensive, not a supported server shape: the response is cast rather than
     // validated, so the component still has to draw something.

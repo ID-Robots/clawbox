@@ -800,6 +800,30 @@ exit {code}
         self.assertIn('OpenClaw 2026.9.1 installed; configuration accepted',result.stdout)
         self.assertFalse((root/'guard').exists())
 
+    def test_core_newer_than_the_pin_is_kept(self):
+        """TASK-4205: never replaced by the older pin, unless the owner chose "Back up and update anyway" to it."""
+        root,worker,_=self.core_fixture()
+        (root/'mirror/config/openclaw-target.txt').write_text('2026.7.1\n')
+        result=self.run_worker(worker,'openclaw_install')
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertIn('OpenClaw 2026.8.1 on this desktop is newer than 2026.7.1, the version ClawBox tested: it is kept',result.stdout)
+        self.assertEqual(self.core_version(root/'lib/node_modules/openclaw'),'2026.8.1')
+        self.assertEqual(self.recovery_points(root),[])
+        self.assertNotIn('npm-install',(root/'events').read_text().splitlines())
+        # Only a standing authorization, as harness_downgrade_guard reads it: this
+        # file's version, this pin, and not older than 12 hours.
+        fresh={'version':1,'openclaw':'2026.7.1','authorizedAtEpoch':time.time()-60}
+        for name,change,core in [('expired',{'authorizedAtEpoch':time.time()-13*3600},'2026.8.1'),
+                                 ('undated',{'authorizedAtEpoch':None},'2026.8.1'),
+                                 ('another version',{'version':2},'2026.8.1'),
+                                 ('another pin',{'openclaw':'2026.7.2'},'2026.8.1'),
+                                 ('fresh',{},'2026.7.1')]:
+            with self.subTest(name):
+                (root/'data/harness-downgrade.json').write_text(json.dumps({**fresh,**change},indent=2))
+                result=self.run_worker(worker,'openclaw_install')
+                self.assertEqual(result.returncode,0,result.stderr)
+                self.assertEqual(self.core_version(root/'lib/node_modules/openclaw'),core)
+
     def record_fixture(self,root,status=None):
         """The mirror's record helper, and the ledger `openclaw update status` answers (TASK-2902)."""
         (root/'mirror/config/openclaw-target.txt').write_text('2026.9.1\n')

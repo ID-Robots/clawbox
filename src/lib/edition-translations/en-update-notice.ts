@@ -38,4 +38,6 @@ export const updateNoticeEn: Record<string, string> = {
   "updateNotice.alreadyUpdating": "An update is already running on this box.",
   "updateNotice.waitingOnAnother": "The box is already waiting for you to confirm something else, or you just declined. Try again in a minute.",
   "updateNotice.busy": "Agents are working right now ({count} active), and the update would stop them mid-task. Tap Update again when they finish, or use Update anyway in Settings → Updates.",
+  "updateNotice.openclawKeptTitle": "Your newer OpenClaw is kept",
+  "updateNotice.openclawKept": "This box runs OpenClaw {installed}, newer than {tested}, the version ClawBox tested. Updates keep it and install everything else. Some things may not work.",
 };

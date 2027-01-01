@@ -7392,6 +7392,8 @@ const table: Record<string, string> = {
   "updateNotice.openButton": "打开 ClawBox",
   "updateNotice.openLink": "打开 ClawBox：{url}",
   "updateNotice.openSettings": "要安装，请在 ClawBox 桌面上打开 设置 → 更新。",
+  "updateNotice.openclawKept": "这台盒子运行的是 OpenClaw {installed}，比 ClawBox 测试过的 {tested} 更新。更新会保留它，并安装其他所有内容。部分功能可能无法使用。",
+  "updateNotice.openclawKeptTitle": "保留你较新的 OpenClaw",
   "updateNotice.ownerOnly": "只有这台 ClawBox 的所有者才能这样做。",
   "updateNotice.privateOnly": "请在你与这个机器人的私聊中发送 /update，而不是在群组里。",
   "updateNotice.saveFailed": "无法保存此设置，请重试。",

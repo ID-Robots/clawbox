@@ -27,16 +27,19 @@ const NO_SKIP: OpenclawUpdateSkip = { skip: false, version: null };
 
 /**
  * The version in `openclaw --version`'s banner, `OpenClaw X.Y.Z (hash)`: field
- * 2 of its first line, as install-x64.sh reads it with `awk '{print $2}'`. It
- * must be preceded by the product's own name and be a version. Anything else
- * (an error message, a bare number, a banner of another shape) answers null.
+ * 2 of the first line that is that banner, wherever it stands, as install.sh and
+ * install-x64.sh read it. The core may print a note before or after it. A line
+ * is the banner only when the product's own name comes first and a version
+ * second. With no such line (an error message, a bare number, a version another
+ * line names, a banner of another shape) the answer is null.
  */
 export function installedOpenclawVersion(banner: string | null | undefined): string | null {
   if (typeof banner !== "string") return null;
-  const firstLine = banner.split(/\r?\n/).find((line) => line.trim() !== "") ?? "";
-  const [product, version] = firstLine.trim().split(/\s+/);
-  if (product?.toLowerCase() !== "openclaw" || !version) return null;
-  return OPENCLAW_VERSION.test(version) ? version : null;
+  for (const line of banner.split(/\r?\n/)) {
+    const [product, version] = line.trim().split(/\s+/);
+    if (product?.toLowerCase() === "openclaw" && version && OPENCLAW_VERSION.test(version)) return version;
+  }
+  return null;
 }
 
 /** The pin's first token (the file may carry text after it), or null when it is not a version. */

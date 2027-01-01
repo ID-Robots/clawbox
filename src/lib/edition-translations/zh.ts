@@ -2638,6 +2638,8 @@ export const zh: Record<string, string> = {
   "updateNotice.alreadyUpdating": "这台盒子已经在更新了。",
   "updateNotice.waitingOnAnother": "盒子已经在等你确认另一件事，或者你刚刚拒绝了。请一分钟后再试。",
   "updateNotice.busy": "智能体正在工作（{count} 个进行中），更新会在任务中途停止它们。请等它们完成后再点按“更新”，或在 设置 → 更新 中使用“仍然更新”。",
+  "updateNotice.openclawKeptTitle": "保留你较新的 OpenClaw",
+  "updateNotice.openclawKept": "这台盒子运行的是 OpenClaw {installed}，比 ClawBox 测试过的 {tested} 更新。更新会保留它，并安装其他所有内容。部分功能可能无法使用。",
 
   // === External engine (TASK-2376) ===
   "localModels.external.title": "外部引擎",

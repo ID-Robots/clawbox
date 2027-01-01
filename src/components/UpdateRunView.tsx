@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { Button, Note, Row, useInKit } from "@/components/kit";
+import { Button, Note, Pad, Row, useInKit } from "@/components/kit";
 import { useTr } from "@/lib/i18n-floor";
 import {
   describeUpdateFailure,
@@ -64,6 +64,8 @@ export interface ComponentVersion {
 export interface VersionInfo {
   clawbox: ComponentVersion & { current: string };
   openclaw: ComponentVersion;
+  /** Only where the installed OpenClaw is newer than the one ClawBox tested, and kept. */
+  openclawKept?: { installed: string; tested: string };
   // Both optional: a device that has not been updated yet still answers
   // /update/versions with the old two-key shape, and the Hermes block is
   // present only on the SKUs that ship Hermes.
@@ -846,14 +848,21 @@ export function useUpdateRun({ hold = false, onCompleted }: { hold?: boolean; on
 export function AgentVersions({ versions }: { versions: VersionInfo }) {
   const tr = useTr();
   const pinnedNote = tr("update.pinnedByClawbox", "Pinned by ClawBox — updated with it");
-  const rows: { name: string; version: string | null; note: string }[] = [];
+  const rows: { name: string; version: string | null; note?: string }[] = [];
+  const kept = versions.openclawKept;
   if (shipsOpenclaw(versions)) {
     rows.push({
       name: "OpenClaw",
       version: cleanVersion(versions.openclaw.current) || versions.openclaw.current,
-      note: pinnedNote,
+      note: kept ? undefined : pinnedNote,
     });
   }
+  const keptTitle = tr("updateNotice.openclawKeptTitle", "Your newer OpenClaw is kept");
+  const keptBody = kept && tr(
+    "updateNotice.openclawKept",
+    "This box runs OpenClaw {installed}, newer than {tested}, the version ClawBox tested. Updates keep it and install everything else. Some things may not work.",
+    kept,
+  );
   if (versions.hermes) {
     rows.push({
       name: "Hermes",
@@ -863,7 +872,14 @@ export function AgentVersions({ versions }: { versions: VersionInfo }) {
   }
   const inKit = useInKit();
   if (!rows.length) return null;
-  if (inKit) return <div className="set-rows" data-testid="agent-versions">{rows.map((row) => <Row key={row.name} label={row.name} help={row.note} value={row.version || "—"} />)}</div>;
+  if (inKit) {
+    return (
+      <>
+        <div className="set-rows" data-testid="agent-versions">{rows.map((row) => <Row key={row.name} label={row.name} help={row.note} value={row.version || "—"} />)}</div>
+        {keptBody && <Pad><Note tone="warn" live={false} testId="openclaw-kept" title={keptTitle}>{keptBody}</Note></Pad>}
+      </>
+    );
+  }
 
   return (
     <div className={CARD} data-testid="agent-versions">
@@ -874,7 +890,7 @@ export function AgentVersions({ versions }: { versions: VersionInfo }) {
           <div key={row.name} className="flex items-baseline justify-between gap-3 text-xs">
             <div className="min-w-0">
               <div className="text-sm text-gray-100">{row.name}</div>
-              <div className="text-[11px] text-[var(--text-muted)]">{row.note}</div>
+              {row.note && <div className="text-[11px] text-[var(--text-muted)]">{row.note}</div>}
             </div>
             {/* "—", not "not installed": a null version here means the probe
                 failed, never that the harness is absent. The payload only
@@ -886,6 +902,12 @@ export function AgentVersions({ versions }: { versions: VersionInfo }) {
           </div>
         ))}
       </div>
+      {keptBody && (
+        <div data-testid="openclaw-kept" className="mt-3 rounded-md border border-amber-500/20 bg-amber-500/10 px-3 py-2 text-xs text-amber-100">
+          <p className="m-0 font-semibold">{keptTitle}</p>
+          <p className="m-0 mt-1">{keptBody}</p>
+        </div>
+      )}
     </div>
   );
 }

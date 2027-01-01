@@ -5249,6 +5249,36 @@ describe("updater", () => {
       expect(skippedLines()).toHaveLength(0);
     });
 
+    it("x64 install: keeps a core newer than the pin, and runs the rest (TASK-4205)", async () => {
+      await runX64Update("OpenClaw 2099.1.1 (3f2a1bc)\n");
+      const calls = commands();
+      expect(calls.some(rootStep("openclaw_install"))).toBe(false);
+      expect(calls.some((call) => call.includes(`@${PINNED_CORE}`))).toBe(false);
+      expect(updater.getUpdateState().steps.filter((s) => s.status === "failed")).toEqual([]);
+      for (const step of ["openclaw_patch", "gateway_setup"]) expect(calls.some(rootStep(step)), step).toBe(true);
+    });
+
+    it("says once, at the end of the run, that the newer core was kept — and nothing at the pin (TASK-4205)", async () => {
+      const notifyOpenclawKept = vi.fn(async () => {});
+      vi.doMock("@/lib/update-notice", () => ({ notifyOpenclawKept }));
+      try {
+        mockX64Install.mockReturnValue(true);
+        for (const core of [PINNED_CORE, "2099.1.1"]) {
+          setupExecFileMock({
+            "openclaw --version": { stdout: `OpenClaw ${core} (3f2a1bc)\n`, stderr: "" },
+            ping: { stdout: "", stderr: "" },
+            systemctl: { stdout: "", stderr: "" },
+          });
+          updater.resetUpdateState();
+          expect(updater.startOpenclawUpdate().started).toBe(true);
+          await vi.waitFor(() => expect(updater.getUpdateState().phase).toBe("completed"));
+        }
+        expect(notifyOpenclawKept.mock.calls).toEqual([["2099.1.1", PINNED_CORE]]);
+      } finally {
+        vi.doUnmock("@/lib/update-notice");
+      }
+    });
+
     it("x64 install: runs the step when the version cannot be read", async () => {
       await runX64Update("");
       expect(commands().some(rootStep("openclaw_install"))).toBe(true);
@@ -8706,6 +8736,7 @@ describe("OpenClaw update scope: offered exactly where the full update installs 
 
   afterEach(() => {
     delete process.env.CLAWBOX_EDITION;
+    vi.unstubAllEnvs();
   });
 
   /** The step list a full update would run, and what the desktop is told, on one box. */
@@ -8734,6 +8765,41 @@ describe("OpenClaw update scope: offered exactly where the full update installs 
     const { info } = await boxFor("dual");
 
     expect(info.openclaw).toEqual({ current: banner, target: null, updateAvailable: false });
+    // TASK-4205: and a newer one is said to be kept, over the version ClawBox tested.
+    expect(info.openclawKept).toEqual(installed === PIN ? undefined : { installed, tested: PIN });
+  });
+
+  it("says the newer core is kept when its version answer starts with a note", async () => {
+    setupExecFileMock({ openclaw: { stdout: "Config note: read only\nOpenClaw 2026.11.1 (aaaaaaa)", stderr: "" } });
+    expect((await boxFor("openclaw")).info.openclawKept).toEqual({ installed: "2026.11.1", tested: PIN });
+  });
+
+  it.each([STALE, "2026.11.1-beta.1", "nightly"])("says nothing is kept over a core not provably newer (%s)", async (installed) => {
+    setupExecFileMock({ openclaw: { stdout: `OpenClaw ${installed} (aaaaaaa)`, stderr: "" } });
+    expect((await boxFor("openclaw")).info).not.toHaveProperty("openclawKept");
+  });
+
+  it.each([
+    ["has caught up with the core", "2026.11.1", "", undefined],
+    ["is still behind it", "2026.10.20", "", { installed: "2026.11.1", tested: "2026.10.20" }],
+    // OPENCLAW_PIN_VERSION is what the update would install, whatever the branch pins.
+    ["is behind it, but the pin override is the core", "2026.10.20", "2026.11.1", undefined],
+    ["is behind it, but the pin override is ahead", "2026.10.20", "2026.12.1", undefined],
+    ["is ahead of it, but the pin override is behind", "2026.12.1", "2026.10.20", { installed: "2026.11.1", tested: "2026.10.20" }],
+  ])("judges the core by the pin of the update that waits, when that one %s", async (_what, waiting, envPin, kept) => {
+    vi.stubEnv("OPENCLAW_PIN_VERSION", envPin);
+    const base = mockReadFile.getMockImplementation()!;
+    mockReadFile.mockImplementation(async (file, ...rest) => (String(file).endsWith("/.update-branch") ? "beta\n" : base(file, ...rest)) as never);
+    setupExecMock({
+      "rev-parse HEAD": { stdout: `${"1".repeat(40)}\n`, stderr: "" },
+      "rev-parse origin/beta": { stdout: `${"2".repeat(40)}\n`, stderr: "" },
+    });
+    setupExecFileMock({
+      // First: without an installed OpenClaw the command is a bare `openclaw`, which the other key contains.
+      "openclaw --version": { stdout: "OpenClaw 2026.11.1 (aaaaaaa)", stderr: "" },
+      ":config/openclaw-target.txt": { stdout: `${waiting}\n`, stderr: "" },
+    });
+    expect((await boxFor("openclaw")).info.openclawKept).toEqual(kept);
   });
 
   it("dual with OpenClaw active: Hermes is kept current too", async () => {

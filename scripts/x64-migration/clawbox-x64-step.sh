@@ -173,6 +173,20 @@ installed_openclaw_version() {
   as_owner "$NODE_DIR/node" -p "require('$NPM_PREFIX/lib/node_modules/openclaw/package.json').version" 2>/dev/null || true
 }
 
+# Is core $1 kept over $2, the pin? It is when provably newer, as install.sh's
+# openclaw_newer_core_kept keeps it (plain releases only), unless the owner chose
+# "Back up and update anyway" to exactly this pin within the last 12 hours
+# (data/harness-downgrade.json, read as install.sh's harness_downgrade_guard does).
+openclaw_core_kept_over() {
+  local release='^[0-9]+(\.[0-9]+)*(-[0-9]+)?$'
+  [[ "$1" =~ $release && "$2" =~ $release ]] && [ "$1" != "$2" ] \
+    && [ "$(printf '%s\n' "$2" "$1" | sort -V | tail -n 1)" = "$1" ] \
+    && ! as_owner /usr/bin/python3 -I -c 'import json, sys, time
+auth = json.load(open(sys.argv[1]))
+fresh = auth.get("version") == 1 and 0 <= time.time() - float(auth.get("authorizedAtEpoch")) <= 12 * 3600
+sys.exit(0 if fresh and auth.get("openclaw") == sys.argv[2] else 1)' "$PROJECT_DIR/data/harness-downgrade.json" "$2" 2>/dev/null
+}
+
 # A replacement cut short between its two renames leaves the live tree gone and
 # the old one set aside: put it back before the core is probed, so a parked
 # core is never mistaken for an absent one. A retained previous core beside a
@@ -766,6 +780,10 @@ update_openclaw() {
   restore_set_aside_links_everywhere || return 1
   settle_interrupted_core_replacement || return 1
   current=$(installed_openclaw_version)
+  if openclaw_core_kept_over "$current" "$target"; then
+    echo "OpenClaw $current on this desktop is newer than $target, the version ClawBox tested: it is kept, and some things may not work"
+    target=$current
+  fi
   if [ "$current" != "$target" ]; then
     replace_openclaw_core "${current:-none}" "$target" || return 1
   fi
@@ -800,7 +818,8 @@ openclaw_core_settled() {
   local target current marker
   target=$(head -n 1 "$MIRROR/config/openclaw-target.txt" 2>/dev/null) || return 1
   current=$(installed_openclaw_version)
-  [ -n "$current" ] && [ "$current" = "$target" ] || return 1
+  [ -n "$current" ] || return 1
+  [ "$current" = "$target" ] || openclaw_core_kept_over "$current" "$target" || return 1
   marker=$(core_replacement_marker)
   if [ -e "$marker" ] || [ -L "$marker" ]; then return 1; fi
   if [ -e "$NPM_PREFIX/.openclaw-stage" ]; then return 1; fi

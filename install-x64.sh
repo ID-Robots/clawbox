@@ -716,6 +716,18 @@ step_openclaw_setup() {
   step_openclaw_config
 }
 
+# The OpenClaw on this PC when it is provably newer than $1, printed: install.sh's
+# openclaw_newer_core_kept, for this installer.
+openclaw_newer_core_kept() {
+  local target="$1" installed release='^[0-9]+(\.[0-9]+)*(-[0-9]+)?$'
+  installed="$(as_user_runtime python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1])).get("version") or "")' \
+    "$NPM_PREFIX/lib/node_modules/openclaw/package.json" 2>/dev/null || true)"
+  [[ "$installed" =~ $release && "$target" =~ $release ]] || return 1
+  [ "$installed" != "$target" ] || return 1
+  [ "$(printf '%s\n' "$target" "$installed" | sort -V | tail -n 1)" = "$installed" ] || return 1
+  printf '%s\n' "$installed"
+}
+
 step_openclaw_install() {
   local PIN_FILE="$PROJECT_DIR/config/openclaw-target.txt"
   local TARGET="${OPENCLAW_PIN_VERSION:-}"
@@ -736,17 +748,24 @@ step_openclaw_install() {
     fi
   fi
   TARGET="${TARGET:-$OPENCLAW_VERSION}"
+  # A core newer than the pin stays, as in install.sh.
+  local _oc_kept=""
+  if _oc_kept="$(openclaw_newer_core_kept "$TARGET")"; then
+    echo "  OpenClaw $_oc_kept on this PC is newer than $TARGET, the version ClawBox tested: it is kept, and some things may not work"
+    TARGET="$_oc_kept"
+  fi
   OPENCLAW_TARGET="$TARGET"
   export OPENCLAW_TARGET
   echo "  Pinned OpenClaw target: $TARGET"
   ensure_openclaw_node_engine
   if [ -x "$OPENCLAW_BIN" ]; then
     local INSTALLED INSTALLED_VER
-    # `openclaw --version` prints "OpenClaw X.Y.Z (hash)"; extract field 2 so
-    # we can compare exactly against the bare npm version. Literal "=" on the
-    # full string would always miss because of the prefix/hash.
+    # `openclaw --version` prints "OpenClaw X.Y.Z (hash)"; extract field 2 of
+    # that line, whatever is printed beside it, so we can compare exactly against
+    # the bare npm version. Literal "=" on the full string would always miss
+    # because of the prefix/hash.
     INSTALLED=$("$OPENCLAW_BIN" --version 2>/dev/null || echo "none")
-    INSTALLED_VER=$(echo "$INSTALLED" | awk '{print $2}')
+    INSTALLED_VER=$(echo "$INSTALLED" | awk '!v && $1 == "OpenClaw" && $2 ~ /^[0-9]/ {v = $2} END {print v}')
     echo "  Installed: $INSTALLED, Target: $TARGET"
     if [ "$INSTALLED_VER" = "$TARGET" ]; then
       echo "  OpenClaw core is already up to date"
@@ -773,7 +792,7 @@ export PATH="/opt/clawbox/node/bin:$HOME/.npm-global/bin:$HOME/.local/bin:$PATH"
 PATHEOF
     chown "$CLAWBOX_USER:$CLAWBOX_USER" "$BASHRC"
   fi
-  if openclaw_version_is_v2 "$TARGET"; then
+  if [ -z "$_oc_kept" ] && openclaw_version_is_v2 "$TARGET"; then
     echo "  Running OpenClaw 2 migrations..."
     local GATEWAY_WAS_ACTIVE=0
     if systemctl is-active --quiet "$GATEWAY_SERVICE" 2>/dev/null; then

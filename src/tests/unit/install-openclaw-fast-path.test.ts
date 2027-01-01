@@ -332,6 +332,7 @@ function program(box: Box, entry: string, lift: string[] = []): string {
     shellFunction("openclaw_refresh_marker_clear"),
     shellFunction("openclaw_refresh_marker_write"),
     shellFunction("clawbox_plugin_cli_cause"),
+    shellFunction("openclaw_newer_core_kept"),
     shellFunction("step_openclaw_install"),
     shellFunction("step_openclaw_install_fast"),
     "step_openclaw_patch() { event PATCH; }",
@@ -776,9 +777,10 @@ describe.skipIf(!hasPython3)("step_openclaw_install: the fast path", () => {
       // root-only file into a journal the account can read.
       const fast = run(makeBox());
       expectFastPath(fast);
-      expect(fast.events.filter((e) => e === "VERDICT_AS_CLAWBOX")).toHaveLength(2);
+      // The installed core's package.json, this record, the plugin list.
+      expect(fast.events.filter((e) => e === "VERDICT_AS_CLAWBOX")).toHaveLength(3);
       const stale = run(makeBox({ record: doctorRecord(TARGET, { doctor: { core: TARGET, verdict: "incomplete" } }) }), "step_openclaw_install_fast");
-      expect(stale.events.filter((e) => e === "VERDICT_AS_CLAWBOX")).toHaveLength(1);
+      expect(stale.events.filter((e) => e === "VERDICT_AS_CLAWBOX")).toHaveLength(2);
       expect(stale.events).not.toContain("PLUGINS_LIST");
     });
 
@@ -1274,6 +1276,68 @@ describe.skipIf(!hasPython3)("step_openclaw_install: the plugin refresh after do
     for (const name of ["canonical", "read_json", "manifest", "payload_root", "release"]) expect(def(step, name)).toBe(def(fast, name));
     const problems = /^PROBLEMS = .*$/m;
     expect(problems.exec(step)?.[0]).toBe(problems.exec(fast)?.[0]);
+  });
+});
+
+describe.skipIf(!hasPython3)("step_openclaw_install: a core newer than the pin is kept (TASK-4205)", () => {
+  const NEWER = "2026.10.9";
+  const KEPT = `OpenClaw ${NEWER} on this box is newer than ${TARGET}, the version ClawBox tested: it is kept`;
+  const coreVersion = (box: Box) =>
+    JSON.parse(readFileSync(path.join(box.dir, "npm-global/lib/node_modules/openclaw/package.json"), "utf8")).version;
+
+  it("installs no core and runs no doctor, and matches the plugins to the core it keeps", () => {
+    const box = makeBox({ core: NEWER });
+    const r = run(box);
+
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toContain(KEPT);
+    expect(r.events).not.toContain("NPM");
+    // Its databases are left alone: no migration, no record of one.
+    expect(r.events).not.toContain("DOCTOR");
+    expect(r.events.some((e) => e.startsWith("VERDICT "))).toBe(false);
+    expect(coreVersion(box)).toBe(NEWER);
+    expect(installs(r).length).toBeGreaterThan(0);
+    expect(installs(r).filter((spec) => spec.includes(TARGET))).toEqual([]);
+    expect(r.marker).toMatch(new RegExp(`^target=${NEWER.replace(/\./g, "\\.")}\\n`));
+  });
+
+  it("has nothing left to do once the plugins are there: the next update takes the fast path", () => {
+    const box = makeBox({ core: NEWER, pluginVersion: NEWER, marker: NEWER, record: doctorRecord(NEWER) });
+    const r = run(box, "step_openclaw_install_fast");
+    expectFastPath(r);
+    expect(r.stdout).toContain(KEPT);
+  });
+
+  it("does not install it again when its version answer has more lines than the version", () => {
+    const box = makeBox({ core: NEWER });
+    const launcher = path.join(box.dir, "npm-global/bin/openclaw");
+    const text = readFileSync(launcher, "utf8");
+    writeFileSync(launcher, text.replace(/^echo .*$/m, "echo 'Config note: read only'\n$&\necho 'Update available: 2026.11.1'"));
+    const r = run(box);
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toContain(KEPT);
+    expect(r.stdout).toContain("Update available: 2026.11.1");
+    expect(r.events).not.toContain("NPM");
+  });
+
+  it("keeps it over an older OPENCLAW_PIN_VERSION too", () => {
+    const box = makeBox({ core: NEWER });
+    const r = run(box, "step_openclaw_install", { OPENCLAW_PIN_VERSION: OLDER });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.events).not.toContain("NPM");
+    expect(coreVersion(box)).toBe(NEWER);
+  });
+
+  it.each([
+    ["an older core", OLDER, true],
+    ["a prerelease, which proves nothing", "2026.10.9-beta.1", true],
+    ["the pinned core", TARGET, false],
+  ])("treats %s as before", (_what, core, replaced) => {
+    const r = run(makeBox({ core }));
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).not.toContain("it is kept");
+    expect(r.events.includes("NPM")).toBe(replaced);
+    expect(r.events.includes("DOCTOR")).toBe(replaced);
   });
 });
 

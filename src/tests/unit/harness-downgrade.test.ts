@@ -1,8 +1,10 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   assessHarnessDowngrade,
   compareHarnessVersions,
   harnessDowngradeMessage,
+  installerKeepsNewerOpenclaw,
   parseHermesPin,
   readHarnessDowngradeDetail,
   type OpenclawDowngradeInput,
@@ -28,6 +30,7 @@ function openclaw(over: Partial<OpenclawDowngradeInput> = {}): OpenclawDowngrade
       agent: { label: "/s/agents/main/agent/openclaw-agent.sqlite", version: 25 },
     },
     supported: { state: 20, agent: 24 },
+    keepsNewer: false,
     ...over,
   };
 }
@@ -147,6 +150,25 @@ describe("assessHarnessDowngrade — the same or an older database is allowed", 
     expect(assessHarnessDowngrade({
       openclaw: openclaw({ target: "beta", onDisk: { state: null, agent: null } }),
     })).toEqual([]);
+  });
+});
+
+describe("assessHarnessDowngrade — a target that keeps the newer OpenClaw (TASK-4205)", () => {
+  it("is no downgrade for an installed core provably newer than the pin", () => {
+    expect(assessHarnessDowngrade({ openclaw: openclaw({ keepsNewer: true }), hermes: null })).toEqual([]);
+  });
+
+  it("is still refused where nothing proves the installed core newer", () => {
+    for (const installed of ["2026.10.6-beta.1", null]) {
+      const [d] = assessHarnessDowngrade({ openclaw: openclaw({ installed, keepsNewer: true }), hermes: null });
+      expect(d?.schema, String(installed)).toMatchObject({ database: "agent", onDisk: 25, supported: 24 });
+    }
+  });
+
+  it("is known by the function in its install.sh, which the shipped one carries", () => {
+    expect(installerKeepsNewerOpenclaw(readFileSync("install.sh", "utf-8"))).toBe(true);
+    expect(installerKeepsNewerOpenclaw("# openclaw_newer_core_kept() {\necho hi\n")).toBe(false);
+    expect(installerKeepsNewerOpenclaw(null)).toBe(false);
   });
 });
 

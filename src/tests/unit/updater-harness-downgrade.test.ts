@@ -118,11 +118,17 @@ interface Box {
   /** The newest agent database's schema; null for none. */
   agentSchema: number | null;
   stateSchema?: number;
+  /** Whether the target's install.sh keeps an OpenClaw newer than its pin. */
+  keepsNewer?: boolean;
+  /** The network answers, so the run goes on to its steps. */
+  online?: boolean;
   /** The Hermes pin on the target branch, and what is checked out now (a Hermes box). */
   hermes?: { targetCommit: string; targetName: string; head: string; installedVersion: string; ancestor: boolean };
 }
 
-function box({ checkoutPin = "2026.10.6", targetPin, installed, agentSchema, stateSchema = 20, hermes }: Box): void {
+const KEEPS_NEWER = "openclaw_newer_core_kept() {\n  return 1\n}\n";
+
+function box({ checkoutPin = "2026.10.6", targetPin, installed, agentSchema, stateSchema = 20, keepsNewer, online, hermes }: Box): void {
   writeFileSync(path.join(root, ".update-branch"), "main\n");
   mkdirSync(path.dirname(PIN_FILE), { recursive: true });
   writeFileSync(PIN_FILE, `${checkoutPin}\n`);
@@ -158,13 +164,15 @@ function box({ checkoutPin = "2026.10.6", targetPin, installed, agentSchema, sta
     }
     if (cmd === "git") {
       if (args.some((a) => a.endsWith(":config/openclaw-target.txt"))) return ok(`${targetPin}\n`);
-      if (args.some((a) => a.endsWith(":install.sh")) && hermes) {
-        return ok(`# Current pin: upstream tag v2026.9.7 == "Hermes Agent v${hermes.targetName}" (pinned).\n`
-          + `HERMES_PIN_COMMIT="\${HERMES_PIN_COMMIT:-${hermes.targetCommit}}"\n`);
+      if (args.some((a) => a.endsWith(":install.sh"))) {
+        return ok((hermes ? `# Current pin: upstream tag v2026.9.7 == "Hermes Agent v${hermes.targetName}" (pinned).\n`
+          + `HERMES_PIN_COMMIT="\${HERMES_PIN_COMMIT:-${hermes.targetCommit}}"\n` : "") + (keepsNewer ? KEEPS_NEWER : ""));
       }
       return ok();
     }
-    if (cmd.includes("ping")) return cb(new Error("ping: unreachable"));
+    if (cmd.includes("ping")) return online ? ok() : cb(new Error("ping: unreachable"));
+    // The last step of this process, where a run on this box ends: refused.
+    if (args.includes("rebuild_reboot")) return cb(Object.assign(new Error("sudo: a password is required"), { stderr: "sudo: a password is required\n" }));
     return ok();
   }) as never);
   // Offline: a run the pre-flight lets through stops at the network probe.
@@ -329,6 +337,62 @@ describe("Update now: the same or a newer target goes ahead", () => {
     box({ targetPin: "2026.10.6", installed: "2026.10.6", agentSchema: 25 });
     await runToVerdict(() => updater.startUpdate());
     expect(clearDowngradeAuthorization).toHaveBeenCalled();
+  });
+});
+
+describe("Update now: a newer OpenClaw is kept and the rest installs (TASK-4205)", () => {
+  const NEWER = { targetPin: "2026.10.3", installed: "2026.10.6", agentSchema: 25, keepsNewer: true };
+
+  it("lets the update through without an override, a backup or an authorisation", async () => {
+    box(NEWER);
+    const state = await runToVerdict(() => updater.startUpdate());
+    expect(state.error).toMatch(OFFLINE);
+    expect(state.errorCode).toBeUndefined();
+    expect(state.downgrade).toBeUndefined();
+    expect(backUpBeforeDowngrade).not.toHaveBeenCalled();
+    expect(writeDowngradeAuthorization).not.toHaveBeenCalled();
+  });
+
+  it("runs every step, asks npm for nothing at the pin, and names no failure but the last step's", async () => {
+    // Step 1 has put the target on disk by the time the OpenClaw step asks again.
+    box({ ...NEWER, checkoutPin: "2026.10.3", online: true });
+    writeFileSync(path.join(root, "install.sh"), KEEPS_NEWER);
+    try {
+      const state = await runToVerdict(() => updater.startUpdate());
+
+      const ran = state.steps.slice(0, state.steps.findIndex((s) => s.id === "restart")).map((s) => s.id);
+      expect(ran).toEqual(expect.arrayContaining(["bootstrap_updater", "apt_update", "openclaw_install", "openclaw_patch"]));
+      for (const step of ran) expect(dispatched(step), step).toBe(true);
+      expect(calls.filter((c) => c.includes("@2026.10.3"))).toEqual([]);
+      expect(state.errorCode).toBeUndefined();
+      expect(state.steps.filter((s) => s.status === "failed").map((s) => s.id)).toEqual(["restart"]);
+    } finally {
+      rmSync(path.join(root, "install.sh"));
+    }
+  });
+
+  it("still refuses a release whose installer would put its older core in place", async () => {
+    box({ ...NEWER, keepsNewer: false });
+    const state = await runToVerdict(() => updater.startUpdate());
+    expect(state.errorCode).toBe("harness_downgrade");
+  });
+
+  it("still refuses the older Hermes beside it, and only that", async () => {
+    box({
+      ...NEWER,
+      hermes: { targetCommit: HERMES_OLD, targetName: "0.21.1", head: HERMES_NEW, installedVersion: "0.22.4", ancestor: true },
+    });
+    const state = await runToVerdict(() => updater.startUpdate());
+    expect(state.errorCode).toBe("harness_downgrade");
+    expect(state.downgrade?.downgrades).toEqual([
+      { harness: "hermes", installed: "0.22.4", target: "0.21.1", targetCommit: HERMES_OLD },
+    ]);
+    expect(dispatched("bootstrap_updater")).toBe(false);
+  });
+
+  it("lets Settings switch to that branch", async () => {
+    box(NEWER);
+    expect(await updater.checkBranchHarnessDowngrade("main")).toBeNull();
   });
 });
 

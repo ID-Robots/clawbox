@@ -450,6 +450,22 @@ describe("the weekly run", () => {
 
 // TASK-3117: a trial is never offered an update, so neither the weekly run
 // nor /update ever offers it one.
+describe("an update that kept a newer OpenClaw (TASK-4205)", () => {
+  it("tells the owner on the desktop, with both versions and the way to System Update", async () => {
+    await notice.notifyOpenclawKept("2026.11.1", "2026.10.9");
+    expect(notifyOwner).toHaveBeenCalledTimes(1);
+    expect(notifyOwner).toHaveBeenCalledWith(
+      "This box runs OpenClaw 2026.11.1, newer than 2026.10.9, the version ClawBox tested. Updates keep it and install everything else. Some things may not work.",
+      { open: "settings", section: "update" },
+    );
+  });
+
+  it("never fails the update it is said after", async () => {
+    notifyOwner.mockRejectedValueOnce(new Error("store is read-only"));
+    await expect(notice.notifyOpenclawKept("2026.11.1", "2026.10.9")).resolves.toBeUndefined();
+  });
+});
+
 describe("a trial box", () => {
   it("is current whatever the updater says, and the weekly run announces nothing", async () => {
     isTrialBox.mockResolvedValue(true);

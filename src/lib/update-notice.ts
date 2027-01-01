@@ -346,6 +346,19 @@ export async function deliverUpdateNotice(
   }
 }
 
+/**
+ * After an update that kept an OpenClaw newer than the one ClawBox tested
+ * (TASK-4205): said once, on the desktop. Settings → Updates goes on showing it.
+ */
+export async function notifyOpenclawKept(installed: string, tested: string): Promise<void> {
+  try {
+    const t = await boxTranslator();
+    await notifyOwner(t("updateNotice.openclawKept", { installed, tested }), OPEN_UPDATE_SETTINGS);
+  } catch (err) {
+    console.error(`${TAG} the kept-OpenClaw notice failed:`, err instanceof Error ? err.message : err);
+  }
+}
+
 // ── The state file ──────────────────────────────────────────────────────────
 
 export type WeeklyOutcome =

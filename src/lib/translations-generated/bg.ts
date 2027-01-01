@@ -7392,6 +7392,8 @@ const table: Record<string, string> = {
   "updateNotice.openButton": "Отвори ClawBox",
   "updateNotice.openLink": "Отворете ClawBox: {url}",
   "updateNotice.openSettings": "За да я инсталирате, отворете Настройки → Обновяване на работния плот на ClawBox.",
+  "updateNotice.openclawKept": "Тази кутия работи с OpenClaw {installed}, по-нов от {tested} — версията, която ClawBox е изпробвал. Актуализациите го запазват и инсталират всичко останало. Някои неща може да не работят.",
+  "updateNotice.openclawKeptTitle": "По-новият ви OpenClaw остава",
   "updateNotice.ownerOnly": "Само собственикът на тази ClawBox може да направи това.",
   "updateNotice.privateOnly": "Изпратете /update в личния си чат с този бот, а не в група.",
   "updateNotice.saveFailed": "Настройката не беше запазена. Опитайте отново.",
