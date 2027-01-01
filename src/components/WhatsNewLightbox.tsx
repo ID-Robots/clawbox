@@ -2,16 +2,29 @@
 
 import { useEffect, useLayoutEffect, useRef, type MouseEvent as ReactMouseEvent, type TouchEvent as ReactTouchEvent } from "react";
 import { createPortal } from "react-dom";
-import { useT } from "@/lib/i18n";
+import { whatsNewEn } from "@/lib/edition-translations/en-whats-new";
+import { useTr } from "@/lib/i18n-floor";
 import { keysAreOurs, trapTab } from "@/lib/modal-keys";
 import { WHATS_NEW_HIGHLIGHTS as HIGHLIGHTS } from "@/lib/whats-new";
 import { useClipSound } from "@/lib/use-clip-sound";
 import { CLIP_TIMEOUT_MS, ClipCaptions } from "@/components/WhatsNewClip";
 import { DESKTOP_LAYERS } from "@/lib/window-snap";
 
+/** One feature as the viewer shows it, its title already in the owner's language. */
+export interface LightboxSlide {
+  title: string;
+  /** Its picture at full resolution, or null: it has its clip alone. */
+  image: string | null;
+  captions?: string;
+  /** The language of its title, where it is not the desktop's. */
+  lang?: string;
+}
+
 interface WhatsNewLightboxProps {
   /** The highlight whose screenshot is shown — the card's slide, which follows it. */
   index: number;
+  /** What `index` counts through: this build's highlights, unless the update screen passes the release it installs. */
+  slides?: readonly LightboxSlide[];
   /** Its clip, shown in the screenshot's place, or null: it has none, or it could not be played. */
   clip: string | null;
   onClipFailed: (src: string) => void;
@@ -40,12 +53,17 @@ const SWIPE_PX = 40;
  * transform would make a `fixed` box hang off the dialog instead of the
  * screen. One step above the card's layer, and so still under the notice
  * layer, where a power approval prompt is drawn.
+ *
+ * A phone held sideways has little height: there the picture takes all of it.
  */
-export default function WhatsNewLightbox({ index, clip, onClipFailed, reduced, onStep, onClose }: WhatsNewLightboxProps) {
-  const { t } = useT();
-  const total = HIGHLIGHTS.length;
-  const item = HIGHLIGHTS[index];
-  const title = t(item.title);
+export default function WhatsNewLightbox({ index, slides, clip, onClipFailed, reduced, onStep, onClose }: WhatsNewLightboxProps) {
+  // English where the catalogue did not load: the update screen opens this while the box is down.
+  const tr = useTr();
+  const t = (key: string, params?: Record<string, string | number>) => tr(key, whatsNewEn[key], params);
+  const all: readonly LightboxSlide[] = slides ?? HIGHLIGHTS.map(({ title, fullImage, captions }) => ({ title: t(title), image: fullImage, captions }));
+  const total = all.length;
+  const item = all[index];
+  const { title } = item;
   const rootRef = useRef<HTMLDivElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -120,14 +138,16 @@ export default function WhatsNewLightbox({ index, clip, onClipFailed, reduced, o
   }, []);
 
   // The neighbours' full pictures are fetched while this one is looked at.
+  const before = all[index - 1]?.image;
+  const after = all[index + 1]?.image;
   useEffect(() => {
     if (typeof Image === "undefined") return;
-    for (const neighbour of [HIGHLIGHTS[index - 1], HIGHLIGHTS[index + 1]]) {
+    for (const neighbour of [before, after]) {
       if (!neighbour) continue;
       const img = new Image();
-      img.src = neighbour.fullImage;
+      img.src = neighbour;
     }
-  }, [index]);
+  }, [before, after]);
 
   const onTouchStart = (event: ReactTouchEvent) => {
     // A finger along the video's own timeline turns nothing.
@@ -159,7 +179,7 @@ export default function WhatsNewLightbox({ index, clip, onClipFailed, reduced, o
       aria-modal="true"
       aria-label={t("whatsNew.fullscreenLabel", { title })}
       // `main-screen-scrim`: in monitor mode, on the main monitor (globals.css).
-      className="main-screen-scrim fixed inset-0 flex items-center justify-center bg-black/90 px-2 py-14 sm:px-16 animate-in fade-in duration-150"
+      className="main-screen-scrim fixed inset-0 flex items-center justify-center bg-black/90 px-2 py-14 sm:px-16 [@media(max-height:500px)]:px-16 [@media(max-height:500px)]:py-2 animate-in motion-reduce:animate-none fade-in duration-150"
       style={{ zIndex: DESKTOP_LAYERS.overlay + 1 }}
       onClick={onClick}
       onTouchStart={onTouchStart}
@@ -186,7 +206,7 @@ export default function WhatsNewLightbox({ index, clip, onClipFailed, reduced, o
             key={clip}
             ref={videoRef}
             src={clip}
-            poster={item.fullImage}
+            poster={item.image ?? undefined}
             aria-label={title}
             controls
             // The controls are the browser's; what silences every clip silences this one.
@@ -204,11 +224,11 @@ export default function WhatsNewLightbox({ index, clip, onClipFailed, reduced, o
           >
             {item.captions && <ClipCaptions src={item.captions} />}
           </video>
-        ) : (
+        ) : item.image && (
           // eslint-disable-next-line @next/next/no-img-element -- a fixed asset from public/, drawn at its own size
           <img
-            key={item.fullImage}
-            src={item.fullImage}
+            key={item.image}
+            src={item.image}
             alt={title}
             decoding="async"
             draggable={false}
@@ -230,7 +250,7 @@ export default function WhatsNewLightbox({ index, clip, onClipFailed, reduced, o
             <span className="material-symbols-rounded" style={{ fontSize: 28 }} aria-hidden="true">chevron_left</span>
           </button>
           <p className="m-0 min-w-0 text-center text-sm text-white/85">
-            {title}
+            <span lang={item.lang}>{title}</span>
             <span className="text-white/45"> · {t("whatsNew.slideLabel", { current: index + 1, total })}</span>
           </p>
           <button

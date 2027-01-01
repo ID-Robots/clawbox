@@ -1,10 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type FocusEvent, type KeyboardEvent, type ReactNode, type TouchEvent } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type FocusEvent, type KeyboardEvent, type ReactNode, type RefObject, type TouchEvent } from "react";
 import type { ReleaseMedia } from "@/lib/release-highlights";
 import { whatsNewEn } from "@/lib/edition-translations/en-whats-new";
 import { useClipSound, type ClipSound } from "@/lib/use-clip-sound";
 import { CLIP_TIMEOUT_MS, ClipPauseButton, ClipSoundButton, ClipVideo, REDUCED_MOTION, useMediaQuery } from "@/components/WhatsNewClip";
+import WhatsNewLightbox, { type LightboxSlide } from "@/components/WhatsNewLightbox";
 
 /** The panel's `tr`: the catalogue's text, else the English floor — never the raw key. */
 export type Floor = (key: string, english: string, params?: Record<string, string>) => string;
@@ -42,6 +43,12 @@ const DEMO_MS = 7000;
 export const SHOWCASE_NARROW_PX = 704;
 /** A phone or a small window — a landscape phone too — is laid out narrow whatever the showcase's own width. */
 export const SHOWCASE_COMPACT_VIEWPORT = "(max-width: 1023.98px), (max-height: 500px)";
+/**
+ * A phone held upright: the update screen puts its progress and the feature's
+ * picture on the first screen there. Under 600 px, as Android draws the line:
+ * the smallest tablets keep the layout they had.
+ */
+export const UPDATE_PHONE_PORTRAIT = "(max-width: 599.98px) and (orientation: portrait)";
 /** A touch that moves less than this is a tap; one that moves at least `SWIPE_PX` sideways is a swipe. */
 const TAP_SLOP_PX = 10;
 const SWIPE_PX = 40;
@@ -476,6 +483,10 @@ function featureOf(key: string): Feature {
  * second cursor, which points at the dialog's desktop place, is left out.
  * With motion off that camera stands where the demo ends.
  *
+ * On a phone held upright (`data-phone`) the stage has the clips' own 16:10,
+ * edge to edge, so a clip has no black bars, and a picture without a demo is
+ * shown whole like them: a tap opens it full screen.
+ *
  * On /updating, on a computer's screen, the run view's UPDATE_SCREEN_CSS
  * sizes the wide layout by its `.wns-*` marks to fill the column it is given
  * (TASK-2137): the stage is then the largest 16:10 that fits its cell, so the
@@ -715,6 +726,10 @@ html[data-desk-theme="light"] .wns-urlp{color:#0b6f66;border-color:#0b6f66}
 .wns[data-layout="narrow"] .wns-scr .wns-row{font-size:max(10px,.92em)}
 .wns[data-layout="narrow"] .wns-scr :is(.wns-cn,.wns-kbd){font-size:max(10px,.95em)}
 .wns[data-layout="narrow"] .wns-link .wns-cur-2{display:none}
+.wns[data-phone] .wns-float{animation:none}
+.wns[data-phone] .wns-scr{border-radius:0;box-shadow:none}
+.wns[data-layout="narrow"][data-phone] .wns-scr{--wns-ar:.625;aspect-ratio:16/10}
+.wns[data-layout="narrow"][data-phone] .wns-scr:is(.wns-plain,.wns-media) .wns-cam{--wns-pw:100cqw}
 .wns-held{position:absolute;right:10px;top:10px;z-index:12;display:grid;place-items:center;width:30px;height:30px;border-radius:50%;background:#0a0f19d9;border:1px solid #f9731699;color:#f97316;font-size:14px;pointer-events:none}
 `;
 
@@ -811,11 +826,52 @@ function videoOf(item: ShowcaseItem, failed: ReadonlySet<string>): { src: string
   return video && !failed.has(video.src) ? video : null;
 }
 
-function Stage({ item, view, feature, active, next, video, sound, paused, onPaused, loop, tr, reduced, onFailed, onRefused, onShown, onStarted, onEnded }: {
+/** A feature as the full-screen viewer shows it: its clip, its picture, or null for one told as text. */
+function enlarged(item: ShowcaseItem, view: StageView | null, failed: ReadonlySet<string>): { slide: LightboxSlide; clip: string | null } | null {
+  const video = videoOf(item, failed);
+  const image = view?.kind === "image" || view?.kind === "poster" ? view.src
+    : view?.kind === "clip" && view.media.kind === "image" ? view.media.src
+      : video?.poster ?? null;
+  if (!video && !image) return null;
+  return { slide: { title: item.title, image, captions: video?.captions, lang: item.lang }, clip: video?.src ?? null };
+}
+
+/** A feature's text under its picture on a phone: two lines, and the rest behind a button. */
+function FoldedBody({ text, lang, width, open, onOpen, tr }: { text: string; lang?: string; width: number | null; open: boolean; onOpen: (open: boolean) => void; tr: Floor }) {
+  const id = useId();
+  const body = useRef<HTMLParagraphElement>(null);
+  const [cut, setCut] = useState(false);
+  useLayoutEffect(() => {
+    const element = body.current;
+    if (element && !open) setCut(element.scrollHeight > element.clientHeight + 1);
+  }, [text, width, open]);
+  return (
+    <>
+      <p ref={body} id={id} lang={lang} className={`m-0 min-h-[3em] break-words leading-normal${open ? "" : " line-clamp-2"}`}>{text}</p>
+      {(cut || open) && (
+        <button
+          type="button"
+          onClick={() => onOpen(!open)}
+          aria-expanded={open}
+          aria-controls={id}
+          className="-ml-2 cursor-pointer rounded-[var(--r-1)] px-2 py-2 font-medium text-orange-400 hover:text-orange-300 focus-visible:outline-2 focus-visible:outline-orange-300"
+          data-body-more=""
+          data-testid="whats-new-showcase-more"
+        >
+          {open ? tr("chat.showLess", "Show less") : tr("chat.showMore", "Show more")}
+        </button>
+      )}
+    </>
+  );
+}
+
+function Stage({ item, view, feature, active, behind, next, video, sound, paused, onPaused, loop, tr, reduced, onFailed, onRefused, onShown, onStarted, onEnded }: {
   item: ShowcaseItem;
   view: StageView;
   feature: Feature;
   active: boolean;
+  /** The full-screen viewer is over it: its clip stands still. */
+  behind: boolean;
   /** Its turn comes after the feature on show: its video loads now. */
   next: boolean;
   video: ReturnType<typeof videoOf>;
@@ -839,7 +895,7 @@ function Stage({ item, view, feature, active, next, video, sound, paused, onPaus
   // With motion off it is there for a press on its speaker button alone.
   const [kept, setKept] = useState(false);
   if (!kept && (active || next)) setKept(true);
-  const playing = active && (!reduced || sound.sound);
+  const playing = active && !behind && (!reduced || sound.sound);
   const drawn = video && (reduced ? playing : kept || active);
   // Waiting its turn, an animated picture's stage holds only its poster; a video's lies over its poster.
   const still = view.kind === "poster" ? view.src : view.kind === "clip" && (view.media.kind === "video" || !active) ? view.media.poster : undefined;
@@ -899,7 +955,7 @@ function Stage({ item, view, feature, active, next, video, sound, paused, onPaus
             src={video.src}
             poster={video.poster}
             captions={video.captions}
-            active={active}
+            active={active && !behind}
             playing={playing}
             paused={paused && !reduced}
             sound={sound.sound}
@@ -947,6 +1003,12 @@ function Stage({ item, view, feature, active, next, video, sound, paused, onPaus
  * swipe across it turns it and a tap holds it (another tap lets it go on).
  * A touch is never taken for a pointer hovering over it.
  *
+ * On a phone held upright ({@link UPDATE_PHONE_PORTRAIT}) the picture comes
+ * first, then the title, the chips and two lines of the text, and a tap on the
+ * picture opens it full screen (WhatsNewLightbox) instead of holding the show.
+ * The viewer stays open when the phone is turned, and closes when `attention`
+ * gains something the owner has to see on the screen under it.
+ *
  * It must keep working while the box restarts: no font or icon font of its
  * own, every screenshot and the logo loaded the moment it is drawn and kept
  * (see Stage), and a video loaded while the one before it plays, and kept.
@@ -957,12 +1019,18 @@ export default function UpdateWhatsNewShowcase({
   tr,
   headingLevel,
   releaseLink,
+  attention = "",
+  screenTitle,
 }: {
   items: readonly ShowcaseItem[];
   release: string;
   tr: Floor;
   headingLevel: "h3" | "h4";
   releaseLink: ReactNode;
+  /** What the screen around it has to tell the owner now ("" for nothing): a new one closes the full-screen viewer. */
+  attention?: string;
+  /** The screen's own heading: it takes the focus when the showcase goes away under its open viewer (the update failed). */
+  screenTitle?: RefObject<HTMLElement | null>;
 }) {
   const Heading = headingLevel;
   const count = items.length;
@@ -983,26 +1051,41 @@ export default function UpdateWhatsNewShowcase({
   const compactViewport = useMediaQuery(SHOWCASE_COMPACT_VIEWPORT);
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
   const width = useOwnWidth(root);
-  const narrow = compactViewport || (width !== null && width < SHOWCASE_NARROW_PX);
+  const phone = useMediaQuery(UPDATE_PHONE_PORTRAIT);
+  const narrow = phone || compactViewport || (width !== null && width < SHOWCASE_NARROW_PX);
+  /** A phone's text, folded to two lines until it is asked for; open, the show waits for its reader. */
+  const [unfolded, setUnfolded] = useState(false);
+  const [viewer, setViewer] = useState(false);
+  const [told, setTold] = useState(attention);
+  if (told !== attention) {
+    setTold(attention);
+    const before = told.split(" ");
+    if (attention && attention.split(" ").some((entry) => !before.includes(entry))) setViewer(false);
+  }
   const id = useId();
   const tabs = useRef<(HTMLButtonElement | null)[]>([]);
   const tablist = useRef<HTMLDivElement | null>(null);
-  const touch = useRef<{ x: number; y: number; at: number } | null>(null);
+  const touch = useRef<{ x: number; y: number; at: number; picture: boolean } | null>(null);
   const touchedAt = useRef(Number.NEGATIVE_INFINITY);
   const current = Math.max(0, Math.min(index, count - 1));
   const sound = useClipSound(current, waits);
   // Less motion asked for meanwhile: a paused clip gives way to its still, it is not played on.
   if (clipPaused && waits) { setClipPaused(false); sound.set(false); }
-  const paused = held || focused || (hovered && !sound.sound);
   const item = items[current] as ShowcaseItem | undefined;
   const feature = featureOf(item?.key ?? "");
   const views = items.map((entry) => stageView(entry, failed, waits));
   const activeView = views[current];
   const video = item && activeView ? videoOf(item, failed) : null;
+  /** Every feature there is a picture or a clip of, as the full-screen viewer counts them. */
+  const pictures = items.flatMap((entry, at) => { const big = enlarged(entry, views[at], failed); return big ? [{ ...big, at }] : []; });
+  const picture = pictures.findIndex(({ at }) => at === current);
   /** The feature's video plays: the show moves on when it has ended, never in the middle of it. */
   const playing = video !== null && (!waits || sound.sound);
   /** The feature on show is told as points in its stage: its body is said there, and only read out here. */
   const pointed = activeView?.kind === "points" && !playing;
+  // Only while the text is there, with the button that folds it again.
+  const reading = phone && unfolded && !pointed && !!item?.body;
+  const paused = viewer || reading || held || focused || (hovered && !sound.sound);
   /** Whether it had its sound on as it ended; null while it plays: a press on the speaker plays it again. */
   const [endedWith, setEndedWith] = useState<boolean | null>(null);
   const ended = endedWith === sound.sound;
@@ -1031,6 +1114,7 @@ export default function UpdateWhatsNewShowcase({
     setIndex((current + 1) % count);
     setShownClip(null);
     setEndedWith(null);
+    setUnfolded(false);
   }, [current, count]);
 
   useEffect(() => {
@@ -1049,7 +1133,7 @@ export default function UpdateWhatsNewShowcase({
     row.scrollTo?.({ left, behavior: reduced ? "auto" : "smooth" });
   }, [current, narrow, reduced]);
 
-  const markFailed = (src: string) => setFailed((prev) => (prev.has(src) ? prev : new Set(prev).add(src)));
+  const markFailed = useCallback((src: string) => setFailed((prev) => (prev.has(src) ? prev : new Set(prev).add(src))), []);
   const markShown = () => setShownClip(clipKey);
 
   const show = (next: number, focusChip: boolean) => {
@@ -1059,9 +1143,36 @@ export default function UpdateWhatsNewShowcase({
     if (target !== current) {
       setShownClip(null);
       setEndedWith(null);
+      setUnfolded(false);
     }
     if (focusChip) tabs.current[target]?.focus();
   };
+
+  const openViewer = () => {
+    sound.set(false);
+    setViewer(true);
+  };
+  const stepViewer = (by: 1 | -1) => {
+    const target = pictures[picture + by];
+    if (target) show(target.at, false);
+  };
+  // Closed, by the owner or by what the screen has to say, the focus is back on the button that opens it.
+  const expand = useRef<HTMLButtonElement>(null);
+  const wasOpen = useRef(false);
+  // The clip failed and there is no picture of it: nothing to look at.
+  if (viewer && picture < 0) setViewer(false);
+  const viewing = viewer && picture >= 0;
+  useEffect(() => {
+    if (wasOpen.current && !viewing) {
+      handing.current = true;
+      (expand.current ?? panel.current)?.focus({ preventScroll: true });
+      handing.current = false;
+    }
+    wasOpen.current = viewing;
+  }, [viewing]);
+  useEffect(() => () => {
+    if (wasOpen.current) screenTitle?.current?.focus({ preventScroll: true });
+  }, [screenTitle]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
@@ -1085,7 +1196,7 @@ export default function UpdateWhatsNewShowcase({
     touchedAt.current = Date.now();
     const start = event.touches[0];
     const own = (event.target as Element).closest?.('[role="tablist"], a, button');
-    touch.current = event.touches.length === 1 && start && !own ? { x: start.clientX, y: start.clientY, at: Date.now() } : null;
+    touch.current = event.touches.length === 1 && start && !own ? { x: start.clientX, y: start.clientY, at: Date.now(), picture: !!(event.target as Element).closest?.(".wns-scene") } : null;
   };
 
   const onTouchEnd = (event: TouchEvent<HTMLDivElement>) => {
@@ -1106,7 +1217,8 @@ export default function UpdateWhatsNewShowcase({
     event.preventDefault();
     const active = document.activeElement;
     if (active instanceof HTMLElement && event.currentTarget.contains(active)) active.blur();
-    setHeld((was) => !was);
+    if (phone && start.picture && picture >= 0) openViewer();
+    else setHeld((was) => !was);
   };
 
   const onMouseEnter = () => {
@@ -1128,10 +1240,11 @@ export default function UpdateWhatsNewShowcase({
         data-layout={narrow ? "narrow" : "wide"}
         data-paused={paused ? "true" : "false"}
         data-held={held ? "true" : "false"}
+        data-phone={phone ? "" : undefined}
         onMouseEnter={onMouseEnter}
         onMouseLeave={() => setHovered(false)}
-        // Not by the clip's own buttons: they are pressed for the show to go on.
-        onFocus={(event) => setFocused(!handing.current && !event.target.matches("[data-clip-sound], [data-clip-pause]"))}
+        // Not by the clip's own buttons, nor by "Show more": the show goes on after them.
+        onFocus={(event) => setFocused(!handing.current && !event.target.matches("[data-clip-sound], [data-clip-pause], [data-clip-expand], [data-body-more]"))}
         onBlur={onBlur}
         onKeyDown={onKeyDown}
         onTouchStart={narrow ? onTouchStart : undefined}
@@ -1146,11 +1259,11 @@ export default function UpdateWhatsNewShowcase({
           data-testid="whats-new-showcase-glow"
         />
 
-        <div className={`wns-logo relative flex items-center gap-2 ${narrow ? "px-4 pt-4" : "px-[30px] pt-6"}`} aria-hidden="true" data-testid="whats-new-showcase-logo">
+        {!phone && <div className={`wns-logo relative flex items-center gap-2 ${narrow ? "px-4 pt-4" : "px-[30px] pt-6"}`} aria-hidden="true" data-testid="whats-new-showcase-logo">
           {/* eslint-disable-next-line @next/next/no-img-element -- the box's own crab from public/, loaded with the panel */}
           <img src="/clawbox-icon.png" alt="" width={28} height={28} loading="eager" draggable={false} className="h-7 w-7 object-contain" onError={(event) => { event.currentTarget.style.display = "none"; }} />
           <span className="font-display text-lg font-bold tracking-[-0.01em] text-[var(--q-accent-ink,#f97316)]">ClawBox</span>
-        </div>
+        </div>}
 
         <div
           ref={panel}
@@ -1159,21 +1272,21 @@ export default function UpdateWhatsNewShowcase({
           aria-labelledby={`${id}-tab-${current}`}
           tabIndex={0}
           className={`wns-panel relative grid flex-1 grid-cols-1 items-center rounded-xl pb-0 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-orange-300/70 @min-[44rem]:grid-cols-[minmax(0,330px)_minmax(0,1fr)] ${
-            narrow ? "touch-pan-y gap-4 px-4 pt-3" : "gap-[22px] pl-[30px] pr-[26px] pt-[18px]"
+            phone ? "touch-pan-y gap-3" : narrow ? "touch-pan-y gap-4 px-4 pt-3" : "gap-[22px] pl-[30px] pr-[26px] pt-[18px]"
           }`}
           data-testid="whats-new-showcase-panel"
         >
-          <div className="min-w-0">
+          <div className={`min-w-0${phone ? " px-4" : ""}`}>
             <p className="wns-count m-0 font-mono text-xs font-extrabold uppercase tracking-[0.2em] text-[var(--q-ink-3,#8d99ae)]" data-testid="whats-new-showcase-count">
               <b className="text-[var(--q-ink,#e8edf5)]">{pad(current + 1)}</b> / {pad(count)} · {tr("update.showcase.newIn", "New in {release}", { release })}
             </p>
-            <Heading lang={item.lang} className={`wns-title font-display font-bold leading-[1.12] tracking-[-0.01em] text-[var(--q-ink,#e8edf5)] ${narrow ? "mb-2 mt-2.5 text-[24px]" : "mb-2.5 mt-3.5 min-h-[68px] text-[30px]"}`}>
+            <Heading lang={item.lang} className={`wns-title font-display font-bold leading-[1.12] tracking-[-0.01em] text-[var(--q-ink,#e8edf5)] ${phone ? "mb-0 mt-1.5 break-words text-[20px]" : narrow ? "mb-2 mt-2.5 text-[24px]" : "mb-2.5 mt-3.5 min-h-[68px] text-[30px]"}`}>
               <span className="sr-only">{item.title}</span>
               {/* Narrow, the screenshot sits under the text: it is sized by the
                   longest title and body, so it stays put as the features turn. */}
               <TypedTitle key={`${current}:${item.title}`} title={item.title} reduced={reduced} reserve={narrow ? items.map((entry) => entry.title) : undefined} />
             </Heading>
-            {narrow ? (
+            {phone ? null : narrow ? (
               <div className="grid text-[13.5px] leading-normal text-[var(--q-ink-2,#b9c3d5)]">
                 {items.map((entry, at) => (
                   <p key={at} aria-hidden="true" className="invisible col-start-1 row-start-1 m-0" data-showcase-reserve="">{entry.body}</p>
@@ -1184,9 +1297,14 @@ export default function UpdateWhatsNewShowcase({
               <p key={current} lang={item.lang} className={`wns-body wns-up m-0 text-[13.5px] leading-normal text-[var(--q-ink-2,#b9c3d5)]${pointed ? " sr-only" : ""}`}>{item.body}</p>
             )}
           </div>
-          <div className="wns-scene relative min-w-0">
+          {/* On a phone over the title, which a screen reader still hears first. A
+              click opens the picture too; the button is the keyboard's way. */}
+          <div
+            className={`wns-scene relative min-w-0${phone ? " order-first" : ""}${phone && picture >= 0 ? " cursor-zoom-in" : ""}`}
+            onClick={phone && picture >= 0 ? (event) => { if (!(event.target as Element).closest("button")) openViewer(); } : undefined}
+          >
             {held && (
-              <span className="wns-held" aria-hidden="true" data-testid="whats-new-showcase-held">
+              <span className={`wns-held${phone ? " right-auto! left-2.5" : ""}`} aria-hidden="true" data-testid="whats-new-showcase-held">
                 <Glyph><path d="M9 5v14M15 5v14" /></Glyph>
               </span>
             )}
@@ -1199,6 +1317,7 @@ export default function UpdateWhatsNewShowcase({
                   view={view}
                   feature={featureOf(entry.key)}
                   active={at === current}
+                  behind={viewing}
                   next={at === (current + 1) % count}
                   video={videoOf(entry, failed)}
                   sound={sound}
@@ -1215,6 +1334,20 @@ export default function UpdateWhatsNewShowcase({
                 />
               );
             })}
+            {phone && picture >= 0 && (
+              <button
+                ref={expand}
+                type="button"
+                onClick={openViewer}
+                aria-label={tr("whatsNew.openFullscreen", whatsNewEn["whatsNew.openFullscreen"])}
+                aria-haspopup="dialog"
+                data-clip-expand=""
+                className="absolute right-2 top-2 z-[13] flex h-11 w-11 cursor-pointer items-center justify-center rounded-full border border-[#ffffff66] bg-[#0a0f19e6] text-[20px] text-[#fff] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-300"
+                data-testid="whats-new-showcase-expand"
+              >
+                <Glyph><path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7" /></Glyph>
+              </button>
+            )}
           </div>
         </div>
 
@@ -1227,7 +1360,7 @@ export default function UpdateWhatsNewShowcase({
           aria-label={tr("update.showcase.label", "New features")}
           className={`wns-chips relative flex gap-1.5 ${
             narrow
-              ? "flex-wrap px-4 pb-4 pt-5 pointer-coarse:snap-x pointer-coarse:scroll-px-4 pointer-coarse:flex-nowrap pointer-coarse:overflow-x-auto pointer-coarse:overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+              ? `flex-wrap px-4 ${phone ? "pb-3 pt-3" : "pb-4 pt-5"} pointer-coarse:snap-x pointer-coarse:scroll-px-4 pointer-coarse:flex-nowrap pointer-coarse:overflow-x-auto pointer-coarse:overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden`
               : "flex-wrap pb-[18px] pl-[30px] pr-[26px] pt-[26px]"
           }`}
           data-testid="whats-new-showcase-chips"
@@ -1266,6 +1399,13 @@ export default function UpdateWhatsNewShowcase({
           })}
         </div>
 
+        {phone && pointed && <p lang={item.lang} className="sr-only">{item.body}</p>}
+        {phone && !pointed && item.body && (
+          <div className="relative px-4 pb-3 text-[13.5px] text-[var(--q-ink-2,#b9c3d5)]" data-testid="whats-new-showcase-body">
+            <FoldedBody text={item.body} lang={item.lang} width={width} open={unfolded} onOpen={setUnfolded} tr={tr} />
+          </div>
+        )}
+
         {/* Said once per feature, and only while the owner is driving: a show
             that turns by itself every few seconds would talk over everything. */}
         <p className="sr-only" lang={item.lang} aria-live={paused ? "polite" : "off"} aria-atomic="true" data-testid="whats-new-showcase-live">
@@ -1274,6 +1414,18 @@ export default function UpdateWhatsNewShowcase({
 
       </div>
       <div className="wns-more mt-3">{releaseLink}</div>
+      {/* Outside the show: its touches and keys would reach it through the portal. */}
+      {viewing && (
+        <WhatsNewLightbox
+          index={picture}
+          slides={pictures.map(({ slide }) => slide)}
+          clip={pictures[picture].clip}
+          onClipFailed={markFailed}
+          reduced={waits || clipPaused}
+          onStep={stepViewer}
+          onClose={() => setViewer(false)}
+        />
+      )}
     </>
   );
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type RefObject } from "react";
 import { useT } from "@/lib/i18n";
 import { whatsNewEn } from "@/lib/edition-translations/en-whats-new";
 import { isWhatsNewVersion, WHATS_NEW_HIGHLIGHTS, WHATS_NEW_RELEASE } from "@/lib/whats-new";
@@ -18,6 +18,10 @@ interface UpdateWhatsNewPanelProps {
   variant?: "list" | "grid" | "compact";
   /** The grid's title level: `h3` where the window it sits in is itself under an `h2`. */
   headingLevel?: "h2" | "h3";
+  /** The grid's: see UpdateWhatsNewShowcase. */
+  attention?: string;
+  /** The screen's own heading, for the showcase (see UpdateWhatsNewShowcase). */
+  screenTitle?: RefObject<HTMLElement | null>;
 }
 
 /**
@@ -101,10 +105,10 @@ function ExternalIcon() {
  * when the target is on the release line they describe, else one plain line
  * and the release page.
  */
-export default function UpdateWhatsNewPanel({ panel, variant = "list", headingLevel = "h2" }: UpdateWhatsNewPanelProps) {
+export default function UpdateWhatsNewPanel({ panel, variant = "list", headingLevel = "h2", attention, screenTitle }: UpdateWhatsNewPanelProps) {
   const tr = useFloor();
 
-  if (variant !== "list") return <FeatureCards panel={panel} compact={variant === "compact"} headingLevel={headingLevel} />;
+  if (variant !== "list") return <FeatureCards panel={panel} compact={variant === "compact"} headingLevel={headingLevel} attention={attention} screenTitle={screenTitle} />;
 
   const title = panel.kind === "bundled"
     ? tr("whatsNew.highlightsLabel", whatsNewEn["whatsNew.highlightsLabel"])
@@ -239,7 +243,7 @@ function CardImage({ src, className }: { src: string; className: string }) {
  * (the same English title) is told in the owner's language and keeps its
  * screenshot, with its demo, for when the clip fails.
  */
-function FeatureCards({ panel, compact, headingLevel }: { panel: Panel; compact: boolean; headingLevel: "h2" | "h3" }) {
+function FeatureCards({ panel, compact, headingLevel, attention, screenTitle }: { panel: Panel; compact: boolean; headingLevel: "h2" | "h3"; attention?: string; screenTitle?: RefObject<HTMLElement | null> }) {
   const tr = useFloor();
   const { tableLocale = "en" } = useT();
   const Heading = headingLevel;
@@ -319,6 +323,8 @@ function FeatureCards({ panel, compact, headingLevel }: { panel: Panel; compact:
           tr={tr}
           headingLevel={CardHeading}
           releaseLink={showcaseLink}
+          attention={attention}
+          screenTitle={screenTitle}
         />
       </section>
     );
@@ -340,6 +346,8 @@ function FeatureCards({ panel, compact, headingLevel }: { panel: Panel; compact:
           tr={tr}
           headingLevel={CardHeading}
           releaseLink={showcaseLink}
+          attention={attention}
+          screenTitle={screenTitle}
         />
       </section>
     );
