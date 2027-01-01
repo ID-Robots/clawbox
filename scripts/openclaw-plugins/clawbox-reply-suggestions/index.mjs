@@ -21,10 +21,11 @@
 //                     the very config the run gets
 //   model_call_ended  after each model call the core made itself
 //
-// Every mark of a run has to be the same one, and the same again when the call
-// is ready to go. A provider with more than one account set up has no mark: the
-// core may pick either. Nor has a run of a sign-in's own program (Claude Code,
-// Codex): it reads its login by itself. No mark, no call.
+// Every mark of a run has to be the same one, and so has the mark of the very
+// credential the call was prepared with. A provider with more than one account
+// set up has no mark: the core may pick either. Nor has a run of a sign-in's own
+// program (Claude Code, Codex): it reads its login by itself. No mark, no call.
+// NOT SEEN: an account changed and changed back between two marks of one answer.
 //
 // It takes the two texts and answers the model's. What may be asked, on which
 // provider, and what of the answer may be shown is the box's to decide: a call
@@ -51,17 +52,22 @@ const markKey = randomBytes(32);
 /** Run id -> a promise of its account's mark, and whether the core's own model call ended well last. */
 const runs = new Map();
 
-/** The account the agent's model runs on now, as a mark that holds nothing of it; null when that is not exactly one. */
-async function accountMark({ cfg, agentId, pinned }) {
+/** An account, which is a key at the address the config gives its provider, as a mark that holds nothing of it. */
+function markOf({ cfg, agentId, provider, key }) {
+  const entry = Object.entries(cfg.models?.providers ?? {}).filter(([id]) => id.trim().toLowerCase() === provider);
+  return createHmac("sha256", markKey).update(JSON.stringify([agentId, provider, entry, key])).digest("hex");
+}
+
+/** The mark of the account the agent's model runs on now; null when that is not exactly one. `session` is waited for last, so that nothing is read later for it. */
+async function accountMark({ cfg, agentId, session }) {
   const read = async () => {
     const sdk = await loadAgentSdk();
     const { provider } = sdk.resolveDefaultModelForAgent({ cfg, agentId });
     const agentDir = sdk.resolveAgentDir(cfg, agentId);
     const store = await sdk.ensureAuthProfileStoreAsync(agentDir, { config: cfg, allowKeychainPrompt: false });
-    const keyOf = async (from) => (await sdk.resolveApiKeyForProvider({ provider, cfg, agentDir, store, ...from })).apiKey;
+    // `secretSentinels`: a key kept by reference as the prepared call holds it too.
+    const keyOf = async (from) => (await sdk.resolveApiKeyForProvider({ provider, cfg, agentDir, store, secretSentinels: true, ...from })).apiKey;
     const profiles = sdk.listProfilesForProvider(store, provider);
-    // A chat pinned to a person's own account, which the agent's list does not have.
-    if (pinned && !profiles.includes(pinned)) return null;
     const keys = await Promise.all(profiles.map((profileId) => keyOf({ profileId, lockedProfile: true })));
     // The key of the config or the environment, which the core falls back to.
     keys.push(await keyOf({ allowAuthProfileFallback: false }).catch((err) => {
@@ -69,8 +75,10 @@ async function accountMark({ cfg, agentId, pinned }) {
       throw err;
     }));
     if (!keys[0] || new Set(keys).size !== 1) return null;
-    const entry = Object.entries(cfg.models?.providers ?? {}).filter(([id]) => id.trim().toLowerCase() === provider);
-    return createHmac("sha256", markKey).update(JSON.stringify([agentId, provider, entry, keys[0]])).digest("hex");
+    // A chat pinned to a person's own account, which the agent's list does not have.
+    const pinned = (await session)?.authProfileOverride;
+    if (pinned && !profiles.includes(pinned)) return null;
+    return markOf({ cfg, agentId, provider, key: keys[0] });
   };
   let timer;
   const late = new Promise((resolve) => { timer = setTimeout(resolve, MARK_TIMEOUT_MS, null); });
@@ -87,7 +95,7 @@ const ended = (signal) => new Promise((_, fail) => {
   else signal.addEventListener("abort", stop, { once: true });
 });
 
-async function complete({ cfg, agentId, mark, isSameAccount, instructions, input, signal, options }) {
+async function complete({ cfg, agentId, provider, mark, instructions, input, signal, options }) {
   const sdk = await import("openclaw/plugin-sdk/simple-completion-runtime");
   if (prepared?.cfg !== cfg || prepared.agentId !== agentId || prepared.mark !== mark) prepared = { cfg, agentId, mark, model: sdk.prepareSimpleCompletionModelForAgent({ cfg, agentId }) };
   const mine = prepared;
@@ -95,8 +103,8 @@ async function complete({ cfg, agentId, mark, isSameAccount, instructions, input
   try {
     const { model, auth, error } = await Promise.race([mine.model, ended(signal)]);
     if (error) throw new Error(error);
-    // From here on the credential is fixed: what changes later changes nothing here.
-    if (!(await isSameAccount())) throw notProven();
+    // This credential is the one that is sent, whatever the account is by now.
+    if (markOf({ cfg, agentId, provider, key: auth.apiKey }) !== mark) throw notProven();
     ready = true;
     const answer = await sdk.completeWithPreparedSimpleCompletionModel({
       model,
@@ -138,8 +146,11 @@ const plugin = {
       if (!before) return;
       const now = (async () => {
         const { agentId, sessionKey } = ctx;
-        const session = await api.runtime.agent.session.getSessionEntryAsync({ agentId, sessionKey });
-        return accountMark({ cfg: api.runtime.config.current(), agentId, pinned: session?.authProfileOverride });
+        // The account is read at once: it may change while the session is looked up.
+        const cfg = api.runtime.config.current();
+        const session = api.runtime.agent.session.getSessionEntryAsync({ agentId, sessionKey });
+        session.catch(() => {});
+        return accountMark({ cfg, agentId, session });
       })().catch(() => null);
       runs.set(event.runId, Promise.all([before, now]).then(([was, mark]) => (was.mark === mark ? { mark, ended: event.outcome === "completed" } : { mark: null })));
     });
@@ -159,14 +170,13 @@ const plugin = {
         if (provider !== String(params?.provider).trim().toLowerCase()) throw refusal("PROVIDER_NOT_APPROVED");
         const run = await runs.get(text(params?.runId));
         const mark = run?.ended && params?.answeredBy === provider ? run.mark : null;
-        const isSameAccount = async () => (await accountMark({ cfg: api.runtime.config.current(), agentId })) === mark;
         if (!mark || (await accountMark({ cfg, agentId })) !== mark) throw notProven();
         const deadline = AbortSignal.timeout(timeoutMs);
         const result = await complete({
           cfg,
           agentId,
+          provider,
           mark,
-          isSameAccount,
           instructions,
           input,
           // The box hangs up when the owner sends first: that stops the model too.

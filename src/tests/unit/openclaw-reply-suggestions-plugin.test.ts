@@ -20,26 +20,33 @@ const service = vi.fn((body: Body) => {
   const off = body.reasoning_effort === "none" || (body.thinking as { type?: string } | undefined)?.type === "disabled";
   return { stopReason: "stop", content: [...(off ? [] : [{ type: "thinking", thinking: "hm" }]), { type: "text", text: off ? "[]" : "" }], usage: { input: 5, output: 1 } };
 });
-type Auth = { key: string };
-type Call = { context: unknown; auth: Auth; options: { maxTokens: number; signal: AbortSignal; reasoning?: string; onPayload?: (body: Body) => void } };
-const sdk = vi.hoisted(() => ({ provider: "openai", prepare: vi.fn(), fail: null as Error | null, signal: undefined as AbortSignal | undefined }));
+type Auth = { apiKey: string };
+type Call = { cfg: unknown; context: unknown; auth: Auth; options: { maxTokens: number; signal: AbortSignal; reasoning?: string; onPayload?: (body: Body) => void } };
+const sdk = vi.hoisted(() => ({ provider: "openai", prepare: vi.fn(), afterPrepare: vi.fn(), fail: null as Error | null, signal: undefined as AbortSignal | undefined }));
 /** The accounts of the box: the key in the config, and those in the core's store of sign-ins and keys. */
 const accounts = vi.hoisted(() => ({ config: "" as string | undefined, store: {} as Record<string, string> }));
+/** How the core holds a key that is kept by reference, when asked to, and always in a prepared call. */
+const held = vi.hoisted(() => (key: string) => `held(${key})`);
 vi.mock("openclaw/plugin-sdk/agent-runtime", () => ({
   resolveDefaultAgentId: () => { throw Object.assign(new Error("several agents"), { code: "AGENT_SELECTION_REQUIRED" }); },
   resolveDefaultModelForAgent: () => ({ provider: sdk.provider, model: "m" }),
   resolveAgentDir: (_cfg: unknown, agentId: string) => `/agents/${agentId}`,
   ensureAuthProfileStoreAsync: async () => ({ ...accounts.store }),
   listProfilesForProvider: (store: Record<string, string>) => Object.keys(store),
-  resolveApiKeyForProvider: async ({ store, profileId }: { store: Record<string, string>; profileId?: string }) => {
+  resolveApiKeyForProvider: async ({ store, profileId, secretSentinels }: { store: Record<string, string>; profileId?: string; secretSentinels?: boolean }) => {
     const apiKey = profileId ? store[profileId] : accounts.config;
     if (!apiKey) throw Object.assign(new Error("none"), { code: "missing-provider-auth" });
-    return { apiKey };
+    return { apiKey: secretSentinels ? held(apiKey) : apiKey };
   },
 }));
 const completion = vi.hoisted(() => vi.fn());
 vi.mock("openclaw/plugin-sdk/simple-completion-runtime", () => ({
-  prepareSimpleCompletionModelForAgent: async (o: unknown) => { await sdk.prepare(o); return { model: { id: "m" }, auth: { key: Object.values(accounts.store)[0] ?? accounts.config } }; },
+  prepareSimpleCompletionModelForAgent: async (o: unknown) => {
+    await sdk.prepare(o);
+    const auth = { apiKey: held(Object.values(accounts.store)[0] ?? accounts.config) };
+    await sdk.afterPrepare();
+    return { model: { id: "m" }, auth };
+  },
   completeWithPreparedSimpleCompletionModel: async (call: Call) => {
     completion(call);
     sdk.signal = call.options.signal;
@@ -56,12 +63,17 @@ const llm = vi.fn();
 let cfg: Body = {};
 let levels: Array<{ id: string }> = [];
 let pinned: string | undefined;
+/** What the lookup of a chat's session waits for. */
+let lookup: Promise<void> | undefined;
+/** The plugin knows a run by its id for as long as it lives: no two tests share one. */
 let run = 0;
+const newRun = () => `run-${++run}`;
 beforeEach(() => {
   vi.clearAllMocks();
   cfg = {};
   levels = [{ id: "off" }, { id: "low" }];
   pinned = undefined;
+  lookup = undefined;
   Object.assign(sdk, { provider: "openai", fail: null });
   Object.assign(accounts, { config: A, store: {} });
 });
@@ -77,13 +89,13 @@ function load() {
     runtime: {
       llm: { complete: llm },
       config: { current: () => cfg },
-      agent: { resolveThinkingPolicy: () => ({ levels }), session: { getSessionEntryAsync: async () => ({ authProfileOverride: pinned }) } },
+      agent: { resolveThinkingPolicy: () => ({ levels }), session: { getSessionEntryAsync: async () => { await lookup; return { authProfileOverride: pinned }; } } },
     },
   } as never);
   const dispatch = async (runId: string, agentId = "main") => hooks.get("reply_dispatch")?.({ runId, sessionKey: `agent:${agentId}:main` }, { cfg });
   const modelCall = (runId: string, agentId = "main", outcome = "completed") => hooks.get("model_call_ended")?.({ runId, outcome }, { runId, agentId, sessionKey: `agent:${agentId}:main` });
   const turn = async (agentId?: string) => {
-    const runId = `run-${++run}`;
+    const runId = newRun();
     await dispatch(runId, agentId);
     modelCall(runId, agentId);
     return runId;
@@ -221,7 +233,7 @@ describe.each(["deepseek", "openai"])("whose answer it is, on %s", (provider) =>
     const ask = load();
     const runId = await ask.turn();
     expect((await ask({ ...params, runId })).slice(0, 2)).toEqual([true, expect.objectContaining({ text: "[]" })]);
-    expect(completion.mock.calls.map(([call]) => call.auth)).toEqual([{ key: A }]);
+    expect(completion.mock.calls.map(([call]) => call.auth)).toEqual([{ apiKey: held(A) }]);
     // The same key in the config and in the store, as ClawBox saves it, is one account.
     accounts.store = { [`${provider}:default`]: A };
     expect((await ask(params))[0]).toBe(true);
@@ -250,16 +262,18 @@ describe.each(["deepseek", "openai"])("whose answer it is, on %s", (provider) =>
     // Older than the gateway's start, or no run named at all.
     for (const runId of ["before-the-restart", "", undefined]) expect(await ask({ ...params, runId })).toEqual(none);
     // Begun before the plugin saw it, or written by a sign-in's own program.
-    ask.modelCall("no-start");
-    await ask.dispatch("no-model-call");
-    await ask.dispatch("other-program-last");
-    ask.modelCall("other-program-last", "main", "error");
-    for (const runId of ["no-start", "no-model-call", "other-program-last"]) expect(await ask({ ...params, runId })).toEqual(none);
+    const [noStart, noModelCall, otherProgramLast] = [newRun(), newRun(), newRun()];
+    ask.modelCall(noStart);
+    await ask.dispatch(noModelCall);
+    await ask.dispatch(otherProgramLast);
+    ask.modelCall(otherProgramLast, "main", "error");
+    for (const runId of [noStart, noModelCall, otherProgramLast]) expect(await ask({ ...params, runId })).toEqual(none);
     expect(await ask({ ...params, answeredBy: "claude-cli" })).toEqual(none);
     expect(completion).not.toHaveBeenCalled();
   });
 
-  it.each(switches)("the conversation does not go to account B when %s changes between the check and the call", async (_what, toB) => {
+  const keySwitches = switches.slice(0, 2);
+  it.each(keySwitches)("the conversation does not go to account B when %s changes between the check and the call", async (_what, toB) => {
     const ask = load();
     const runId = await ask.turn();
     sdk.prepare.mockImplementationOnce(async () => toB());
@@ -267,15 +281,58 @@ describe.each(["deepseek", "openai"])("whose answer it is, on %s", (provider) =>
     expect(completion).not.toHaveBeenCalled();
   });
 
+  it.each(keySwitches)("nothing is sent with account B's prepared credential when %s is account A's again before the check", async (_what, toB, toA) => {
+    const ask = load();
+    const runId = await ask.turn();
+    sdk.prepare.mockImplementationOnce(async () => toB());
+    sdk.afterPrepare.mockImplementationOnce(async () => toA());
+    expect(await ask({ ...params, runId })).toEqual(none);
+    expect(completion).not.toHaveBeenCalled();
+    // That credential is not kept: the next ask prepares account A's.
+    expect((await ask({ ...params, runId }))[0]).toBe(true);
+    expect(completion.mock.calls.map(([call]) => call.auth)).toEqual([{ apiKey: held(A) }]);
+  });
+
+  it("the conversation stays at account A's address when the address changes between the check and the call", async () => {
+    const ask = load();
+    const runId = await ask.turn();
+    const ofA = cfg;
+    sdk.prepare.mockImplementationOnce(async () => switches[2][1]());
+    expect((await ask({ ...params, runId }))[0]).toBe(true);
+    expect(cfg).not.toBe(ofA);
+    expect(sdk.prepare.mock.calls[0][0].cfg).toBe(ofA);
+    expect(completion.mock.calls.map(([call]) => call.cfg)).toEqual([ofA]);
+  });
+
+  describe.each(["B", "A"])("an answer written while the account was the other one, asked about on %s", (asked) => {
+    it.each(switches)("gets none and no model is called when %s changes back while the session is looked up", async (_what, toB, toA) => {
+      const [toAsked, toWriter] = asked === "B" ? [toB, toA] : [toA, toB];
+      toAsked();
+      const ask = load();
+      const runId = newRun();
+      await ask.dispatch(runId);
+      toWriter();
+      let found = () => {};
+      lookup = new Promise((resolve) => { found = resolve; });
+      ask.modelCall(runId);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      toAsked();
+      found();
+      expect(await ask({ ...params, runId })).toEqual(none);
+      expect(completion).not.toHaveBeenCalled();
+    });
+  });
+
   it("an answer gets none when the account changed while it was written, also when it changed back", async () => {
     const ask = load();
-    await ask.dispatch("switched");
+    const runId = newRun();
+    await ask.dispatch(runId);
     accounts.config = B;
-    ask.modelCall("switched");
+    ask.modelCall(runId);
     await new Promise((resolve) => setTimeout(resolve, 0));
     accounts.config = A;
-    ask.modelCall("switched");
-    expect(await ask({ ...params, runId: "switched" })).toEqual(none);
+    ask.modelCall(runId);
+    expect(await ask({ ...params, runId })).toEqual(none);
     expect(completion).not.toHaveBeenCalled();
   });
 
