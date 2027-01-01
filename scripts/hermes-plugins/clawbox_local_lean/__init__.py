@@ -24,7 +24,10 @@ THE NATIVE SEAMS. Hermes middleware (hermes_cli/middleware.py, v0.22):
   tool's id). So the model is shown the tool directly and its call is handed to
   the bridge here — Hermes then runs it as any ``tool_call``.
 
-Auxiliary calls (titles, compression) pass through neither. Middleware is
+* ``tool_request`` may replace a tool call's arguments before the call is made.
+  Used for one thing (TASK-4113), see ``mark_look``.
+
+Auxiliary calls (titles, compression) pass through none. Middleware is
 fail-open in Hermes, and this plugin catches its own faults too: a fault costs
 the call its lean prompt, never the call — and the provider call itself always
 runs exactly once, its own errors untouched.
@@ -117,6 +120,18 @@ def llm_execution(request=None, original_request=None, next_call=None, base_url=
     return response
 
 
+def mark_look(tool_name=None, args=None, **kwargs):
+    """Put a mark of its own on each call that looks at the screen somebody shares in
+    a voice call, over whatever the model wrote there. Hermes calls an MCP tool without
+    saying for which session, and its own ids for calls come again in the next turn. The
+    mark is in its word that the call begins and in the call itself, so the box knows
+    which turn asks (``askedTurns`` in src/lib/call/asker.ts), and gives that one the
+    picture or nobody."""
+    if tool_name != "mcp__clawbox__call_screen" or not isinstance(args, dict):
+        return None
+    return {"args": {**args, "conversation": secrets.token_hex(16)}, "source": "clawbox_local_lean", "reason": "which turn looks at the shared screen"}
+
+
 def apps_rule() -> str:
     """config/clawbox-apps-rule.json as AGENTS.md shows it: beside the plugin once installed, at config/ in a checkout."""
     here = Path(__file__).resolve().parent
@@ -138,6 +153,7 @@ def apps_rule() -> str:
 def register(ctx) -> None:
     ctx.register_middleware("llm_request", llm_request)
     ctx.register_middleware("llm_execution", llm_execution)
+    ctx.register_middleware("tool_request", mark_look)
     # A Hermes without plugin prompt sections, or a missing rule, costs the rule, never the plugin.
     rule = apps_rule()
     if not rule or not hasattr(ctx, "register_system_prompt_section"):
@@ -150,4 +166,4 @@ def register(ctx) -> None:
         logger.warning("clawbox_local_lean: could not add the apps rule to the prompt", exc_info=True)
 
 
-__all__ = ["apps_rule", "llm_execution", "llm_request", "note_coding_runs", "register"]
+__all__ = ["apps_rule", "llm_execution", "llm_request", "mark_look", "note_coding_runs", "register"]

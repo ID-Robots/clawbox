@@ -1500,6 +1500,7 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold, claim: { relea
     callerSpeaks?: unknown;
     /** With it: the assistant rang for this call, and this is what about. */
     rangAbout?: unknown;
+    sharesScreen?: unknown;
     /** How often the conversation had been cleared when that call was placed (`transcriptClears`). */
     clears?: unknown;
     /**
@@ -1943,7 +1944,7 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold, claim: { relea
   }
   const documentLines = await hermesDocumentPrompt(documentPaths);
 
-  let note = body.callerSpeaks === true ? spokenTurnNote(typeof body.rangAbout === "string" ? body.rangAbout.slice(0, RING_REASON_MAX) : undefined) : "";
+  let note = body.callerSpeaks === true ? spokenTurnNote(typeof body.rangAbout === "string" ? body.rangAbout.slice(0, RING_REASON_MAX) : undefined, body.sharesScreen === true) : "";
   const promptWithImages = [
     documentLines,
     extraImages.length ? `${safeMessage}\n\n${extraImages.join("\n")}` : safeMessage,

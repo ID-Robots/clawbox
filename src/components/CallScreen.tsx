@@ -11,6 +11,8 @@ import {
   CallMotion,
   CallPauseButton,
   CallRoundButton,
+  CallShareButton,
+  CallSharing,
   CallTimer,
   CloseIcon,
   HangUpIcon,
@@ -67,8 +69,9 @@ const BAR: React.CSSProperties = {
   border: "1px solid rgba(255,255,255,0.14)", boxShadow: "0 8px 28px rgba(0,0,0,0.45)", color: "#fff",
 };
 
-/** What a conversation leaves free above its first line while the bar hangs there. */
+/** What a conversation leaves free above its first line while the bar hangs there, and what a shared screen adds to it. */
 export const CALL_BAR_SPACE = 50;
+export const CALL_BAR_SHARING_SPACE = 54;
 
 /** A call on a phone: the whole screen, or a bar over the chat while minimised. */
 export default function CallScreen({ call, name }: CallViewProps) {
@@ -117,7 +120,7 @@ export default function CallScreen({ call, name }: CallViewProps) {
 
   if (state.minimised) {
     return createPortal(
-      <div key="bar" data-testid="call-bar" role="region" aria-label={tr("call.with", "Call with {name}", { name })} style={BAR}>
+      <div key="bar" data-testid="call-bar" role="region" aria-label={tr("call.with", "Call with {name}", { name })} style={call.sharing ? { ...BAR, flexWrap: "wrap" } : BAR}>
         <CallMotion />
         <CallLastMinute call={call} />
         <button ref={restoreRef} type="button" onClick={() => call.setMinimised(false)} aria-label={tr("call.restore", "Back to the call")} className="call-focus" data-testid="call-restore"
@@ -140,6 +143,7 @@ export default function CallScreen({ call, name }: CallViewProps) {
         <CallRoundButton label={tr("call.end", "End")} size={44} tone="end" onClick={call.hangUp} testId="call-end">
           <HangUpIcon size={22} />
         </CallRoundButton>
+        <CallSharing call={call} style={{ flexBasis: "100%" }} />
       </div>,
       document.body,
     );
@@ -197,6 +201,7 @@ export default function CallScreen({ call, name }: CallViewProps) {
 
         <CallHint call={call} style={{ flexShrink: 0, margin: "0 28px 22px", fontSize: 14, textAlign: "center", color: "rgba(255,255,255,0.8)" }} />
       </div>
+      <CallSharing call={call} style={{ position: "relative", flexShrink: 0, width: "calc(100% - 40px)", maxWidth: 420, marginBottom: 22, fontSize: 15 }} />
       {live && (
         <div style={{ position: "relative", flexShrink: 0, width: "100%", display: "grid", gridAutoFlow: "column", gridAutoColumns: "minmax(0, 116px)", justifyContent: "center" }}>
           {/* The buttons there are, in the middle as a group: columns of one width, 40 px between the
@@ -213,6 +218,7 @@ export default function CallScreen({ call, name }: CallViewProps) {
           <CallRoundButton label={state.muted ? tr("call.unmute", "Unmute") : tr("call.mute", "Mute")} size={76} tone={state.muted ? "off" : "glass"} pressed={state.muted} off={paused} showLabel onClick={call.toggleMute} testId="call-mute">
             <MicIcon size={30} off={state.muted} />
           </CallRoundButton>
+          <CallShareButton call={call} size={76} icon={30} showLabel />
         </div>
       )}
       {state.phase === "error" && (

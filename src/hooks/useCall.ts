@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
+import { shareDisplay, type DisplayShare } from "@/components/screenshot/display-capture";
 import {
   CALL_CONNECT_TIMEOUT_MS,
   CALL_GOODBYE_MS,
@@ -33,8 +34,9 @@ import {
 import { createClawboxAiLiveEngine } from "@/lib/call/engine-clawbox-ai-live";
 import { createOpenclawLiveEngine, liveMayRecover } from "@/lib/call/engine-openclaw-live";
 import { createSimpleCallEngine } from "@/lib/call/engine-simple";
-import { asksToEndCall, asksToPauseCall, saysOnlyGoodbye, speaksOfEndingCall, withoutPauseWord } from "@/lib/call/end-request";
+import { asksToEndCall, asksToPauseCall, asksToStopSharing, saysOnlyGoodbye, speaksOfEndingCall, withoutPauseWord } from "@/lib/call/end-request";
 import { createLiveWords, type LiveWords } from "@/lib/call/live-words";
+import type { ScreenWord } from "@/lib/call/open-calls";
 import { createSilenceWatch, hasWords, type SilenceWatch } from "@/lib/call/silence";
 import { createCallTones, type CallTones } from "@/lib/call/tones";
 import type { EndedCall } from "@/lib/call/ended-call";
@@ -57,6 +59,10 @@ import { HarnessError } from "@/lib/harness/transport";
  * (`closeLine`): no microphone is open and no provider's session, which would
  * count its time and close by itself. To go on is to dial once more, in the
  * same conversation.
+ *
+ * A SHARED SCREEN ends with the call, in the same `finish`. It stays shared
+ * through a pause, because only its person can choose it again in the browser,
+ * but no picture of it is taken then.
  */
 
 export interface EngineNow {
@@ -100,9 +106,10 @@ export interface CallHost {
    * Lets the box know that this call is up, until the returned function says
    * that it is over. `onEndAsked`: the assistant was asked to end it; false
    * when the call goes on. `onPauseAsked`: to pause it; false when it is not
-   * paused by that.
+   * paused by that. `onScreenAsked`: to look at the screen that is shared in
+   * it, or to stop that.
    */
-  holdLine?(call: { callId: string; sessionKey: string }, onEndAsked: () => boolean, onPauseAsked: () => boolean): () => void;
+  holdLine?(call: { callId: string; sessionKey: string }, onEndAsked: () => boolean, onPauseAsked: () => boolean, onScreenAsked: (what: "look" | "stop") => ScreenWord): () => void;
   /** Whether it is the owner's main conversation, where the box itself puts what the assistant rang about. */
   isMain?(sessionKey: string): boolean;
   /** The call begins, or its caller begins to speak in it: from now on what is asked for in `sessionKey` is asked for on this page's desktop. */
@@ -142,6 +149,8 @@ export interface EngineParts {
   gateway: CallGateway | null;
   voice: CallVoice;
   host: CallHost;
+  /** Names a turn: with it the box knows which call it was spoken in (`askedTurns` in `call/asker.ts`). */
+  newId: () => string;
 }
 
 export interface CallControls {
@@ -158,6 +167,8 @@ export interface CallControls {
   failure: { code: CallErrorCode; detail?: string } | null;
   /** What the assistant rang about, while the call it was answered with is up. */
   about: string | null;
+  /** The person shares their screen in this call. */
+  sharing: boolean;
   /** What the assistant says, as it says it. */
   words: LiveWords;
   dismissFailure(): void;
@@ -170,6 +181,9 @@ export interface CallControls {
   /** Nothing is heard and nothing said until `resume`; after CALL_PAUSE_MAX_MS the call is over. */
   pause(): void;
   resume(): void;
+  /** Has the browser ask for a screen, window or tab. From the person's own press and from nothing else. */
+  shareScreen(): void;
+  stopSharing(): void;
   setMinimised(minimised: boolean): void;
   interrupt(): void;
   outputLevel(): number;
@@ -213,7 +227,7 @@ export function gatewayFromSocket(socket: WebSocket, request: CallHost["request"
   };
 }
 
-function defaultEngine(id: CallEngineId, { gateway, voice, host }: EngineParts): CallEngine {
+function defaultEngine(id: CallEngineId, { gateway, voice, host, newId }: EngineParts): CallEngine {
   if (id === "openclaw-live") {
     if (!gateway) throw new CallError("network", "no gateway");
     return createOpenclawLiveEngine({ gateway, voice });
@@ -222,13 +236,16 @@ function defaultEngine(id: CallEngineId, { gateway, voice, host }: EngineParts):
     gateway,
     sendTurn: (turn) => host.sendTurn(turn),
     onTurnSettled: (key) => host.onTurnSettled?.(key),
-    newId: uuid,
+    newId,
   });
 }
 
 type Failure = { code: CallErrorCode; detail?: string };
 
 interface LiveCall {
+  /** Its name at the box, and how many ids were made under it. */
+  id: string;
+  ids: number;
   sessionKey: string;
   engineId: CallEngineId;
   engine: CallEngine | null;
@@ -263,6 +280,9 @@ interface LiveCall {
   /** The other side has heard of the pause. */
   closing: Promise<void>;
   goOn: () => void;
+  /** The screen that is shared, and whether the browser is still asking for one. */
+  screen: DisplayShare | null;
+  choosing: object | null;
   /** The owner asked for the end: they are heard no more, and only the goodbye is waited for. */
   leaving: boolean;
   /** How many lines there were when an end was refused because the owner had only said goodbye. */
@@ -321,6 +341,7 @@ export function useCall(options: UseCallOptions): CallControls {
   const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
   const [failure, setFailure] = useState<CallControls["failure"]>(null);
   const [about, setAbout] = useState<string | null>(null);
+  const [sharing, setSharing] = useState(false);
   const [words] = useState(createLiveWords);
   const callRef = useRef<LiveCall | null>(null);
   /** How often each conversation was cleared or closed on this page: a call that is over can still have something to send. */
@@ -340,6 +361,9 @@ export function useCall(options: UseCallOptions): CallControls {
     // The order is the contract: the microphone, the line, the sound, and only
     // then the goodbye to the gateway, which `stop` sends and nothing waits for.
     for (const track of call.mic?.getTracks() ?? []) track.stop();
+    call.screen?.stop();
+    call.screen = null;
+    setSharing(false);
     const failed = "code" in how;
     void call.engine?.stop(failed ? "error" : how.cleared ? "cleared" : how.reason === "pagehide" ? "pagehide" : "hangup").catch(() => {}).then(() => optionsRef.current.host.onClosed?.(call.engineId));
     call.abort.abort();
@@ -434,6 +458,32 @@ export function useCall(options: UseCallOptions): CallControls {
     return true;
   }, [closeLine, finish, lastWord]);
 
+  /** True when a screen was shared until now, or was being chosen: what is chosen after a stop is not shared. */
+  const unshare = useCallback((call: LiveCall | null): boolean => {
+    if (!call) return false;
+    const choosing = call.choosing !== null;
+    call.choosing = null;
+    if (!call.screen) return choosing;
+    call.screen.stop();
+    call.screen = null;
+    setSharing(false);
+    call.engine?.screenShared?.(false);
+    return true;
+  }, []);
+
+  const shareScreen = useCallback(() => {
+    const call = callRef.current;
+    if (!call?.up || call.leaving || call.pausedAt !== null || call.screen || call.choosing) return;
+    const choice = call.choosing = {};
+    void shareDisplay(() => unshare(call)).then((screen) => {
+      // Chosen after the call was over, or after a stop: nobody else can reach this one.
+      if (callRef.current !== call || call.leaving || call.choosing !== choice) { screen.stop(); return; }
+      call.screen = screen;
+      setSharing(true);
+      call.engine?.screenShared?.(true);
+    }, () => { /* they chose nothing, or the browser may not */ }).then(() => { if (call.choosing === choice) call.choosing = null; });
+  }, [unshare]);
+
   /** A press on Call that cannot even begin: the reason, and no line held. */
   const refuse = useCallback((code: CallErrorCode, detail?: string) => {
     const at = Date.now();
@@ -458,6 +508,8 @@ export function useCall(options: UseCallOptions): CallControls {
     const output = new Audio();
     output.autoplay = true;
     const call: LiveCall = {
+      id: uuid(),
+      ids: 0,
       sessionKey: host.sessionKey(),
       engineId,
       engine: null,
@@ -480,6 +532,8 @@ export function useCall(options: UseCallOptions): CallControls {
       answered: new Set(),
       pausedIn: null,
       closing: Promise.resolve(),
+      screen: null,
+      choosing: null,
       goOn: () => {
         if (!mine() || call.pausedAt === null) return;
         // A computer that slept through the end of the pause.
@@ -545,6 +599,7 @@ export function useCall(options: UseCallOptions): CallControls {
           if (event.final && event.role === "user") {
             if (asksToEndCall(event.text)) leave();
             else if (asksToPauseCall(event.text)) putOnPause("words");
+            else if (asksToStopSharing(event.text)) unshare(call);
           }
           return;
         case "greeting": setSayHello(!event.spoken && !call.before.length); return;
@@ -559,7 +614,7 @@ export function useCall(options: UseCallOptions): CallControls {
       }
     };
 
-    const letGo = host.holdLine?.({ callId: uuid(), sessionKey: call.sessionKey }, () => {
+    const letGo = host.holdLine?.({ callId: call.id, sessionKey: call.sessionKey }, () => {
       if (!mine() || call.leaving) return true;
       if (onlySaidGoodbye(call)) {
         call.askedBackAt = saidIn(call).length;
@@ -573,6 +628,13 @@ export function useCall(options: UseCallOptions): CallControls {
       // The owner was quicker: that it is paused is no news from this turn either.
       for (const engine of call.pausedEngines) call.pausedBy.add(engine);
       return true;
+    }, (what) => {
+      if (!mine()) return "not_sharing";
+      if (what === "stop") return unshare(call) ? "stopped" : "not_sharing";
+      if (!call.screen) return "not_sharing";
+      if (!call.up || call.pausedAt !== null || call.leaving) return "paused";
+      const picture = call.screen.picture();
+      return picture ? { picture } : "no_picture";
     });
     if (letGo) call.cleanups.push(letGo);
     const tellResults = () => { if (call.up && call.pausedAt === null) for (const { text, shown } of call.results.splice(0)) call.engine?.tell?.(text, shown); };
@@ -696,6 +758,8 @@ export function useCall(options: UseCallOptions): CallControls {
           });
           call.lineCleanups.push(silence.stop);
           dispatch({ type: "ready" });
+          // The session after a pause is a new one.
+          if (call.screen) engine?.screenShared?.(true);
           resolve(null);
         };
         void (async () => {
@@ -715,6 +779,7 @@ export function useCall(options: UseCallOptions): CallControls {
           engine = (createEngine ?? defaultEngine)(call.engineId, {
             gateway,
             voice: now?.voice ?? voice,
+            newId: () => `${call.id}-${(call.ids += 1)}`,
             host: {
               ...host,
               sendTurn: async (turn) => {
@@ -730,7 +795,8 @@ export function useCall(options: UseCallOptions): CallControls {
                 const first = untold ? { rangAbout: untold } : {};
                 untold = undefined;
                 const live = mine();
-                return host.sendTurn({ ...turn, clears, ...first }).then((taken) => {
+                const shared = live && call.screen ? { sharesScreen: true } : {};
+                return host.sendTurn({ ...turn, clears, ...first, ...shared }).then((taken) => {
                   // In the call it follows its conversation, as typing does: also into the one this turn began.
                   if (live) conversation = conversationNow();
                   return taken;
@@ -805,7 +871,7 @@ export function useCall(options: UseCallOptions): CallControls {
     void dial(false);
     // The microphone is already asked for: the sound holds nothing up.
     if (mine()) call.tones.dial();
-  }, [closeLine, finish, leave, putOnPause, refuse, words]);
+  }, [closeLine, finish, leave, putOnPause, refuse, unshare, words]);
 
   const hangUp = useCallback(() => finish({ reason: "hangup" }), [finish]);
   const hangUpIn = useCallback((sessionKey: string) => {
@@ -824,6 +890,7 @@ export function useCall(options: UseCallOptions): CallControls {
 
   const pause = useCallback(() => { putOnPause("press"); }, [putOnPause]);
   const resume = useCallback(() => callRef.current?.goOn(), []);
+  const stopSharing = useCallback(() => { unshare(callRef.current); }, [unshare]);
 
   const setMinimised = useCallback((minimised: boolean) => dispatch({ type: "minimise", minimised }), []);
   const interrupt = useCallback(() => callRef.current?.engine?.interrupt(), []);
@@ -883,9 +950,9 @@ export function useCall(options: UseCallOptions): CallControls {
 
   return useMemo(
     () => ({
-      state, engine, fullDuplex, sayHello, pausesSoon, secondsLeft, failure, about, words,
-      dismissFailure, start, hangUp, hangUpIn, toggleMute, pause, resume, setMinimised, interrupt, outputLevel, output,
+      state, engine, fullDuplex, sayHello, pausesSoon, secondsLeft, failure, about, sharing, words,
+      dismissFailure, start, hangUp, hangUpIn, toggleMute, pause, resume, shareScreen, stopSharing, setMinimised, interrupt, outputLevel, output,
     }),
-    [state, engine, fullDuplex, sayHello, pausesSoon, secondsLeft, failure, about, words, dismissFailure, start, hangUp, hangUpIn, toggleMute, pause, resume, setMinimised, interrupt, outputLevel, output],
+    [state, engine, fullDuplex, sayHello, pausesSoon, secondsLeft, failure, about, sharing, words, dismissFailure, start, hangUp, hangUpIn, toggleMute, pause, resume, shareScreen, stopSharing, setMinimised, interrupt, outputLevel, output],
   );
 }

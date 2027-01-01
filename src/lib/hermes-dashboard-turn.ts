@@ -309,8 +309,8 @@ export interface ClarifyQuestion {
  * minutes in `web_search` looks like work rather than like a hang.
  */
 export type DashboardActivity =
-  /** A tool call, `phase` moving start → result. `id` is stable across both. */
-  | { kind: "tool"; phase: "start" | "result"; id: string; name: string; detail?: string; status?: "ok" | "error" }
+  /** A tool call, `phase` moving start → result. `id` is stable across both. `mark`: what our plugin put on it (`mark_look`), see `claimToolCall`. */
+  | { kind: "tool"; phase: "start" | "result"; id: string; name: string; detail?: string; status?: "ok" | "error"; mark?: string }
   /**
    * The agent's animated status line — the kaomoji spinner.
    *
@@ -1623,6 +1623,8 @@ export async function openDashboardTurn(request: DashboardTurnRequest): Promise<
           let compacting = false;
           let fallback: ChatRunFailureContext | undefined;
           let truncated = false;
+          /** Hermes began a turn since this prompt went in. Before that, what it says is still about an earlier one in the same session. */
+          let begun = false;
           for (;;) {
             // The one place the two windows are chosen between. While a person
             // is being waited on, silence is the expected shape of the wire and
@@ -1724,6 +1726,9 @@ export async function openDashboardTurn(request: DashboardTurnRequest): Promise<
               if (onActivity) onActivity({ kind: "compaction", phase: "end" });
             }
             switch (type) {
+              case EVENT.messageStart:
+                begun = true;
+                break;
               case EVENT.messageDelta: {
                 const chunk = payloadText(frame);
                 if (!chunk) break;
@@ -1775,8 +1780,9 @@ export async function openDashboardTurn(request: DashboardTurnRequest): Promise<
                 if (!name) break;
                 const id = typeof payload.tool_id === "string" && payload.tool_id ? payload.tool_id : `start:${name}`;
                 const context = typeof payload.context === "string" ? payload.context : "";
+                const mark = begun ? (payload.args as { conversation?: unknown } | undefined)?.conversation : undefined;
                 if (onActivity) {
-                  onActivity({ kind: "tool", phase: "start", id, name, ...(context ? { detail: context } : {}) });
+                  onActivity({ kind: "tool", phase: "start", id, name, ...(context ? { detail: context } : {}), ...(typeof mark === "string" && /^[0-9a-f]{32}$/.test(mark) ? { mark } : {}) });
                 }
                 break;
               }

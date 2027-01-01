@@ -11,9 +11,10 @@ import {
   type CallEvent,
   type CallStartOptions,
   REQUEST_FAILED,
+  screenNote,
   toldAfterPause,
 } from "./engine";
-import { asksToEndCall, asksToPauseCall, speaksOfEndingCall, speaksOfPausingCall } from "./end-request";
+import { asksToEndCall, asksToPauseCall, speaksOfEndingCall, speaksOfPausingCall, speaksOfStoppingShare } from "./end-request";
 import { LIVE_LEVEL_POLL_MS, LIVE_SPEAKING_HOLD_MS, LIVE_SPEAKING_LEVEL, voiceFinished } from "./engine-openclaw-live";
 import { askAssistant, withDeadline, type SimpleCallOptions } from "./engine-simple";
 import type { ClawboxAiLive } from "./pick";
@@ -176,6 +177,8 @@ export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEn
   let ownerHeardAt = 0;
   /** The last words went to the assistant without a delegation; one that comes for them after all finds none. */
   let wishTaken = false;
+  /** The user's screen is shared. */
+  let shared = false;
   /** Runs out when the owner has said nothing more: the provider sends pieces and never says which one is the last. */
   let finishedTimer: ReturnType<typeof setTimeout> | null = null;
   /** One turn per delegation, however often it is announced, and one at a time. */
@@ -335,7 +338,8 @@ export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEn
   const takeWish = () => {
     const last = runs.findLast((run) => run.role === "user");
     const unsent = last?.text.slice(last.sent) ?? "";
-    if (![speaksOfEndingCall, speaksOfPausingCall].some((wish) => wish(unsent) && wish(utterance(last)))) return;
+    const wishes = [speaksOfEndingCall, speaksOfPausingCall, ...(shared ? [speaksOfStoppingShare] : [])];
+    if (!wishes.some((wish) => wish(unsent) && wish(utterance(last)))) return;
     wishTaken = true;
     queue(null, takeRequest);
   };
@@ -537,6 +541,10 @@ export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEn
     hearing: () => microphone.hears(Date.now()),
     goodbye: () => { deaf = true; return voiceFinished(() => speaking, () => stopped); },
     tell: (answer) => append("commentary", null, fitAppend(toldAfterPause(answer))),
+    screenShared(on) {
+      shared = on;
+      append("thinking", null, screenNote(on));
+    },
     heard: () => runs.map(({ role, text, at }) => ({ role, text: text.trim(), at })).filter((line) => line.text),
     stop(reason) {
       if (stopping) return stopping;

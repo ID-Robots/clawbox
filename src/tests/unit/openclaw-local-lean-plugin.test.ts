@@ -220,7 +220,7 @@ describe("the plugin as the gateway loads it", () => {
   it("registers one before_prompt_build hook that answers for local turns only", async () => {
     const handlers = registered();
     // And two that note which model calls the Coding Agent's run tool (TASK-3660 P2).
-    expect(Object.keys(handlers)).toEqual(["before_prompt_build", "message_received", "before_tool_call"]);
+    expect(Object.keys(handlers)).toEqual(["before_prompt_build", "message_received", "agent_end", "before_tool_call"]);
     const local = await handlers.before_prompt_build({ prompt: "hi" }, { modelProviderId: "llamacpp" }) as { systemPrompt?: string };
     expect(local?.systemPrompt).toBeTruthy();
     await expect(Promise.resolve(handlers.before_prompt_build({ prompt: "hi" }, { modelProviderId: "deepseek" }))).resolves.toBeUndefined();
@@ -383,6 +383,66 @@ describe("which model calls the Coding Agent's run tool (TASK-3660 P2)", () => {
       expect(await by("clawbox__microsoft_mail_search", requester)).toEqual({ params: { conversation: mark("guest") } });
       expect(await by("clawbox__call_end", requester)).toEqual({ params: { conversation } });
     }
+    // The screen shared in a call (TASK-4113) is seen in that call alone: a look is named with its run too, and a message from a channel in the same chat as one.
+    for (const params of [{}, { conversation: "agent:main:main" }]) {
+      expect(await handlers.before_tool_call({ toolName: "clawbox__call_screen", params: { action: "look", ...params } }, asker)).toEqual({ params: { action: "look", conversation } });
+    }
+    expect(await by("clawbox__call_screen", { channel: "telegram", senderId: "6", senderIsOwner: true })).toEqual({ params: { conversation: mark(`${asker.sessionKey} telegram`) } });
+    expect(await by("clawbox__call_screen", { channel: "webchat", senderId: "x" })).toEqual({ params: { conversation } });
+    const looks = (runId: string, name = "clawbox__call_screen") => handlers.before_tool_call(name === "dispatch_action" ? { toolName: name, params: { id: "clawbox__call_screen", conversation: "x" } } : { toolName: name, params: {} }, { ...asker, runId });
+    expect(await looks("call-1-3")).toEqual({ params: { conversation: mark(`run=call-1-3 ${asker.sessionKey}`) } });
+    expect(await looks("call-1-3", "dispatch_action")).toEqual({ params: { id: "clawbox__call_screen", conversation: mark(`run=call-1-3 ${asker.sessionKey}`) } });
+    expect(await looks("call-1-3", "clawbox__call_end"), "no other tool is asked for its run").toEqual({ params: { conversation } });
+    expect(await looks("x agent:main:main"), "a page names its runs, and must not name a conversation with that").toEqual({ params: { conversation } });
+    // The gateway names a live call's run by itself: it goes with when it was first heard of, also when a fallback begins it anew.
+    const clock = vi.spyOn(Date, "now").mockReturnValue(5_000);
+    await handlers.before_prompt_build({ prompt: "hi" }, { runId: "talk-realtime-consult-9" });
+    clock.mockReturnValue(9_000);
+    await handlers.before_prompt_build({ prompt: "hi" }, { runId: "talk-realtime-consult-9" });
+    expect(await looks("talk-realtime-consult-9")).toEqual({ params: { conversation: mark(`run=talk-realtime-consult-9@5000 ${asker.sessionKey}`) } });
+    // One that began right behind another may have been asked in an earlier call, and waited: it counts from when that one began.
+    const begins = async (at: number, runId: string, sessionKey: string) => {
+      clock.mockReturnValue(at);
+      await handlers.before_prompt_build({ prompt: "hi" }, { runId, sessionKey });
+      return /@(\d+) /.exec(((await looks(runId)) as { params: { conversation: string } }).params.conversation)?.[1];
+    };
+    const ends = (at: number, runId: string) => { clock.mockReturnValue(at); return handlers.agent_end({ messages: [], success: true }, { runId }); };
+    await ends(20_000, "talk-realtime-consult-9");
+    expect(await begins(40_000, "talk-1", "agent:main:main"), "nothing was before it").toBe("40000");
+    expect(await begins(50_000, "talk-2", "agent:main:main"), "the one before is not over").toBe("40000");
+    await ends(60_000, "talk-2");
+    expect(await begins(63_000, "talk-3", "agent:main:main"), "through a whole queue").toBe("40000");
+    await ends(70_000, "talk-3");
+    expect(await begins(73_000, "talk-4", "agent:main:clawbox-u-ann"), "all live calls wait in one queue").toBe("40000");
+    await ends(80_000, "talk-4");
+    expect(await begins(90_000, "talk-5", "agent:main:main"), "long enough after").toBe("90000");
+    await ends(91_000, "talk-5");
+    await begins(200_000, "call-1-9", "agent:main:main");
+    await ends(230_000, "call-1-9");
+    expect(await begins(231_000, "talk-6", "agent:main:main"), "behind a typed or spoken turn of the conversation").toBe("200000");
+    await ends(240_000, "talk-6");
+    await begins(300_000, "call-1-10", "agent:main:main");
+    for (let n = 0; n < 250; n += 1) {
+      await begins(301_000, `other-${n}`, `agent:main:other-${n}`);
+      await ends(301_000, `other-${n}`);
+    }
+    expect(await begins(320_000, "talk-7", "agent:main:main"), "behind one still going, however many others came and went").toBe("300000");
+    await ends(330_000, "talk-7");
+    await begins(400_000, "call-1-11", "agent:main:main");
+    for (let n = 0; n < 250; n += 1) await begins(401_000, `going-${n}`, `agent:main:going-${n}`);
+    expect(await begins(420_000, "talk-8", "agent:main:main"), "behind one still going, with all the others going too").toBe("400000");
+    await ends(430_000, "talk-8");
+    await begins(500_000, "call-1-12", "agent:main:ann");
+    await ends(510_000, "call-1-12");
+    for (let n = 0; n < 5; n += 1) await begins(511_000, `more-${n}`, `agent:main:more-${n}`);
+    expect(await begins(512_000, "talk-9", "agent:main:ann"), "behind one just over, with all the others going").toBe("500000");
+    // One never heard to end is forgotten once OpenClaw's own limit for a run is past, so that they do not pile up.
+    const days = 49 * 3_600_000;
+    expect(await begins(days, "talk-10", "agent:main:going-248"), "behind one of two days ago, with no cleanup").toBe(String(days));
+    for (let n = 0; n < 600; n += 1) await begins(days, `later-${n}`, `agent:main:later-${n}`);
+    expect(await begins(days, "talk-11", "agent:main:going-249"), "behind one of two days ago").toBe(String(days));
+    clock.mockRestore();
+    expect(await looks("talk-never-heard-of")).toEqual({ params: { conversation: mark(`run=talk-never-heard-of ${asker.sessionKey}`) } });
     for (const requester of [{ channel: "telegram", senderId: "6", senderIsOwner: true }, { channel: "webchat", senderId: "x" }]) {
       expect(await by("clawbox__slack_post", requester)).toEqual({ params: { conversation } });
     }

@@ -368,6 +368,26 @@ export function turnsCalling(tool: RegExp): string[] {
 }
 
 /**
+ * The running turns in which Hermes said that a tool named like `tool` begins
+ * under this mark (a `tool` frame) and has not said that it ended. The mark is
+ * taken off with that: it answers for one request.
+ */
+export function claimToolCall(tool: RegExp, mark: string): Array<{ sessionKey: string; turnId: string }> {
+  const claimed: Array<{ sessionKey: string; turnId: string }> = [];
+  for (const [sessionKey, turns] of registry()) {
+    for (const turn of turns) {
+      if (turn.ended || turn.controller.signal.aborted) continue;
+      const calls = turn.frames.filter((frame) => frame.event === "tool").map((frame) => frame.data as { phase?: string; id?: string; name?: string; mark?: string });
+      const at = calls.findIndex((call) => call.mark === mark && tool.test(String(call.name)));
+      if (at < 0) continue;
+      delete calls[at].mark;
+      if (!calls.slice(at).some((call) => call.phase === "result" && call.id === calls[at].id)) claimed.push({ sessionKey, turnId: turn.id });
+    }
+  }
+  return claimed;
+}
+
+/**
  * What the newest running turn under `sessionKey` is doing: its latest
  * `status` or `tool` frame, or null when it has said neither (or nothing is
  * running). For the Live activity view (src/lib/live-activity.ts). Read-only:

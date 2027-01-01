@@ -667,7 +667,7 @@ export class OpenClawGatewayAdapter implements HarnessAdapter {
         deliver: false,
         idempotencyKey: req.idempotencyKey,
         ...(req.ownRun ? { queueMode: "followup" } : {}),
-        ...(req.callerSpeaks ? { workContext: { page: "voice call", detail: spokenTurnFacts(req.rangAbout) } } : {}),
+        ...(req.callerSpeaks ? { workContext: { page: "voice call", detail: spokenTurnFacts(req.rangAbout, req.sharesScreen) } } : {}),
       });
       this.lastTurns.set(sessionKey, [...(this.lastTurns.get(sessionKey) ?? []), req.idempotencyKey].slice(-8));
     } catch (err) {
