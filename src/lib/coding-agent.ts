@@ -123,6 +123,7 @@ import {
   readOlderRunRecord,
   releaseHarnessTranscripts,
   removeOlderRun,
+  amendOlderRun,
   writeOlderRun,
   type TranscriptPinResult,
 } from "@/lib/coding-run-history";
@@ -6863,6 +6864,8 @@ interface RunStore {
   acceptanceScrub?: Map<string, readonly RunSecret[]>;
   /** Every credential a run was handed since it started — see runCredentialScrub. Optional: a store from an older module. */
   runCredentialScrub?: Map<string, readonly KeptSecret[]>;
+  /** The runs that left the list, by session — see leftHandings. Optional: a store from an older module. */
+  leftHandings?: Map<string, Set<string>>;
   /** Runs whose record says settled while their commit is still being made — see waitForRun. */
   unannounced: Set<string>;
   /** Runs whose proof pack is being written, and how many writes — see heldOn. Optional: a store from an older module. */
@@ -10206,9 +10209,13 @@ async function heldByEarlierRun(previous: CodingRun, resumed = false): Promise<{
   return { values, missing: [...new Set(missing)], vouched };
 }
 
-/** The runs of a session, each with when it was last handed what it holds. */
+/** What sessionHandings says of a run that has left the list with what it held (noteSessionLeft), by session: a start being prepared then must still see it. */
+const leftHandings: Map<string, Set<string>> = store.leftHandings ?? (store.leftHandings = new Map<string, Set<string>>());
+const handingOf = (r: CodingRun): string => `${r.id} ${handedAt(r)}`;
+
+/** The runs of a session, those that left the list too, each with when it was last handed what it holds. */
 const sessionHandings = (sessionId: string | null, exceptRunId?: string): string[] =>
-  sessionId === null ? [] : loadRuns().filter((r) => r.sessionId === sessionId && r.id !== exceptRunId).map((r) => `${r.id} ${handedAt(r)}`);
+  sessionId === null ? [] : [...loadRuns().filter((r) => r.sessionId === sessionId && r.id !== exceptRunId).map(handingOf), ...(leftHandings.get(sessionId) ?? [])];
 
 /**
  * Asked in the step that starts a run in a session, as refuseHeldFolder is:
@@ -21006,12 +21013,19 @@ function heldNothing(run: CodingRun): boolean {
  * A run leaves the live list with what it held, and the session it shared goes
  * on: the runs of that session that stay say so on their records, unless one
  * of them was given it all. Not one that began after it: that one was told.
+ * One that gave up and lies in the older history can be continued from there
+ * (recallOlderRun): its record says so too.
  */
 function noteSessionLeft(leaving: CodingRun, staying: readonly CodingRun[]): void {
   if (!leaving.sessionId || heldNothing(leaving)) return;
+  leftHandings.set(leaving.sessionId, (leftHandings.get(leaving.sessionId) ?? new Set<string>()).add(handingOf(leaving)));
   const session = staying.filter((r) => r.id !== leaving.id && r.sessionId === leaving.sessionId);
   if (session.some((r) => toldAllOf(r, leaving))) return;
   for (const r of session) if (handedSince(leaving, r)) r.sessionKnowsMore = true;
+  for (const entry of hasOlderRuns() ? olderRunIndex() : []) {
+    const older = entry.status === "gave_up" && entry.id !== leaving.id ? readOlderRun(entry.id) : null;
+    if (older?.sessionId === leaving.sessionId && !older.sessionKnowsMore && handedSince(leaving, older)) amendOlderRun(older.id, { sessionKnowsMore: true });
+  }
 }
 
 /**
@@ -22788,6 +22802,7 @@ function endEveryLiveRun(): ChildProcess[] {
   runSecretEnv.clear();
   acceptanceScrub.clear();
   runCredentialScrub.clear();
+  leftHandings.clear();
   proofScrub.clear();
   proofAfterRestart.clear();
   proofPackWriting.clear();
