@@ -8,6 +8,7 @@ import {
   CallCrabButton,
   CallHint,
   CallLastMinute,
+  CallLouderButton,
   CallMotion,
   CallPauseButton,
   CallRoundButton,
@@ -24,6 +25,7 @@ import {
   useCallTimeLeft,
   type CallViewProps,
 } from "@/components/CallParts";
+import { useLouder } from "@/hooks/useLouder";
 import { isCallLive } from "@/lib/call/call-state";
 import { useTr } from "@/lib/i18n-floor";
 import { DESKTOP_LAYERS } from "@/lib/window-snap";
@@ -114,6 +116,7 @@ function Card({ call, name }: CallViewProps) {
   const timeLeft = useCallTimeLeft(call);
   const errorText = useCallFailureText(call);
   const { state } = call;
+  const louder = useLouder(call);
   const { ref, onPointerDown, place } = useDraggable(`${state.phase} ${state.minimised} ${timeLeft !== null} ${call.pausesSoon} ${call.sharing}`);
   const live = isCallLive(state.phase);
   const paused = state.phase === "paused";
@@ -189,7 +192,8 @@ function Card({ call, name }: CallViewProps) {
       <CallHint call={call} style={{ marginTop: 12, fontSize: 12.5, color: "rgba(255,255,255,0.75)" }} />
       <CallSharing call={call} style={{ marginTop: 12 }} />
       {live && (
-        <div style={{ display: "flex", justifyContent: "center", gap: 18, marginTop: 14 }}>
+        <div style={{ display: "flex", justifyContent: "center", gap: 8, marginTop: 14 }}>
+          <CallLouderButton louder={louder} size={46} icon={20} />
           {mute(46, 20)}
           <CallShareButton call={call} size={46} icon={20} />
           <CallPauseButton call={call} size={46} icon={20} />

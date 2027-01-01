@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import {
   CallAbout,
@@ -8,6 +8,7 @@ import {
   CallCrabButton,
   CallHint,
   CallLastMinute,
+  CallLouderButton,
   CallMotion,
   CallPauseButton,
   CallRoundButton,
@@ -18,47 +19,16 @@ import {
   HangUpIcon,
   MicIcon,
   ShrinkIcon,
-  SpeakerIcon,
   useCallFailureText,
   useCallStatus,
   useCallTimeLeft,
   type CallViewProps,
 } from "@/components/CallParts";
+import { useLouder } from "@/hooks/useLouder";
 import { useModalDialog } from "@/hooks/useModalDialog";
 import { isCallLive } from "@/lib/call/call-state";
 import { useTr } from "@/lib/i18n-floor";
 import { DESKTOP_LAYERS } from "@/lib/window-snap";
-
-/**
- * The Speaker button exists only where the browser can really send the sound
- * somewhere else: it has `setSinkId` and names a second output. Anywhere else
- * the button would do nothing, so there is none.
- */
-function useSpeaker(output: () => HTMLAudioElement | null, ready: boolean) {
-  const [speakerId, setSpeakerId] = useState<string | null>(null);
-  const [on, setOn] = useState(false);
-  useEffect(() => {
-    if (!ready || typeof HTMLMediaElement === "undefined" || !("setSinkId" in HTMLMediaElement.prototype)) return;
-    let gone = false;
-    navigator.mediaDevices?.enumerateDevices?.().then((devices) => {
-      if (gone) return;
-      const others = devices.filter((d) => d.kind === "audiooutput" && d.deviceId && d.deviceId !== "default" && d.deviceId !== "communications");
-      const speaker = others.find((d) => /speaker/i.test(d.label) && !/ear/i.test(d.label)) ?? null;
-      setSpeakerId(speaker && others.length > 1 ? speaker.deviceId : null);
-    }).catch(() => { /* no list, no button */ });
-    // The next call has a sound element of its own, on the default output.
-    return () => { gone = true; setOn(false); };
-  }, [ready]);
-  const toggle = async () => {
-    const element = output() as (HTMLAudioElement & { setSinkId?: (id: string) => Promise<void> }) | null;
-    if (!element?.setSinkId || !speakerId) return;
-    try {
-      await element.setSinkId(on ? "" : speakerId);
-      setOn(!on);
-    } catch { /* unplugged meanwhile: the sound stays where it is */ }
-  };
-  return { available: speakerId !== null, on, toggle };
-}
 
 const LAYER: React.CSSProperties = { position: "fixed", zIndex: DESKTOP_LAYERS.overlay };
 const BAR: React.CSSProperties = {
@@ -81,7 +51,7 @@ export default function CallScreen({ call, name }: CallViewProps) {
   const { state } = call;
   const live = isCallLive(state.phase);
   const paused = state.phase === "paused";
-  const speaker = useSpeaker(call.output, live && state.phase !== "connecting");
+  const louder = useLouder(call);
   const up = state.phase !== "idle";
   const full = up && !state.minimised;
   const openerRef = useRef<Element | null>(null);
@@ -203,14 +173,11 @@ export default function CallScreen({ call, name }: CallViewProps) {
       </div>
       <CallSharing call={call} style={{ position: "relative", flexShrink: 0, width: "calc(100% - 40px)", maxWidth: 420, marginBottom: 22, fontSize: 15 }} />
       {live && (
-        <div style={{ position: "relative", flexShrink: 0, width: "100%", display: "grid", gridAutoFlow: "column", gridAutoColumns: "minmax(0, 116px)", justifyContent: "center" }}>
+        <div className="call-row" style={{ position: "relative", flexShrink: 0, width: "100%", display: "flex", flexWrap: "wrap", rowGap: 28, justifyContent: "center" }}>
           {/* The buttons there are, in the middle as a group: columns of one width, 40 px between the
-              buttons (less on a narrow phone), so no word under them moves anything. */}
-          {speaker.available && (
-            <CallRoundButton label={tr("call.speaker", "Speaker")} size={76} tone={speaker.on ? "on" : "glass"} pressed={speaker.on} showLabel onClick={() => void speaker.toggle()} testId="call-speaker">
-              <SpeakerIcon size={30} />
-            </CallRoundButton>
-          )}
+              buttons (less on a narrow phone), so no word under them moves anything. Four fit on the
+              narrowest phone; a fifth, where a screen can be shared, stands under them. */}
+          <CallLouderButton louder={louder} size={76} icon={30} showLabel />
           <CallPauseButton call={call} size={76} icon={30} showLabel />
           <CallRoundButton label={tr("call.end", "End")} size={76} tone="end" showLabel onClick={call.hangUp} testId="call-end">
             <HangUpIcon size={36} />

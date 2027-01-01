@@ -187,7 +187,7 @@ export interface CallControls {
   setMinimised(minimised: boolean): void;
   interrupt(): void;
   outputLevel(): number;
-  /** The sound's own element, for the Speaker button. */
+  /** The sound's own element, for the Louder button. */
   output(): HTMLAudioElement | null;
 }
 
