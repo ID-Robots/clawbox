@@ -1946,7 +1946,7 @@ export const ja: Record<string, string> = {
   "whatsNew.lookBody": "どの ClawBox も外観が新しくなりました。標準の Anthropomorphic はほぼ黒、Open Air は明るい配色です。設定 → 外観と言語で選ぶと、デスクトップ、アプリ、チャットがすぐに切り替わります。設定は「やりたいこと」の順に並び、検索もできます。「状態」では ClawBox の調子がわかりやすい言葉で示されます。",
   "whatsNew.lookSummary": "ほぼ黒の Anthropomorphic か明るい Open Air を、デスクトップ、アプリ、チャットに。設定は検索できます。",
   "whatsNew.callTitle": "アシスタントに電話する",
-  "whatsNew.callBody": "チャットのマイクの横にある通話ボタンを押して話してください。アシスタントは声で答え、通話中も ClawBox で作業できます。OpenClaw でも Hermes でも使えます。最初はオフの 2 つのスイッチで、アシスタントからの電話と、Hey Mycroft と言って通話を始めることを許可できます。",
+  "whatsNew.callBody": "チャットのマイクの横にある通話ボタンを押して話してください。アシスタントは声で答え、通話中も ClawBox で作業できます。OpenClaw でも Hermes でも使えます。最初はオフのスイッチをオンにすると、アシスタントがあなたに電話できるようになります。",
   "whatsNew.callSummary": "チャットの通話ボタンを押して話すと、アシスタントが声で答え、通話中も作業できます。",
   "whatsNew.wordsTitle": "話している言葉をチャットで読む",
   "whatsNew.wordsBody": "ライブ通話では、アシスタントの言葉が話すのに合わせてチャットに表示され、いま話しているところが強調されます。読みながら聞いたり、名前や時刻を見返したりできます。通話が終わると、「通話終了」カードに文字起こしが残ります。ライブ通話には、ChatGPT でサインインした OpenClaw、またはライブ通話を提供する ClawBox AI アカウントが必要です。",

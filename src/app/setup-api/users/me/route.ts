@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { wakeWordEnabled } from "@/lib/call/wake-word-switch";
 import { listUsers } from "@/lib/clawbox-users";
 import { cookieClaims } from "@/lib/owner-session";
 import { pairedCookieFlags, renewPairedSession } from "@/lib/phone-pairing";
@@ -43,8 +44,9 @@ export async function GET(request: Request) {
   const [openclawShared, orgMode, trial] = await Promise.all([readOpenclawShared(), readOrgMode(), isTrialBox()]);
   const res = NextResponse.json(
     // `trial` only on a trial VM (TASK-3117), so the desktop never offers a
-    // ClawBox AI login there; every other box answers as before.
-    { username: identity.username, isOwner: identity.isOwner, multiUser, openclawShared, orgMode, ...(trial ? { trial: true } : {}) },
+    // ClawBox AI login there; every other box answers as before. `wakeWord`
+    // only for the owner of a box with that flag on.
+    { username: identity.username, isOwner: identity.isOwner, multiUser, openclawShared, orgMode, ...(trial ? { trial: true } : {}), ...(identity.isOwner && wakeWordEnabled() ? { wakeWord: true } : {}) },
     { headers: { "cache-control": "no-store" } },
   );
   if (renewed) res.cookies.set("clawbox_session", renewed.value, pairedCookieFlags(request, renewed.maxAge));

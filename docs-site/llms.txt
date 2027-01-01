@@ -53,7 +53,7 @@ Key facts: web UI at http://<box-ip> port 80 (never :18789 — that's the token-
 ## Using ClawBox
 
 - [Chat](https://docs.clawbox.com/guides/chat): two surfaces — the mascot chat panel (provider/model/reasoning pills, hot-applied with no gateway restart) and the full Chat app (no pickers); `/` slash-command autocomplete on both editions, read from the harness's own catalogue (`commands.list` on OpenClaw, `commands.catalog` on Hermes); question / approval / email-approval cards; a failed turn names the provider's reason and says when a fallback model answered; spoken replies OFF by default
-- [Voice Calls](https://docs.clawbox.com/guides/voice-calls): calling the assistant from the chat (live call on OpenClaw with a ChatGPT sign-in, simple call on both editions), what a call needs (https or the box's own screen), the wake phrase and the assistant's own rings, both off by default
+- [Voice Calls](https://docs.clawbox.com/guides/voice-calls): calling the assistant from the chat (live call on OpenClaw with a ChatGPT sign-in, simple call on both editions), what a call needs (https or the box's own screen), the assistant's own rings, off by default
 - [Your Phone](https://docs.clawbox.com/guides/phone): pairing a phone with a QR code in Settings → From anywhere (one use, 5 minutes, Remote Access on), notifications, revoking a phone
 - [Agent Roles](https://docs.clawbox.com/guides/agent-roles): 15 ready agents in the Store (Skills on Hermes), installing, chatting and uninstalling
 - [Approvals, Activity & Spend](https://docs.clawbox.com/guides/approvals): the Approvals and Live activity apps, and spend and limits per agent in Settings → AI → What it costs; owner only

@@ -22,6 +22,8 @@ export interface SessionUser {
   orgMode: boolean;
   /** A trial VM (TASK-3117, docs/agents/trial-vm.md): the desktop offers no ClawBox AI login. */
   trial?: boolean;
+  /** The owner's, where the wake phrase is switched on for this box (src/lib/call/wake-word-switch.ts). */
+  wakeWord?: boolean;
 }
 
 let pending: Promise<SessionUser | null> | null = null;
@@ -37,6 +39,7 @@ function parse(data: unknown): SessionUser | null {
     openclawShared: d.openclawShared === true,
     orgMode: d.orgMode === true,
     trial: d.trial === true,
+    wakeWord: d.wakeWord === true,
   };
 }
 

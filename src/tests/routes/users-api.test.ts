@@ -210,6 +210,19 @@ describe("/setup-api/users/me", () => {
     expect(await res.json()).toMatchObject({ username: "clawbox", isOwner: true, trial: true });
   });
 
+  it("names the wake phrase to the owner alone, and only with its flag on", async () => {
+    const { GET } = await import("@/app/setup-api/users/me/route");
+    const answer = async (isOwner: boolean) => {
+      vi.mocked(sessionIdentity).mockResolvedValue({ username: "clawbox", isOwner });
+      return (await GET(new Request("http://localhost/setup-api/users/me"))).json();
+    };
+    vi.stubEnv("CLAWBOX_WAKE_WORD_ENABLED", "1");
+    expect(await answer(true)).toMatchObject({ wakeWord: true });
+    expect(await answer(false)).not.toHaveProperty("wakeWord");
+    vi.unstubAllEnvs();
+    expect(await answer(true)).not.toHaveProperty("wakeWord");
+  });
+
   it("answers 401 without a session (the MCP bearer is not a person)", async () => {
     vi.mocked(sessionIdentity).mockResolvedValue(null);
     const { GET } = await import("@/app/setup-api/users/me/route");

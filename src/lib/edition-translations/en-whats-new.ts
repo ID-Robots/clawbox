@@ -26,7 +26,7 @@ export const whatsNewEn: Record<string, string> = {
   "whatsNew.lookSummary": "Near-black Anthropomorphic or light Open Air, for the desktop, the apps and the chat. Settings has a search.",
   "whatsNew.callTitle": "Call your assistant",
   "whatsNew.callBody":
-    "Press the call button beside the microphone in the chat and talk. The assistant answers out loud and can work on the box during the call, on OpenClaw and on Hermes. Two switches, both off at first, let the assistant call you and let you start a call by saying Hey Mycroft.",
+    "Press the call button beside the microphone in the chat and talk. The assistant answers out loud and can work on the box during the call, on OpenClaw and on Hermes. One switch, off at first, lets the assistant call you.",
   "whatsNew.callSummary": "Press the call button in the chat and talk. The assistant answers out loud and can work during the call.",
   "whatsNew.wordsTitle": "Read along while it talks",
   "whatsNew.wordsBody":

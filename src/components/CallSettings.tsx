@@ -13,6 +13,7 @@ import { CALL_SILENCE_MINUTES, DEFAULT_CALL_SILENCE_MINUTES } from "@/lib/call/s
 import { readCaptureAvailability } from "@/lib/chat-voice-input";
 import { useTr } from "@/lib/i18n-floor";
 import { CALL_SETTINGS_CHANGED_EVENT } from "@/lib/ui-events";
+import { useSettledSessionUser } from "@/lib/use-session-user";
 
 type CallChoices = { engine?: string; voice?: string; silenceMinutes?: number };
 
@@ -28,6 +29,7 @@ export default function CallSettings() {
   const tr = useTr();
   const errorText = useCallErrorText();
   const readiness = useCallReadiness({ enabled: true, sessionKey: "" });
+  const wakeWord = useSettledSessionUser()?.wakeWord;
   const insecure = useSyncExternalStore(noSubscription, readInsecure, () => false);
   const [picked, setPicked] = useState<CallChoices>({});
   const [saving, setSaving] = useState(false);
@@ -134,7 +136,7 @@ export default function CallSettings() {
         {unsaved && <Note tone="bad">{tr("call.settings.saveFailed", "That could not be saved. Try again.")}</Note>}
       </Pad>
       <CallRingSettings />
-      <WakeWordSettings insecure={insecure} />
+      {wakeWord && <WakeWordSettings insecure={insecure} />}
     </Section>
   );
 }

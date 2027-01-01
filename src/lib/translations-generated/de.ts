@@ -7631,7 +7631,7 @@ const table: Record<string, string> = {
   "whatsNew.agentChartSummary": "Sehen Sie die Läufe des Coding-Agents live in einem Diagramm arbeiten, und schreiben Sie einem Lauf, während er arbeitet.",
   "whatsNew.agentChartTitle": "Der Coding-Agent als Live-Diagramm",
   "whatsNew.back": "Zurück",
-  "whatsNew.callBody": "Drücken Sie im Chat die Anruftaste neben dem Mikrofon und sprechen Sie. Der Assistent antwortet laut und kann während des Anrufs an der Box arbeiten, unter OpenClaw und Hermes. Zwei Schalter, beide anfangs aus, lassen den Assistenten Sie anrufen und Sie einen Anruf mit den Worten Hey Mycroft beginnen.",
+  "whatsNew.callBody": "Drücken Sie im Chat die Anruftaste neben dem Mikrofon und sprechen Sie. Der Assistent antwortet laut und kann während des Anrufs an der Box arbeiten, unter OpenClaw und Hermes. Ein Schalter, anfangs aus, lässt den Assistenten Sie anrufen.",
   "whatsNew.callSummary": "Drücken Sie im Chat die Anruftaste und sprechen Sie. Der Assistent antwortet laut und kann dabei arbeiten.",
   "whatsNew.callTitle": "Rufen Sie Ihren Assistenten an",
   "whatsNew.checkedBody": "Nach einem größeren Coding-Lauf geht ein eigener Prüfer durch, was Sie verlangt haben, und schickt zurück, was nicht stimmt. Der Coding-Agent öffnet mit dem, was gerade läuft, ein Projekt ist ein Gespräch mit Übersicht, und wenn ein Lauf festhängt, hilft zuerst der Assistent und fragt Sie zuletzt.",

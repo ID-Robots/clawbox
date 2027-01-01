@@ -7631,7 +7631,7 @@ const table: Record<string, string> = {
   "whatsNew.agentChartSummary": "Guarda le esecuzioni dell'agente di codice al lavoro su un grafico dal vivo e scrivi a un'esecuzione mentre lavora.",
   "whatsNew.agentChartTitle": "L'agente di codice, in un grafico dal vivo",
   "whatsNew.back": "Indietro",
-  "whatsNew.callBody": "Premi il pulsante di chiamata accanto al microfono nella chat e parla. L'assistente risponde a voce e può lavorare sulla box durante la chiamata, su OpenClaw e su Hermes. Due interruttori, spenti all'inizio, permettono all'assistente di chiamarti e a te di avviare una chiamata dicendo Hey Mycroft.",
+  "whatsNew.callBody": "Premi il pulsante di chiamata accanto al microfono nella chat e parla. L'assistente risponde a voce e può lavorare sulla box durante la chiamata, su OpenClaw e su Hermes. Un interruttore, spento all'inizio, permette all'assistente di chiamarti.",
   "whatsNew.callSummary": "Premi il pulsante di chiamata nella chat e parla. L'assistente risponde a voce e può lavorare durante la chiamata.",
   "whatsNew.callTitle": "Chiama il tuo assistente",
   "whatsNew.checkedBody": "Dopo un'esecuzione di codice più grande, un controllore separato ripassa ciò che hai chiesto e rimanda indietro ciò che non va. L'agente di codice si apre su ciò che è in corso, un progetto è un'unica conversazione con un riepilogo, e quando un'esecuzione si blocca l'assistente aiuta per primo e chiede a te per ultimo.",

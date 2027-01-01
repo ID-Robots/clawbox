@@ -13,6 +13,7 @@ import { listenForPhrase, setWakePage, switchWakeWord, WAKE_COOLDOWN_MS } from "
 import type { WakeStatus } from "@/lib/call/wake-store";
 import type { WakeWorkerAnswer, WakeWorkerRequest } from "@/lib/call/wake-worker";
 import type { HarnessAdapter } from "@/lib/harness/transport";
+import { _resetSessionUserForTest } from "@/lib/use-session-user";
 import { FakeMic } from "@/tests/helpers/fake-call";
 
 /** The wake phrase on the desktop: what it starts, when it listens, and what the owner sees of it. */
@@ -115,6 +116,8 @@ const READY: CallReadiness = {
   available: { "openclaw-live": false, simple: true }, liveSupported: false, assistantName: "Nova",
 };
 const CHECK = { weights: [1], bias: 0, threshold: 0.7 };
+/** What `/users/me` says of the flag (wake-word-switch.ts). */
+let flag: boolean;
 let readiness: Partial<CallReadiness>;
 let status: WakeStatus;
 /** What the box takes its time for, before it says which phrase it has. */
@@ -135,6 +138,8 @@ beforeEach(() => {
   waiting = false;
   uploads = Infinity;
   opening = null;
+  flag = true;
+  _resetSessionUserForTest();
   readiness = {};
   trained = CHECK;
   status = { phrase: "Hey Mycroft", version: "1", voice: "v1", samples: [], check: null };
@@ -153,6 +158,7 @@ beforeEach(() => {
   vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
     const method = init?.method ?? "GET";
     asked.push({ method, path: url });
+    if (url === "/setup-api/users/me") return Response.json({ username: "clawbox", isOwner: true, ...(flag && { wakeWord: true }) });
     if (url.includes("/call/readiness")) return Response.json({ ...READY, ...readiness });
     if (url.includes("?sample=")) return new Response(new Uint8Array(8));
     if (method === "GET") await statusRead?.(init?.signal);
@@ -591,6 +597,17 @@ describe("the wake phrase", () => {
 });
 
 describe("Settings → Voice → Calls → the wake phrase", () => {
+  it("is not there with its flag off, and asks the box nothing, models or not", async () => {
+    flag = false;
+    window.localStorage.setItem("clawbox-wake-word", "on");
+    render(<CallSettings />);
+    await screen.findByTestId("call-readiness");
+    await act(async () => {});
+    expect(asked.some((one) => one.path === "/setup-api/users/me")).toBe(true);
+    expect(wakeRequests()).toHaveLength(0);
+    expect(screen.queryByTestId("wake-word-switch")).toBeNull();
+  });
+
   it("is not there on a box without the models", async () => {
     status = { phrase: null, version: "", voice: "v1", samples: [], check: null };
     render(<CallSettings />);
