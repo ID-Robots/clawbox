@@ -421,7 +421,8 @@ function listens(pid, inodes) {
 /** A short, single-line description of a process for the model. */
 function describe(pid) {
   const argv = procArgv(pid).join(" ").replace(/\s+/g, " ").trim();
-  return `pid ${pid}: ${argv.length > 140 ? argv.slice(0, 137) + "..." : argv || "(no command line)"}`;
+  // Cut between words: half a secret is one the box can no longer mask.
+  return `pid ${pid}: ${argv.length > 140 ? argv.slice(0, 137).replace(/\S*$/, "") + "..." : argv || "(no command line)"}`;
 }
 
 /**
@@ -644,8 +645,9 @@ function keepalive(stateDir, inboxDir, input, clockFile, holdMs) {
   refused();
   // Told about all of it already, and it ended its turn again: wait here.
   const told = [...(blocks.last?.jobs ?? []), ...(blocks.last?.procs ?? [])];
+  const atStart = [...jobs, ...procs];
   let waited = false;
-  if (holdMs > 0 && !messages.length && [...jobs, ...procs].every((work) => told.includes(work))) {
+  if (holdMs > 0 && !messages.length && atStart.every((work) => told.includes(work))) {
     waited = true;
     const until = Math.min(now + holdMs, first + MAX_BLOCK_SPAN_MS);
     while (!messages.length && (jobs.length || procs.length) && Date.now() < until) {
@@ -655,7 +657,8 @@ function keepalive(stateDir, inboxDir, input, clockFile, holdMs) {
       ({ messages, jobs, procs } = look());
     }
     // What ended while this stop waited ended by itself: the run had no turn to kill it in.
-    named = named.filter((work) => !told.includes(work) || jobs.includes(work) || procs.includes(work));
+    // What it ended before this stop stays named, and so does work that first showed up during the wait.
+    named = [...new Set([...named.filter((work) => !atStart.includes(work)), ...jobs, ...procs])].slice(-50);
     refused();
   }
   const parts = [];
@@ -663,7 +666,7 @@ function keepalive(stateDir, inboxDir, input, clockFile, holdMs) {
   if (jobs.length) parts.push(`Jobs you registered are still running: ${jobs.join(", ")}.`);
   if (procs.length) parts.push(`Processes you started are still running:\n${procs.map((p) => `- ${p}`).join("\n")}`);
   if (waited && !jobs.length && !procs.length) {
-    parts.push(`While this stop waited, the work you started ended (or is a server that listens now): ${told.join("; ")}. Read its result and finish with it before you end your turn.`);
+    parts.push(`While this stop waited, the work you started ended (or is a server that listens now): ${atStart.join("; ")}. Read its result and finish with it before you end your turn.`);
     return parts.join("\n\n");
   } else if (waited && !messages.length) {
     parts.push("This stop already waited for it. If it is not work but a program left behind, end it.");

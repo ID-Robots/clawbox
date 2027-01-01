@@ -10507,8 +10507,9 @@ function cleanupRunResources(run: CodingRun, state: LiveRun | null): void {
   // back an entry the owner has since un-ticked. Nothing written after this
   // point can contain a value: the child is gone, and `secretNames` on the
   // record is names only.
-  dropRunSecrets(run.id);
+  // After the keep-alive notes: they quote command lines, which can hold one.
   noteKeepAlive(run);
+  dropRunSecrets(run.id);
   // A completed acceptance checker keeps nothing running: what it started (a
   // preview server) ends with it, as a team's verification run's does, before
   // its throwaway folder goes. A paused checker keeps its resources for Resume.
@@ -10797,6 +10798,8 @@ function prunedPaths(pruned: PrunedArtifact[]): string {
  * missing or unreadable file says nothing.
  */
 function noteKeepAlive(run: CodingRun): void {
+  const stops = ownStops.get(run.id) ?? [];
+  ownStops.delete(run.id);
   let blocks: { count?: unknown; first?: unknown; capped?: unknown; released?: unknown; last?: { jobs?: unknown; procs?: unknown } | null; named?: unknown } | null = null;
   try {
     blocks = JSON.parse(fs.readFileSync(path.join(artifactsDir(run.id), ".run-jobs", "stop-blocks.json"), "utf8"));
@@ -10812,13 +10815,17 @@ function noteKeepAlive(run: CodingRun): void {
     pushProgress(run, RUNNER_STEP.endedWithLiveWork(items.slice(0, 3).join("; ") || "unnamed work"));
     return;
   }
-  const killed = killedByRun(run, strings(blocks.named), Number(blocks.first) || 0);
+  const killed = killedByRun(run, stops, strings(blocks.named), Number(blocks.first) || 0);
   if (killed.length > 0) pushProgress(run, RUNNER_STEP.stoppedOwnWork(killed.slice(0, 3).join("; ")));
 }
 
-/** Which of `work` ("pid N: argv", "name (pid N)") the run ended itself after `since`, by the commands on its timeline: a kill that names the pid, a pkill that names the command line, or the harness's own stop for a shell it keeps. */
-function killedByRun(run: CodingRun, work: string[], since: number): string[] {
-  const steps = run.progress.filter((_, i) => (run.progressAt[i] ?? 0) >= since);
+/** The steps that may have ended a job, whole: the feed clips a long command and drops its middle steps. In memory only; after a restart of the web server the feed is what is left. */
+const ownStops = new Map<string, { at: number; line: string }[]>();
+const MAY_STOP_RE = /^(?:\$ .*\b(?:kill|pkill|killall) |TaskStop$|KillShell$)/;
+
+/** Which of `work` ("pid N: argv", "name (pid N)") the run ended itself after `since`, by its commands (`stops`, and its timeline): a kill that names the pid, a pkill that names the command line, or the harness's own stop for a shell it keeps. */
+function killedByRun(run: CodingRun, stops: { at: number; line: string }[], work: string[], since: number): string[] {
+  const steps = [...stops.filter((s) => s.at >= since).map((s) => s.line), ...run.progress.filter((_, i) => (run.progressAt[i] ?? 0) >= since)];
   const kills = steps.filter((l) => l.startsWith("$ ")).flatMap((l) => l.match(/\b(?:kill(?! +-0\b)|pkill|killall) [^;|&]*/g) ?? []);
   const shellStopped = steps.some((l) => l === "TaskStop" || l === "KillShell");
   return work.filter((item) => {
@@ -10840,6 +10847,7 @@ function pushProgress(run: CodingRun, line: string): void {
   // the line unmatched. No-op on every run that holds no secrets.
   const cleaned = redactForRun(run.id, line).replace(/\s+/g, " ").trim();
   if (!cleaned) return;
+  if (MAY_STOP_RE.test(cleaned)) ownStops.set(run.id, [...(ownStops.get(run.id) ?? []), { at: Date.now(), line: cleaned }].slice(-50));
   run.progress.push(cleaned.length > MAX_PROGRESS_LINE_CHARS ? `${cleaned.slice(0, MAX_PROGRESS_LINE_CHARS - 1)}…` : cleaned);
   // When it happened, kept in step with the line: the timeline shows it on hover.
   run.progressAt.push(Date.now());

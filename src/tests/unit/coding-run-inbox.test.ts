@@ -316,28 +316,40 @@ setTimeout(() => {
     expect(blockOf(kept.stdout).reason).not.toMatch(/\.run-jobs\/keep/);
   });
 
-  it("tells a run about its work at once, then waits for it itself, and hands the end of it over", () => {
-    const sleeper = spawn("sleep", ["3"], { stdio: "ignore" });
+  it("tells a run about its work at once, then waits for it itself, and hands the end of it over", async () => {
+    const over = path.join(root, "over");
+    const job = spawn("sh", ["-c", 'while [ ! -e "$0" ]; do sleep 0.05; done', over], { stdio: "ignore" });
+    const killed = spawn("sleep", ["60"], { stdio: "ignore" });
     try {
       fs.mkdirSync(jobs, { recursive: true });
-      fs.writeFileSync(path.join(jobs, "board.json"), JSON.stringify({ name: "board matrix", pid: sleeper.pid }));
-      const args = ["keepalive", state, "--hold=8"];
-      const started = Date.now();
-      expect(blockOf(hook(args, STOP)).reason).toMatch(/Jobs you registered are still running: board matrix/);
-      expect(Date.now() - started).toBeLessThan(2_500);
-      // The model ended its turn again: the answer is held until the job is over.
-      const ended = blockOf(hook(args, STOP)).reason;
-      expect(Date.now() - started).toBeGreaterThan(2_500);
+      fs.writeFileSync(path.join(jobs, "board.json"), JSON.stringify({ name: "board matrix", pid: job.pid }));
+      fs.writeFileSync(path.join(jobs, "build.json"), JSON.stringify({ name: "build", pid: killed.pid }));
+      const args = ["keepalive", state, "--hold=20"];
+      const first = blockOf(hook(args, STOP)).reason;
+      expect(first).toMatch(/Jobs you registered are still running: board matrix[^\n]*build/);
+      expect(first).not.toMatch(/already waited/);
+      // The model ends one of them itself and ends its turn again: the answer is held until the other is over.
+      const gone = new Promise((resolve) => killed.once("exit", resolve));
+      killed.kill("SIGKILL");
+      await gone;
+      let answered = false;
+      const second = hookAsync(args, STOP).then((out) => { answered = true; return out; });
+      await new Promise((resolve) => setTimeout(resolve, 1_500));
+      expect(answered).toBe(false);
+      fs.writeFileSync(over, "");
+      const ended = blockOf(await second).reason;
       expect(ended).toMatch(/While this stop waited, the work you started ended[^\n]*board matrix/);
-      expect(ended).not.toMatch(/still running|Do not end your turn yet/);
+      expect(ended).not.toMatch(/build \(pid|still running|Do not end your turn yet/);
       const blocks = () => JSON.parse(fs.readFileSync(path.join(jobs, "stop-blocks.json"), "utf8")) as { count: number; released?: number; last: { jobs: string[] } };
-      expect(blocks()).toMatchObject({ count: 2, last: { jobs: [] }, named: [] });
+      // Only the one it ended itself stays named, for the run's page.
+      expect(blocks()).toMatchObject({ count: 2, last: { jobs: [] }, named: [`build (pid ${killed.pid})`] });
       expect(blocks().released).toBeUndefined();
       // Nothing left: let go, and the box can tell.
       expect(hook(args, STOP)).toBe("");
-      expect(blocks().released).toBeGreaterThan(started);
+      expect(blocks().released).toBeGreaterThan(0);
     } finally {
-      sleeper.kill("SIGKILL");
+      job.kill("SIGKILL");
+      killed.kill("SIGKILL");
     }
   });
 
