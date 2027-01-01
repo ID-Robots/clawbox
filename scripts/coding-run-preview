@@ -1263,6 +1263,11 @@ class Stream:
         return line
 
 
+def change_key(item):
+    """Of a changed-files event: whether it was applied, and its files."""
+    return item.get("status") == "completed", {str(c.get("path")) for c in item.get("changes") or [] if isinstance(c, dict)}
+
+
 class Patches:
     """The diffs of the turn at work. The events only name the files; Codex
     keeps each change with its diff in the thread's own file, which is read here
@@ -1274,7 +1279,8 @@ class Patches:
         self.at = 0
         self.kept = []  # (whether it was applied, {path: change}, when it was made: 0 in an older thread) not asked for yet
         self.owed = []  # what `pick` was asked for in vain: that diff can still come, and is no later change's
-        self.waits = 5  # a change is written in the same moment as its event: how often one is waited for in vain
+        self.asked = []
+        self.waits = 20  # a change is written in the same moment as its event: how many tenths of a second are waited in vain
 
     def look(self):
         if not self.path and self.thread:
@@ -1310,7 +1316,7 @@ class Patches:
             for change in [k for k in self.fits(*due) if k[2] or not timed][:1]:
                 self.kept.remove(change)
                 self.owed.remove(due)
-                self.waits = 5
+                self.waits = 20
 
     def between(self):
         """No event waits for its diff now: what comes for one drawn without it
@@ -1322,9 +1328,35 @@ class Patches:
                 return
             self.late(timed=False)
 
-    def take(self, paths, applied):
-        """The change of these files, or {} when its diff cannot be had."""
-        due = applied, paths, time.time()
+    def ahead(self, key):
+        """How many more changes of these files the events tell of than were asked for."""
+        try:
+            with open(FILE, "rb") as fh:
+                events = [parse(raw.decode("utf-8", "replace")) or {} for raw in fh if b'"file_change"' in raw and raw.endswith(b"\n")]
+        except OSError:
+            return 0  # it goes with the run's end
+        return max(0, sum(d.get("type") == "item.completed" and change_key(d["item"]) == key for d in events) - self.asked.count(key))
+
+    def own(self, found, due, waited):
+        """Which of `found` is the change asked for: its place, -1 when its diff
+        is none of them, None when that cannot be told yet."""
+        owed = sum(o[:2] == due[:2] for o in self.owed)
+        if found and (found[0][2] or not owed and not waited):
+            return 0  # by the time it was made, or as they are written: in order
+        if not found:
+            return None
+        # One of an older thread, with an earlier one still to come. With as many
+        # there as changes, each has its own; else the last ones have, once no more come.
+        later = self.ahead(due[:2])
+        if len(found) > owed + later or time.time() - due[2] > 2:
+            return max(-1, len(found) - 1 - later)
+        return None
+
+    def take(self, item):
+        """The change of an event's files, or {} when its diff cannot be had."""
+        key = change_key(item)
+        due, waited = (*key, time.time()), False
+        self.asked.append(key)
         while True:
             try:
                 self.look()
@@ -1333,19 +1365,18 @@ class Patches:
                 late = False
             self.late(timed=True)
             found = self.fits(*due)
-            if found:
-                before = [o for o in self.owed if o[:2] == due[:2]]
-                # Two at once that do not say when, and one still owed: whose is whose cannot be told.
-                unclear = before and len(found) > 1 and not found[0][2]
-                for change in found if unclear else found[:1]:
+            n = self.own(found, due, waited)
+            if n is not None and n >= 0:
+                for change in found[:n + 1]:
                     self.kept.remove(change)
-                self.owed = [o for o in self.owed if o not in before]  # they are written in order: none of before comes now
-                self.waits = 5
-                return {} if unclear else found[0][1]
-            if not late or not self.waits:
+                self.owed = [o for o in self.owed if o[:2] != key]  # they are written in order: none of before comes now
+                self.waits = 20
+                return found[n][1]
+            if n is not None or not found and (not late or not self.waits):
                 self.owed.append(due)
                 return {}
-            self.waits -= 1
+            self.waits -= not found
+            waited = True
             time.sleep(0.1)
 
 
@@ -1606,7 +1637,7 @@ class CodexView(View):
             if over and self.once("result", key):
                 patch = {}
                 if kind == "file_change":
-                    patch = self.patches.take({str(c.get("path")) for c in item.get("changes") or [] if isinstance(c, dict)}, item.get("status") == "completed")
+                    patch = self.patches.take(item)
                 self.settle(key, item, patch, item.get("status") in ("failed", "declined") or item.get("exit_code") not in (None, 0))
 
     def under(self, status):

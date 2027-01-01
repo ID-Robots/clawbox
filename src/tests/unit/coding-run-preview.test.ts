@@ -1538,6 +1538,28 @@ describe("coding-run-preview, an OpenAI run in Codex's form", () => {
       expect(out).not.toMatch(/step [01]/);
     });
 
+    it("tells a late diff that comes together with the next change from that change's own, which follows", async () => {
+      const box = workdir();
+      const made = Date.now();
+      const at = codexBox(box, [changed(1, js)]);
+      let next = false;
+      const { out } = await watch([at], { CLAWBOX_ROOT: box }, CEILING_MS, {
+        heartbeatS: 1,
+        onOutput: (o) => {
+          if (next || !o.includes("• Edited a.js")) return;
+          next = true;
+          const second = Date.now();
+          fs.appendFileSync(threadOf(box), jsonl([diff(1, made)]));
+          fs.appendFileSync(at, jsonl([changed(2, js), said(4, LAST)]));
+          setTimeout(() => fs.appendFileSync(threadOf(box), jsonl([diff(2, second)])), 700);
+        },
+        until: (o) => o.includes(LAST) && working(o),
+      });
+      expect(times(out, "• Edited a.js"), out).toBe(2);
+      expect(out).toContain(drawn(2));
+      expect(out).not.toContain("step 0");
+    });
+
     it("keeps the diffs of the later changes of a file when an earlier one never came", async () => {
       const box = workdir();
       const at = codexBox(box, [changed(1, js)]);
