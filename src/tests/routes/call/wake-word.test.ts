@@ -142,7 +142,9 @@ describe("the models", () => {
     expect((await choose("Hey Jarvis")).status).toBe(409);
     // By size and time still the one that was found whole: it is not handed out all the same.
     utimesSync(file, mtime, mtime);
+    expect((await choose("Hey Jarvis")).status).toBe(409);
     expect((await call(GET, "GET", `${query}&v=${encodeURIComponent(version)}`)).status).toBe(404);
+    expect(await status()).toMatchObject({ phrase: "Hey Mycroft" });
     copyFileSync(shipped(FILES[which]), file);
     expect((await choose("Hey Jarvis")).status).toBe(200);
     expect((await call(GET, "GET", query)).status).toBe(200);
@@ -228,6 +230,16 @@ describe("the owner's recordings", () => {
     expect((await call(POST, "POST", "?kind=phrase", sound())).status).toBe(409);
     expect(readdirSync(join(root(), "voice"))).toEqual([]);
     expect((await record("phrase")).status).toBe(200);
+  });
+
+  it("a recording goes on when those of another phrase are deleted meanwhile", async () => {
+    await choose("Hey Jarvis");
+    await record("phrase");
+    await choose("Hey Mycroft");
+    const { voice: began } = await status();
+    await call(DELETE, "DELETE", "?phrase=Hey+Jarvis");
+    for (let i = 1; i <= 10; i += 1) expect((await (await record("phrase", sound(1), began)).json()).samples).toHaveLength(i);
+    expect((await status("?phrase=Hey+Jarvis")).samples).toEqual([]);
   });
 
   it("and the training are each phrase's own: another phrase begins without, and the first has them again", async () => {

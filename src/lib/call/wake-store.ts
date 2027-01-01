@@ -56,7 +56,7 @@ export interface WakeStatus {
   phrase: WakePhrase;
   /** Changes with the phrase's model files, so a browser may keep them until then; null when one of them is missing or damaged. */
   version: string | null;
-  /** Another one after every delete and for every phrase: a recording made before that is not taken after it. */
+  /** Each phrase has its own, and another one after every delete of its recordings: a recording made before that is not taken after it. */
   voice: string;
   samples: { id: string; kind: WakeSampleKind }[];
   check: WakeCheck | null;
@@ -93,12 +93,12 @@ export async function readWakeModel(phrase: WakePhrase, which: WakeModelFile): P
 
 /** The size and time each file had when it was last found whole: a page that listens asks every minute, and only a changed file is read again for it. */
 const whole = new Map<string, string>();
-async function modelVersion(phrase: WakePhrase, which: WakeModelFile): Promise<string | null> {
+async function modelVersion(phrase: WakePhrase, which: WakeModelFile, afresh: boolean): Promise<string | null> {
   const file = modelFile(phrase, which);
   const stat = await fs.stat(path.join(MODELS, file)).catch(() => null);
   if (!stat) return null;
   const version = `${stat.size}-${Math.round(stat.mtimeMs)}`;
-  if (whole.get(file) === version) return version;
+  if (!afresh && whole.get(file) === version) return version;
   if (!(await readWakeModel(phrase, which))) return null;
   whole.set(file, version);
   return version;
@@ -126,12 +126,13 @@ async function listSamples(dir: string): Promise<WakeStatus["samples"]> {
     .map((id) => ({ id, kind: id.startsWith("phrase") ? "phrase" : "other" }));
 }
 
-/** A restart of the box counts as a delete, too: that recording is made again. */
-let deletion = randomUUID();
-const voiceOf = (phrase: WakePhrase) => `${deletion}.${phrase}`;
+/** The last delete of each phrase. A restart of the box counts as one, too: that recording is made again. */
+const deletions = new Map<WakePhrase, string>(WAKE_PHRASES.map((phrase) => [phrase, randomUUID()]));
+const voiceOf = (phrase: WakePhrase) => `${deletions.get(phrase)}.${phrase}`;
 
-export async function readWakeStatus(phrase: WakePhrase): Promise<WakeStatus> {
-  const versions = await Promise.all(WAKE_MODEL_FILES.map((which) => modelVersion(phrase, which)));
+/** `afresh`: the models are read and hashed again, whatever their size and time say. */
+export async function readWakeStatus(phrase: WakePhrase, afresh = false): Promise<WakeStatus> {
+  const versions = await Promise.all(WAKE_MODEL_FILES.map((which) => modelVersion(phrase, which, afresh)));
   const dir = await voiceDir(phrase);
   const check = await fs.readFile(path.join(dir, "check.json"), "utf8").then((text) => parseWakeCheck(JSON.parse(text), WAKE_FEATURES)).catch(() => null);
   return {
@@ -192,6 +193,6 @@ export const writeWakeCheck = (phrase: WakePhrase, value: unknown) => inTurn(asy
 
 /** Every recording of this phrase and everything learned from them. Those of the other phrases stay. */
 export const deleteWakeVoice = (phrase: WakePhrase) => inTurn(async () => {
-  deletion = randomUUID();
+  deletions.set(phrase, randomUUID());
   for (const dir of await voiceDirs(phrase)) await fs.rm(untraced(dir), { recursive: true, force: true });
 });

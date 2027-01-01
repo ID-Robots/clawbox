@@ -116,7 +116,7 @@ export async function PATCH(request: Request) {
   return answer("save the phrase", async () => {
     const phrase = new URL(request.url).searchParams.get("phrase");
     if (!isWakePhrase(phrase)) return unknownPhrase();
-    const held = await readWakeStatus(phrase);
+    const held = await readWakeStatus(phrase, true);
     if (!held.version) return refuse("The files of this wake phrase are not on this ClawBox.", "no_model", 409);
     await writeWakePhrase(phrase);
     return NextResponse.json(held, { headers: NO_STORE });
