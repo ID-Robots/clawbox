@@ -177,7 +177,7 @@ function page() {
       const turn = { ended: "" };
       adapter.sendTurn({ text, attachments: [], idempotencyKey: `${text.replace(/\W/g, "-")}-${sent += 1}`, ...(callerSpeaks ? { callerSpeaks } : {}) })
         .then((reply) => { turn.ended = `said: ${reply.text}`; }, (err: { code?: string }) => { turn.ended = err.code ?? "failed"; });
-      await vi.waitFor(() => expect(box.sidOf(text)).toBeDefined());
+      await vi.waitFor(() => expect(box.sidOf(text)).toBeDefined(), 4_000);
       return { turn, sid: box.sidOf(text)!, stored: box.running.get(box.sidOf(text)!)!.stored };
     },
   };
@@ -230,6 +230,29 @@ describe("Stop on a Hermes box", () => {
 
     expect(box.interrupted()).toEqual([typed.sid]);
     await vi.waitFor(() => expect(typed.turn.ended).toBe("aborted"));
+    expect(spoken.turn.ended).toBe("");
+    box.complete(spoken.sid, "complete", "Sunny.");
+    await vi.waitFor(() => expect(spoken.turn.ended).toBe("said: Sunny."));
+  });
+
+  it.each([
+    ["before", "after"],
+    ["after", "before"],
+  ])("after a page reload stops the answer the page follows, and not a voice call's turn begun %s it", async (call) => {
+    const left = page();
+    const early = call === "before" ? await left.send("what is the weather", ONE, true) : null;
+    const typed = await left.send("four commands");
+    const spoken = early ?? await left.send("what is the weather", ONE, true);
+
+    const { adapter } = page();
+    const shown: string[] = [];
+    const follow = adapter.attachLiveTurn((event) => { if (event.kind === "delta") shown.push(event.text); }).catch((err: { code?: string }) => err.code);
+    await vi.waitFor(() => expect(shown).toHaveLength(1));
+    expect(shown[0]).toContain("four commands");
+    await adapter.abortTurn();
+
+    expect(box.interrupted()).toEqual([typed.sid]);
+    await expect(follow).resolves.toBe("aborted");
     expect(spoken.turn.ended).toBe("");
     box.complete(spoken.sid, "complete", "Sunny.");
     await vi.waitFor(() => expect(spoken.turn.ended).toBe("said: Sunny."));

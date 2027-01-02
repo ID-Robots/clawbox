@@ -24,6 +24,8 @@ const box = {
   running: false,
   /** Stops lost on their way to the box. */
   lostStops: 0,
+  /** Hermes does not confirm a Stop the box takes. */
+  unconfirmed: false,
 };
 /** Every message that reached for the box, whether or not it answered. */
 let posts: Array<{ turnId: string; message: string }> = [];
@@ -108,7 +110,7 @@ describe.each([
 ])("a Hermes box that stops answering and comes back, in %s", (_name, chat) => {
   beforeEach(async () => {
     vi.useFakeTimers({ shouldAdvanceTime: false });
-    Object.assign(box, { up: true, ran: [], slow: false, running: false, lostStops: 0 });
+    Object.assign(box, { up: true, ran: [], slow: false, running: false, lostStops: 0, unconfirmed: false });
     box.history = [row("assistant", "Earlier.")];
     posts = [];
     cut = [];
@@ -124,7 +126,10 @@ describe.each([
         box.lostStops -= 1;
         throw new TypeError("Failed to fetch");
       }
-      if (init?.method === "DELETE") stops.push(url.slice(url.indexOf("turnId=")));
+      if (init?.method === "DELETE") {
+        stops.push(url.slice(url.indexOf("turnId=")));
+        if (box.unconfirmed) return json({ stopped: 0, unconfirmed: 1 });
+      }
       return answer(url, init);
     }));
     render(chat());
@@ -187,6 +192,19 @@ describe.each([
     expect(posts).toHaveLength(1);
     expect(stops).toEqual([`turnId=${posts[0].turnId}&only=1`]);
     expect(screen.queryByTitle("chat.stop")).toBeNull();
+  });
+
+  it("goes on saying that the assistant may still be working when the Stop delivered late is not confirmed either (TASK-4293)", async () => {
+    box.slow = true;
+    box.unconfirmed = true;
+    await type("Write four files");
+    await boxGone();
+    await act(async () => { fireEvent.click(screen.getByTitle("chat.stop")); });
+    box.up = true;
+    await advance(40_000);
+    expect(stops).toEqual([`turnId=${posts[0].turnId}&only=1`]);
+    expect(screen.getByText("chat.stopUnconfirmed")).toBeVisible();
+    expect(screen.queryByText("chat.stopped")).toBeNull();
   });
 
   it("does not say Stopped when the box goes away after Stop was pressed, and ends the turn there once it is back (TASK-4293)", async () => {

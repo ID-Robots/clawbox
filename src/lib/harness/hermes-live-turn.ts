@@ -328,13 +328,11 @@ function deltaText(data: unknown): string | null {
   return typeof text === "string" ? text : null;
 }
 
-/** The turn a re-attaching page should follow: the newest running one, else the newest kept. With `turnId`, only that one. */
+/** The turn a re-attaching page should follow: the newest running one, the chat's own before a voice call's, else the newest kept. With `turnId`, only that one. */
 function latest(sessionKey: string, turnId?: string): LiveTurnState | null {
   const turns = (registry().get(sessionKey) ?? []).filter((turn) => !turnId || turn.id === turnId);
-  for (let i = turns.length - 1; i >= 0; i -= 1) {
-    if (!turns[i].ended) return turns[i];
-  }
-  return turns[turns.length - 1] ?? null;
+  const running = turns.filter((turn) => !turn.ended);
+  return running.findLast((turn) => !turn.callerSpeaks) ?? running.at(-1) ?? turns.at(-1) ?? null;
 }
 
 /**
@@ -606,12 +604,15 @@ export function liveTurnResponse(
  * ran, or it ended long enough ago that the transcript is the only account of
  * it. A turn that ended within {@link ENDED_TURN_RETENTION_MS} is replayed to
  * its end, so a page that read the history a moment before the answer landed
- * is still handed it. With `turnId`, that turn alone.
+ * is still handed it. With `turnId`, that turn alone. `x-clawbox-turn-id` names
+ * the turn, for the Stop of the page that follows it (TASK-4293).
  */
 export function liveTurnResponseFor(sessionKey: string, options: LiveTurnListenerOptions = {}, turnId?: string): Response | null {
   const state = latest(sessionKey, turnId);
   if (!state) return null;
-  return liveTurnResponse((listener) => attach(state, listener), options);
+  const response = liveTurnResponse((listener) => attach(state, listener), options);
+  response.headers.set("x-clawbox-turn-id", state.id);
+  return response;
 }
 
 /**
