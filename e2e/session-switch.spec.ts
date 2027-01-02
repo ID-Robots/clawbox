@@ -6,7 +6,7 @@ import { mockTerminalWebSocket } from "./helpers/mock-backends";
 /**
  * TASK-1247 — one browser, one session, in a real browser: separate tabs of one
  * context share the cookie jar, the BroadcastChannel and localStorage exactly
- * as an owner's tabs do. Picking a 12-hour session in one tab (or Switch user)
+ * as an owner's tabs do. Signing in in one tab (or Switch user)
  * must move every other open ClawBox tab — the desktop with a Terminal window,
  * a standalone Terminal, a /login tab — onto the session that now holds,
  * without anyone pressing reload.
@@ -60,7 +60,7 @@ async function openTerminalWindow(page: Page) {
   await expect(page.getByTestId("chrome-window-terminal").locator(".xterm")).toBeVisible();
 }
 
-test("picking a 12-hour session in one tab moves every other open tab to it", async ({ page }) => {
+test("signing in in one tab moves every other open tab to it", async ({ page }) => {
   const context = page.context();
 
   // A desktop with a Terminal window open on the previous session.
@@ -80,7 +80,7 @@ test("picking a 12-hour session in one tab moves every other open tab to it", as
   await openTab(waitingLogin, "/login?redirect=%2Fapp%2Fterminal");
   await expect(waitingLogin.locator("#login-password")).toBeVisible();
 
-  // The tab where the owner signs in, with the preselected 12 hours.
+  // The tab where the owner signs in.
   const signIn = await context.newPage();
   const signIns: Array<Record<string, unknown>> = [];
   await mockTerminalWebSocket(signIn);
@@ -93,7 +93,7 @@ test("picking a 12-hour session in one tab moves every other open tab to it", as
   // The initiating tab lands on the new session's desktop …
   await expect(signIn).toHaveURL(/\/$/);
   await expect(signIn.getByTestId("desktop-root")).toBeVisible();
-  expect(signIns).toEqual([expect.objectContaining({ duration: 43200 })]);
+  expect(signIns).toEqual([{ password: "correct horse battery" }]);
 
   // … and every other tab followed without a manual reload.
   await expect.poll(() => stillOnPreviousSession(page)).toBe(false);

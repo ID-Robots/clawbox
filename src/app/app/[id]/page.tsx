@@ -111,11 +111,10 @@ function usePreferenceSaver(loadedRef: { current: boolean }) {
       map.clear();
     };
   }, []);
-  return useCallback((body: Record<string, unknown>, slotKey?: string) => {
-    if (!loadedRef.current) return;
-    // An explicit slot where the body's SHAPE changes over the life of the page
-    // — see the desktop's copy.
-    const slot = slotKey ?? Object.keys(body).join(",");
+  // `picked`: the owner's own choice and nothing beside it, so there is no default in it to wait for.
+  return useCallback((body: Record<string, unknown>, picked = false) => {
+    if (!picked && !loadedRef.current) return;
+    const slot = Object.keys(body).join(",");
     const pending = timers.current.get(slot);
     if (pending) clearTimeout(pending);
     timers.current.set(slot, setTimeout(() => {
@@ -239,19 +238,8 @@ function useAppearance(enabled: boolean, wallpaperHarness: string | null) {
   );
 
   const save = usePreferenceSaver(loaded);
-  useEffect(() => {
-    // `wp_id` is left out while nothing has chosen one — the desktop's rule and
-    // for the same reason: this page must not pick a wallpaper box-wide for a
-    // box whose edition it could not read. One slot for both shapes.
-    const appearance = {
-      wp_fit: wpFit,
-      wp_bg_color: wpBgColor,
-      ...(wpOpacity === null ? {} : { wp_opacity: wpOpacity }),
-    };
-    save(wallpaperId === null ? appearance : { ...appearance, wp_id: wallpaperId }, "appearance");
-  }, [wallpaperId, wpFit, wpBgColor, wpOpacity, save]);
   useEffect(() => { save({ ui_mascot_hidden: mascotHidden ? 1 : 0 }); }, [mascotHidden, save]);
-  // Declared AFTER both save effects, deliberately. `loaded.current = true`
+  // Declared AFTER the save effect, deliberately. `loaded.current = true`
   // used to be set in the fetch's own `.finally`, which runs before React has
   // committed the state the `.then` above it queued — so the commit that lands
   // the box's values found the writer already armed and posted them straight
@@ -259,7 +247,7 @@ function useAppearance(enabled: boolean, wallpaperHarness: string | null) {
   // default, and the echo then wrote the default over what the box holds
   // (an older server, or a partial answer, silently reset the fit and the
   // opacity the moment /app/settings opened). Effects run in declaration
-  // order, so the two above see `loaded.current === false` for that one
+  // order, so the one above sees `loaded.current === false` for that one
   // commit; arming here leaves every later change — the owner's — saved.
   useEffect(() => { if (hydrated) loaded.current = true; }, [hydrated]);
 
@@ -281,9 +269,11 @@ function useAppearance(enabled: boolean, wallpaperHarness: string | null) {
       // The picture is not there to be selected unless it was stored.
       if (!storeCustomWallpapers(next)) return;
       setWallpaperId(customWallpaperId(next.length - 1));
+      save({ wp_id: customWallpaperId(next.length - 1) }, true);
       setWpOpacity(100);
+      save({ wp_opacity: 100 }, true);
     });
-  }, [storeCustomWallpapers]);
+  }, [storeCustomWallpapers, save]);
 
   return {
     uploadRef,
@@ -299,20 +289,22 @@ function useAppearance(enabled: boolean, wallpaperHarness: string | null) {
       wpFit,
       wpBgColor,
       wpOpacity: paintedWpOpacity,
+      wpOpacityUnset: wpOpacity === null,
       mascotHidden,
       wallpapers,
       customWallpapers,
-      onWallpaperChange: setWallpaperId,
-      onWpFitChange: setWpFit,
-      onWpBgColorChange: setWpBgColor,
-      onWpOpacityChange: setWpOpacity,
+      // Saved where it is chosen, alone: the desktop's rule and its reason.
+      onWallpaperChange: (id: string) => { setWallpaperId(id); save({ wp_id: id }, true); },
+      onWpFitChange: (fit: WpFit) => { setWpFit(fit); save({ wp_fit: fit }, true); },
+      onWpBgColorChange: (color: string) => { setWpBgColor(color); save({ wp_bg_color: color }, true); },
+      onWpOpacityChange: (opacity: number) => { setWpOpacity(opacity); save({ wp_opacity: opacity }, true); },
       onMascotToggle: setMascotHidden,
       onWallpaperUpload: () => uploadRef.current?.click(),
       onCustomWallpaperDelete: (idx: number) => {
         const before = customRef.current;
         const next = before.filter((_, i) => i !== idx);
         // Nothing was removed, so nothing is renumbered.
-        if (!storeCustomWallpapers(next)) return;
+        if (!storeCustomWallpapers(next)) return false;
         // `custom-<n>` is an INDEX into that list, so deleting one renumbers
         // every picture after it. Through the SHARED rule, not a fourth
         // spelling of it: this handler and the desktop's write the same
@@ -326,7 +318,11 @@ function useAppearance(enabled: boolean, wallpaperHarness: string | null) {
         //
         // Nothing chosen yet is nothing to renumber (the desktop's rule).
         if (wallpaperId === null) return;
-        setWallpaperId(wallpaperIdAfterDelete(wallpaperId, idx, before, persistableFallbackWallpaperId));
+        const left = wallpaperIdAfterDelete(wallpaperId, idx, before, persistableFallbackWallpaperId);
+        if (left === wallpaperId) return;
+        setWallpaperId(left);
+        // A new number and no pick, for the sign-in screen.
+        save({ wp_id: left, picked: false }, true);
       },
     },
   };

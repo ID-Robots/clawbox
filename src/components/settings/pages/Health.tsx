@@ -5,6 +5,7 @@ import { Bar, Button, Buttons, Fold, Loading, Note, Pad, PageHeader, Row, Sectio
 import { durationWords } from "@/lib/duration";
 import { useT } from "@/lib/i18n";
 import FixButton from "../FixButton";
+import { SessionTime } from "../LoginScreen";
 import type { PageProps } from "../SettingsPage";
 import { barColor, diskFigure, formatBytes, formatLoad, localeFixed, temperatureColor } from "../figures";
 
@@ -23,14 +24,14 @@ function Meter({ name, percent, shown, color, note, aside, testId }: { name: Rea
 }
 
 /** How the box is doing, first as a sentence, then as bars, then as far down as anyone wants to look. */
-export default function Health({ titleId, state, go, canGo }: PageProps) {
+export default function Health({ titleId, state, go, canGo, sessionUser }: PageProps) {
   const { t, figures, reads } = state;
   const { locale } = useT();
   const { stats, statsFailed } = figures;
   const [details, setDetails] = useState(false);
   const top = <PageHeader id={titleId} title={t("set.health")} about={t("set.health.about")} />;
   // Half a reading (an older box) is not one: every bar needs its figure.
-  if (!stats?.cpu || !stats.memory || !Array.isArray(stats.storage)) return <>{top}{statsFailed ? <State icon="cloud_off" alert title={t("set.noAnswer")}>{t("set.noAnswerHint")}</State> : <Loading label={t(reads ? "settings.loadingStats" : "set.loading")} rows={5} />}</>;
+  if (!stats?.cpu || !stats.memory || !Array.isArray(stats.storage)) return <>{top}{statsFailed ? <State icon="cloud_off" alert title={t("set.noAnswer")}>{t("set.noAnswerHint")}</State> : <Loading label={t(reads ? "settings.loadingStats" : "set.loading")} rows={5} />}<SessionTime who={sessionUser} /></>;
 
   const disks = stats.storage.filter((one) => one.mountpoint !== "/boot/efi");
   const disk = disks.find((one) => one.mountpoint === "/") ?? disks[0];
@@ -55,6 +56,8 @@ export default function Health({ titleId, state, go, canGo }: PageProps) {
         {!disk && <Row testId="settings-resource-no-disk" label={t("set.health.noDisk")} />}
         <Row label={t("set.health.running")} value={durationWords(stats.overview.uptime, locale)} />
       </Section>
+
+      <SessionTime who={sessionUser} />
 
       {/* Each of these costs the box something to answer (a `ps`, a second look at /proc/stat), so it is asked for only while it is open. */}
       <Fold icon="list_alt" title={t("set.health.what")} open={figures.processesOpen} onToggle={figures.setProcessesOpen} testId="settings-processes" buttonTestId="settings-processes-toggle" panelId="settings-processes-panel">

@@ -22,8 +22,10 @@ import { useEffect, useState } from "react";
  *    build already stored a non-picture in, or one that was edited by hand,
  *    must not paint black either — the desktop falls back to its default.
  *
- * The pictures never leave the browser (there is no upload route — only the
- * `wp_id` string reaches the box), so there is no server half to this check.
+ * The pictures stay in the browser (only the `wp_id` string reaches the box),
+ * so there is no server half to this check. The one exception is the chosen
+ * one while the owner shows it on the sign-in screen: `wallpaperCopy` makes
+ * what the box gets, and login-wallpaper.ts checks it there.
  */
 
 /** Whether `value` is a data URL that at least CLAIMS to be an image. */
@@ -43,6 +45,32 @@ export function decodesAsImage(src: string): Promise<boolean> {
     const img = new Image();
     img.onload = () => resolve(img.naturalWidth > 0 && img.naturalHeight > 0);
     img.onerror = () => resolve(false);
+    img.src = src;
+  });
+}
+
+/** The longer side of a copy for the sign-in screen: enough for a big monitor, quick over a slow line. */
+const COPY_SIDE = 2560;
+
+/** An uploaded picture as the box takes it for the sign-in screen: drawn anew and no bigger than needed; null when it cannot be drawn. */
+export function wallpaperCopy(src: string): Promise<string | null> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onerror = () => resolve(null);
+    img.onload = () => {
+      try {
+        const scale = Math.min(1, COPY_SIDE / Math.max(img.naturalWidth, img.naturalHeight));
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+        canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+        canvas.getContext("2d")!.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const webp = canvas.toDataURL("image/webp", 0.85);
+        // A browser that cannot write WebP answers a PNG, which is far bigger.
+        resolve(webp.startsWith("data:image/webp") ? webp : canvas.toDataURL("image/jpeg", 0.85));
+      } catch {
+        resolve(null);
+      }
+    };
     img.src = src;
   });
 }

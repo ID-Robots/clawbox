@@ -40,6 +40,7 @@ interface StubUi {
   wpFit: string;
   wpBgColor: string;
   wpOpacity: number;
+  wpOpacityUnset?: boolean;
   mascotHidden: boolean;
   wallpapers: { id: string; name: string }[];
   customWallpapers: string[];
@@ -48,8 +49,10 @@ interface StubUi {
   onWpOpacityChange: (opacity: number) => void;
   onMascotToggle: (hidden: boolean) => void;
   onWallpaperUpload: () => void;
-  onCustomWallpaperDelete: (idx: number) => void;
+  onCustomWallpaperDelete: (idx: number) => void | false;
 }
+/** What the page said to the last removal: false, nothing was removed. */
+let removal: void | false;
 
 vi.mock("@/components/SettingsApp", () => ({
   default: function SettingsStub({ ui }: { ui: StubUi }) {
@@ -57,7 +60,7 @@ vi.mock("@/components/SettingsApp", () => ({
       <div>
         <span data-testid="ui-wallpaper">{ui.wallpaperId}</span>
         <span data-testid="ui-fit">{ui.wpFit}</span>
-        <span data-testid="ui-opacity">{ui.wpOpacity}</span>
+        <span data-testid="ui-opacity" data-unset={String(ui.wpOpacityUnset)}>{ui.wpOpacity}</span>
         <span data-testid="ui-bg">{ui.wpBgColor}</span>
         <span data-testid="ui-mascot">{ui.mascotHidden ? "hidden" : "shown"}</span>
         <span data-testid="ui-wallpapers">{ui.wallpapers.map((w) => w.id).join(",")}</span>
@@ -70,7 +73,7 @@ vi.mock("@/components/SettingsApp", () => ({
         <button data-testid="ask-upload" onClick={() => ui.onWallpaperUpload()}>upload</button>
         <button data-testid="pick-custom-1" onClick={() => ui.onWallpaperChange("custom-1")}>pick 2nd upload</button>
         <button data-testid="pick-custom-0" onClick={() => ui.onWallpaperChange("custom-0")}>pick 1st upload</button>
-        <button data-testid="delete-custom-0" onClick={() => ui.onCustomWallpaperDelete(0)}>delete 1st upload</button>
+        <button data-testid="delete-custom-0" onClick={() => { removal = ui.onCustomWallpaperDelete(0); }}>delete 1st upload</button>
       </div>
     );
   },
@@ -146,6 +149,7 @@ describe("/app/settings — Appearance", () => {
     render(<StandaloneAppPage />);
     await waitFor(() => expect(screen.getByTestId("ui-wallpaper").textContent).toBe("lobster-orbital"));
     expect(screen.getByTestId("ui-opacity").textContent).toBe("50");
+    expect(screen.getByTestId("ui-opacity").dataset.unset).toBe("true");
 
     fireEvent.click(screen.getByTestId("pick-center"));
     await waitFor(() => expect(posts.at(-1)).toMatchObject({ wp_fit: "center" }), SAVED_SOON);
@@ -153,7 +157,8 @@ describe("/app/settings — Appearance", () => {
 
     // The owner's own move is what writes it.
     fireEvent.click(screen.getByTestId("pick-opacity"));
-    await waitFor(() => expect(posts.at(-1)).toMatchObject({ wp_fit: "center", wp_opacity: 80 }), SAVED_SOON);
+    await waitFor(() => expect(posts.at(-1)).toEqual({ wp_opacity: 80 }), SAVED_SOON);
+    expect(screen.getByTestId("ui-opacity").dataset.unset).toBe("false");
   });
 
   it("saves a wallpaper, a fit and an opacity to the preferences the desktop reads", async () => {
@@ -163,14 +168,16 @@ describe("/app/settings — Appearance", () => {
 
     fireEvent.click(screen.getByTestId("pick-clawbox"));
     expect(screen.getByTestId("ui-wallpaper").textContent).toBe("clawbox");
-    await waitFor(() => expect(posts.at(-1)).toMatchObject({ wp_id: "clawbox" }), SAVED_SOON);
+    await waitFor(() => expect(posts).toEqual([{ wp_id: "clawbox" }]), SAVED_SOON);
 
+    // Each on its own, without what was not picked: that may be somebody else's.
     fireEvent.click(screen.getByTestId("pick-center"));
     fireEvent.click(screen.getByTestId("pick-opacity"));
-    await waitFor(
-      () => expect(posts.at(-1)).toMatchObject({ wp_id: "clawbox", wp_fit: "center", wp_opacity: 80 }),
-      SAVED_SOON,
-    );
+    await waitFor(() => expect(posts.slice(1)).toEqual([{ wp_fit: "center" }, { wp_opacity: 80 }]), SAVED_SOON);
+
+    // Also the one that is on already: the sign-in screen may have another (login-wallpaper.ts).
+    fireEvent.click(screen.getByTestId("pick-clawbox"));
+    await waitFor(() => expect(posts.slice(3)).toEqual([{ wp_id: "clawbox" }]), SAVED_SOON);
   });
 
   it("saves the mascot switch on its own key", async () => {
@@ -234,6 +241,8 @@ describe("/app/settings — Appearance", () => {
     fireEvent.click(screen.getByTestId("delete-custom-0"));
     expect(screen.getByTestId("ui-custom").textContent).toBe("1");
     expect(screen.getByTestId("ui-wallpaper").textContent).toBe("custom-0");
+    // A new number and no pick: the sign-in screen does not follow it, only the pick before it (TASK-4249).
+    await waitFor(() => expect(posts).toEqual([{ wp_id: "custom-1" }, { wp_id: "custom-0", picked: false }]), SAVED_SOON);
   });
 
   it("falls back to a built-in wallpaper when the deleted upload is the one on screen", async () => {
@@ -330,6 +339,7 @@ describe("/app/settings — Appearance", () => {
       setItem.mockRestore();
     }
 
+    expect(removal).toBe(false);
     expect(screen.getByTestId("ui-custom").textContent).toBe("2");
     expect(screen.getByTestId("ui-wallpaper").textContent).toBe("custom-1");
     expect(JSON.parse(localStorage.getItem("clawbox-custom-wallpapers") || "[]")).toHaveLength(2);

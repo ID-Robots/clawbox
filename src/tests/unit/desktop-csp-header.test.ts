@@ -198,13 +198,16 @@ describe("the ClawBox app styles' tree (TASK-3482)", () => {
   });
 });
 
-describe("the page of a live wallpaper the AI wrote (TASK-4163)", () => {
-  const SOURCE = "/setup-api/live-wallpapers{/}?";
+describe.each([
+  ["the page of a live wallpaper the AI wrote (TASK-4163)", "/setup-api/live-wallpapers"],
+  ["the wallpaper on the sign-in screen (TASK-4249)", "/login-api/wallpaper/file"],
+])("%s", (_, address) => {
+  const SOURCE = `${address}{/}?`;
 
   it("has its own policy in place of the desktop's: no network, no origin", async () => {
     const groups = (await nextConfig.headers!()) as HeaderGroup[];
     expect(groups.findIndex((g) => g.source === SOURCE)).toBeGreaterThan(groups.findIndex((g) => g.source === DESKTOP_SOURCE));
-    for (const path of ["/setup-api/live-wallpapers", "/setup-api/live-wallpapers/"]) expect(covers(SOURCE, path)).toBe(true);
+    for (const path of [address, `${address}/`]) expect(covers(SOURCE, path)).toBe(true);
     const d = await directivesOf(SOURCE);
     expect(d.get("default-src")).toBe("'none'");
     expect(d.get("sandbox")).toBe("allow-scripts");

@@ -16,6 +16,7 @@ import {
   writeLanguagePersona,
 } from "@/lib/language-persona";
 import { logSafe } from "@/lib/log-safe";
+import { LOGIN_WALLPAPER_KEY } from "@/lib/login-screen";
 import { PHONE_DOCK_PREF } from "@/lib/phone-dock";
 import { requireSession, sessionIdentity } from "@/lib/route-auth";
 import { isSameOriginRequest } from "@/lib/same-origin";
@@ -445,6 +446,16 @@ export async function POST(req: Request) {
         return NextResponse.json({ error: `each user stores at most ${MAX_USER_PREFERENCES} preferences` }, { status: 400 });
       }
       if (names.length > 0) await config.setMany(entries);
+      // The sign-in screen shows the owner's wallpaper (TASK-4249), so it follows the owner's own change and nobody else's.
+      // `picked: false` is the number the desktop has after an uploaded picture was removed, which the page tells
+      // /setup-api/login-screen itself. Who it is, is asked only while it is shown there.
+      if (body.picked !== false && names.some((key) => key.startsWith(`${PREFERENCE_KEY_PREFIX}wp_`)) && (await config.get(LOGIN_WALLPAPER_KEY)) && (await sessionIdentity(req))?.isOwner) {
+        // A desktop loaded before 4.6.1 writes back what it found, perhaps somebody else's pick: the whole look in one body, and
+        // the live one. Of those only what differs was chosen. A setting on its own, or a live one sent as `picked`, always was.
+        const wroteBack = body.picked !== true && (names.length > 1 || `${PREFERENCE_KEY_PREFIX}wp_live` in entries);
+        const chosen = wroteBack ? Object.fromEntries(Object.entries(entries).filter(([key, value]) => String(value) !== String(stored[key]))) : entries;
+        await (await import("@/lib/login-wallpaper")).followOwnersWallpaper(chosen);
+      }
     }
     if (pickerUsername !== null) {
       // Their own language and nothing else: not the box default, not the

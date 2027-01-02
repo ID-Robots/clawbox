@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type Ref } from "react";
+import { useEffect, useRef, useState, type Ref } from "react";
 import { screenAt, type DeskScreen } from "@/lib/desktop-screens";
 import { LIVE_WALLPAPER_SANDBOX } from "@/lib/live-wallpapers";
 
@@ -69,7 +69,7 @@ function usePageVisible(): boolean {
   return visible;
 }
 
-export default function LiveWallpaper({ url, covered, opacity, bgColor, title }: {
+export default function LiveWallpaper({ url, covered, opacity, bgColor, title, onFailed }: {
   /** The chosen one's page (`liveWallpaperUrl`), or null when none is chosen. */
   url: string | null;
   /** A maximized or full-screen window is over the desktop. */
@@ -79,12 +79,25 @@ export default function LiveWallpaper({ url, covered, opacity, bgColor, title }:
   /** Shows through where the frame is not opaque, as under a picture. */
   bgColor: string;
   title: string;
+  /** A drawing the owner's AI wrote says that it cannot be drawn (own-live-wallpaper-page.ts). */
+  onFailed?: () => void;
 }) {
   const visible = usePageVisible();
+  const frame = useRef<HTMLIFrameElement>(null);
+  useEffect(() => {
+    if (!onFailed) return;
+    const onMessage = (event: MessageEvent) => {
+      // From this frame only, whose sandbox gives it no origin of its own.
+      if (event.origin !== "null" || !event.source || event.source !== frame.current?.contentWindow) return;
+      if ((event.data as { clawboxWallpaper?: { failed?: unknown } } | null)?.clawboxWallpaper?.failed) onFailed();
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [onFailed]);
   if (!url || covered || !visible) return null;
   return (
     <div data-testid="live-wallpaper" className="absolute inset-0 z-0 pointer-events-none" style={{ backgroundColor: bgColor }}>
-      <LiveWallpaperFrame url={url} title={title} opacity={opacity} />
+      <LiveWallpaperFrame ref={frame} url={url} title={title} opacity={opacity} />
     </div>
   );
 }

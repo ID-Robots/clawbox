@@ -26,6 +26,8 @@ export interface UISettings {
   wpFit: "fill" | "fit" | "center";
   wpBgColor: string;
   wpOpacity: number;
+  /** No strength was ever set: `wpOpacity` is the one the wallpaper on screen has of its own. */
+  wpOpacityUnset?: boolean;
   mascotHidden: boolean;
   /** Readonly: the shared built-in list is frozen per edition and never mutated here. */
   wallpapers: readonly { id: string; name: string; image?: string }[];
@@ -43,7 +45,8 @@ export interface UISettings {
   liveWallpaperId?: string;
   onLiveWallpaperChange?: (choice: string) => void;
   onWallpaperUpload: () => void;
-  onCustomWallpaperDelete: (idx: number) => void;
+  /** False: it could not be removed, so nothing changed. */
+  onCustomWallpaperDelete: (idx: number) => void | false;
 }
 
 interface SettingsAppProps {

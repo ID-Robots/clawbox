@@ -410,8 +410,7 @@ function usePreferenceWriter(loadedRef: { current: boolean }) {
     // then the state is the defaults, and writing them would erase the device's.
     if (!loadedRef.current) return;
     // The key set names the slot, so a body whose SHAPE changes over the life
-    // of the page would debounce against itself: the appearance write drops
-    // `wp_id` until something has chosen one, and without an explicit slot the
+    // of the page would debounce against itself: without an explicit slot the
     // pending short write and the long one that replaced it would both fire.
     const slot = slotKey ?? Object.keys(body).join(",");
     const pending = timers.current.get(slot);
@@ -1328,6 +1327,9 @@ function ChromeDesktopInner() {
   const [liveWallpaper, setLiveWallpaper] = useState<string | null>(null);
   // ─── Unified SQLite load on mount ───
   const prefsLoaded = useRef(false);
+  // See usePreferenceWriter for why each key is its own write and why
+  // installed_apps and installed_meta are not among them.
+  const savePreferences = usePreferenceWriter(prefsLoaded);
   // The same, for what must wait to be drawn until the saved layout is known.
   const [prefsRead, setPrefsRead] = useState(false);
   // The ids a shed removed from the saved list during this load, or null when
@@ -1729,9 +1731,11 @@ function ChromeDesktopInner() {
       // the next load cannot paint.
       if (!storeCustomWallpapers(next, "Could not save that wallpaper — this browser is not letting the page store them.")) return;
       setWallpaperId(customWallpaperId(next.length - 1));
+      savePreferences({ wp_id: customWallpaperId(next.length - 1) });
       setWpOpacity(100);
+      savePreferences({ wp_opacity: 100 });
     });
-  }, [storeCustomWallpapers, t]);
+  }, [storeCustomWallpapers, savePreferences, t]);
 
   // ─── Chat (mascot click toggles chat popup) ───
   const [chatOpen, setChatOpen] = useState(false);
@@ -2102,33 +2106,6 @@ function ChromeDesktopInner() {
   const setPhoneCells = useCallback((cells: PhoneIconCells | null) => setPhoneCellsSet({ user: phoneCellsUser, cells }), [phoneCellsUser]);
 
   // ─── Preference writes (per key, debounced, after all state is declared) ───
-  // See usePreferenceWriter for why these are separate and why installed_apps
-  // and installed_meta are not among them.
-  const savePreferences = usePreferenceWriter(prefsLoaded);
-  useEffect(() => {
-    // `wp_id` is left OUT while nothing has chosen one. The rest of the card is
-    // still the owner's to change: a box whose edition never resolved must be
-    // able to set its fit and opacity, and must not have a wallpaper picked for
-    // it box-wide by the browser that happened to open first. One slot for both
-    // shapes, so the transition does not cost a second POST. `wp_opacity` is
-    // left out the same way while the box holds none: the wallpaper's own
-    // default is painted, never persisted.
-    const appearance = {
-      wp_fit: wpFit,
-      wp_bg_color: wpBgColor,
-      ...(wpOpacity === null ? {} : { wp_opacity: wpOpacity }),
-    };
-    savePreferences(
-      wallpaperId === null ? appearance : { ...appearance, wp_id: wallpaperId },
-      "appearance",
-    );
-  }, [wallpaperId, wpFit, wpBgColor, wpOpacity, savePreferences]);
-  // `wp_live` on its own, only when it changes: inside the appearance write a
-  // tab holding a stale choice would send it back with an unrelated change
-  // (opacity) and turn a wallpaper another tab switched Off on again.
-  useEffect(() => {
-    if (liveWallpaper !== null) savePreferences({ wp_live: liveWallpaper });
-  }, [liveWallpaper, savePreferences]);
   useEffect(() => {
     // The shed's version rides along with the list it changed, in ONE write:
     // a second effect on the same dependency would cost a second POST on every
@@ -4349,16 +4326,21 @@ function ChromeDesktopInner() {
     wpFit,
     wpBgColor,
     wpOpacity: paintedWpOpacity,
+    wpOpacityUnset: wpOpacity === null,
     mascotHidden,
     wallpapers,
     customWallpapers,
-    onWallpaperChange: setWallpaperId,
-    onWpFitChange: setWpFit,
-    onWpBgColorChange: setWpBgColor,
-    onWpOpacityChange: setWpOpacity,
+    // Each is saved where it is chosen, alone, and also when it is the one on
+    // already: the sign-in screen shows what the OWNER chose
+    // (src/lib/login-wallpaper.ts). What was only read, perhaps somebody
+    // else's pick, is never written back.
+    onWallpaperChange: (id) => { setWallpaperId(id); savePreferences({ wp_id: id }); },
+    onWpFitChange: (fit) => { setWpFit(fit); savePreferences({ wp_fit: fit }); },
+    onWpBgColorChange: (color) => { setWpBgColor(color); savePreferences({ wp_bg_color: color }); },
+    onWpOpacityChange: (opacity) => { setWpOpacity(opacity); savePreferences({ wp_opacity: opacity }); },
     onMascotToggle: setMascotHidden,
     liveWallpaperId: liveWallpaper ?? "",
-    onLiveWallpaperChange: setLiveWallpaper,
+    onLiveWallpaperChange: (choice) => { setLiveWallpaper(choice); savePreferences({ wp_live: choice, picked: true }); },
     onWallpaperUpload: () => wallpaperInputRef.current?.click(),
     onCustomWallpaperDelete: (idx: number) => {
       // Same as the upload above: outside the updater, and off the
@@ -4366,7 +4348,7 @@ function ChromeDesktopInner() {
       const before = customWallpapersRef.current;
       const next = before.filter((_, i) => i !== idx);
       // Nothing was removed, so nothing is renumbered.
-      if (!storeCustomWallpapers(next, "Could not remove that wallpaper — this browser is not letting the page store them.")) return;
+      if (!storeCustomWallpapers(next, "Could not remove that wallpaper — this browser is not letting the page store them.")) return false;
       // `custom-<n>` is an INDEX into that list, so deleting one
       // renumbers every picture after it. Through the SHARED rule,
       // which is also what src/app/app/[id]/page.tsx's handler and
@@ -4386,9 +4368,13 @@ function ChromeDesktopInner() {
       // this list, and writing one now would persist a selection the
       // owner never made.
       if (wallpaperId === null) return;
-      setWallpaperId(wallpaperIdAfterDelete(wallpaperId, idx, before, persistableFallbackWallpaperId));
+      const left = wallpaperIdAfterDelete(wallpaperId, idx, before, persistableFallbackWallpaperId);
+      if (left === wallpaperId) return;
+      setWallpaperId(left);
+      // A new number and no pick, for the sign-in screen.
+      savePreferences({ wp_id: left, picked: false });
     },
-  }), [renderedWallpaperId, wpFit, wpBgColor, paintedWpOpacity, mascotHidden, wallpapers, customWallpapers, storeCustomWallpapers, wallpaperId, persistableFallbackWallpaperId, liveWallpaper]);
+  }), [renderedWallpaperId, wpFit, wpBgColor, wpOpacity, paintedWpOpacity, mascotHidden, wallpapers, customWallpapers, storeCustomWallpapers, wallpaperId, persistableFallbackWallpaperId, liveWallpaper, savePreferences, setWallpaperId, setWpFit, setWpBgColor, setWpOpacity, setMascotHidden, setLiveWallpaper]);
 
   // The desktop's side of every window, one value for the page's life — every
   // member is a callback with one identity — so a window's memo (DesktopWindow,

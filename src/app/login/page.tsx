@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useSyncExternalStore } from "react";
 import Image from "next/image";
+import LoginBackdrop, { LoginPlate, useLoginWallpaper } from "@/components/LoginBackdrop";
 import { I18nProvider, useT } from "@/lib/i18n";
 import { getDeskScreens, subscribeDeskScreens, updatingScreenRect } from "@/lib/desktop-screens";
 import { useMonitorLayoutSync } from "@/lib/use-monitor-layout";
@@ -39,13 +40,6 @@ function parseLoginUsers(data: unknown): LoginUsers {
   return { multiUser: true, users: users.length ? users : null };
 }
 
-const DURATION_OPTIONS = [
-  { value: 1200, labelKey: "login.20min" },
-  { value: 21600, labelKey: "login.6h" },
-  { value: 43200, labelKey: "login.12h" },
-  { value: 86400, labelKey: "login.24h" },
-];
-
 /**
  * Another tab signed in (TASK-1247): this browser holds a session now, so this
  * tab goes where its own sign-in would have taken it. A sign-out elsewhere
@@ -69,9 +63,9 @@ const noLayout = () => null;
 function LoginForm() {
   const { t, locale } = useT();
   useFollowSessionSwitch(followSignInElsewhere);
+  const { wallpaper, drop } = useLoginWallpaper();
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
-  const [duration, setDuration] = useState(43200);
   const [error, setError] = useState<LoginError>(null);
   const [loading, setLoading] = useState(false);
   const [ready, setReady] = useState(false);
@@ -151,7 +145,6 @@ function LoginForm() {
         body: JSON.stringify({
           ...(loginUsers.multiUser && username.trim() ? { username: username.trim() } : {}),
           password,
-          duration,
           ...(needCode && code.trim() ? { code: code.trim() } : {}),
         }),
       });
@@ -246,13 +239,16 @@ function LoginForm() {
         background: newLook ? "var(--ground)" : "radial-gradient(ellipse at top, rgba(249,115,22,0.15), transparent 60%), radial-gradient(ellipse at bottom, rgba(249,115,22,0.08), transparent 50%), var(--bg-deep)",
       }}
     >
+      {wallpaper && <LoginBackdrop wallpaper={wallpaper} onFailed={drop} />}
       {/* Mobile clock — hidden on desktop where the card is centered */}
-      <div className="flex flex-col items-center gap-1 pt-8 sm:hidden" aria-hidden="true">
+      <div className={`flex flex-col items-center gap-1 pt-8 sm:hidden ${wallpaper ? "relative z-[1]" : ""}`} aria-hidden="true">
+        {wallpaper && <LoginPlate className="-inset-x-6 top-3 -bottom-4" />}
         <div className="text-[64px] font-light text-white tabular-nums leading-none" suppressHydrationWarning>{timeStr}</div>
         <div className="text-sm text-white/60 capitalize" suppressHydrationWarning>{dateStr}</div>
       </div>
 
-      <div className="w-full max-w-[380px] flex flex-col items-center gap-6">
+      <div className={`w-full max-w-[380px] flex flex-col items-center gap-6 ${wallpaper ? "relative z-[1]" : ""}`}>
+        {wallpaper && <LoginPlate className="-inset-x-3 -top-5 -bottom-3 sm:-inset-8" />}
         <div className="flex flex-col items-center gap-3">
           <Image src="/clawbox-crab.png" alt="ClawBox" width={62} height={62} className="w-[50px] h-[50px] sm:w-[62px] sm:h-[62px] object-contain animate-welcome-powerup" priority />
           <h1 className="text-2xl font-bold font-display text-white">ClawBox</h1>
@@ -375,33 +371,6 @@ function LoginForm() {
               />
             </div>
           )}
-
-          <div>
-            <span className="block text-[11px] font-semibold text-white/40 uppercase tracking-widest mb-2">
-              {t("login.duration")}
-            </span>
-            <div className="grid grid-cols-4 gap-1.5" role="radiogroup" aria-label={t("login.duration")}>
-              {DURATION_OPTIONS.map((opt) => {
-                const active = duration === opt.value;
-                return (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    role="radio"
-                    aria-checked={active}
-                    onClick={() => setDuration(opt.value)}
-                    className={`h-10 rounded-lg text-xs font-medium transition-colors cursor-pointer border ${
-                      active
-                        ? "bg-[var(--coral-bright)]/20 text-[var(--coral-bright)] border-[var(--coral-bright)]/40"
-                        : "bg-white/[0.04] text-white/60 border-white/[0.08] hover:bg-white/[0.08] hover:text-white/80"
-                    }`}
-                  >
-                    {t(opt.labelKey)}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
 
           {error && (
             <div className="px-3.5 py-2.5 rounded-lg text-xs bg-red-500/10 text-red-400 border border-red-500/20">

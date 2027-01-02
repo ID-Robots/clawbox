@@ -12,6 +12,7 @@ import { hasOwnerPassword } from "@/lib/system-password";
 import { checkUserPassword, findUser } from "@/lib/clawbox-users";
 import { isTunnelRequest } from "@/lib/host-allowlist";
 import { cookieClaims } from "@/lib/owner-session";
+import { SESSION_SECONDS_KEY, sessionSecondsFrom } from "@/lib/login-screen";
 import { passwordChangeEpoch, passwordChangeInProgress } from "@/lib/password-change-lock";
 import { endPairedSession } from "@/lib/phone-pairing";
 import {
@@ -24,8 +25,6 @@ import {
 import { attemptSecondFactor, readTwoFactor, twoFactorOffCommand } from "@/lib/two-factor";
 
 export const dynamic = "force-dynamic";
-
-const VALID_DURATIONS = new Set([1200, 21600, 43200, 86400]);
 
 // Every attempt is counted against TWO buckets, and both must be clear for the
 // attempt to proceed.
@@ -152,7 +151,7 @@ export async function POST(request: Request) {
     }
   }
 
-  let body: { username?: unknown; password?: string; duration?: number; code?: unknown };
+  let body: { username?: unknown; password?: string; code?: unknown };
   try {
     body = await request.json();
   } catch {
@@ -160,14 +159,10 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
   }
 
-  const { password, duration } = body;
+  const { password } = body;
   if (!password) {
     await padResponseTime(startedAt);
     return NextResponse.json({ error: "Password is required" }, { status: 400 });
-  }
-  if (!duration || !VALID_DURATIONS.has(duration)) {
-    await padResponseTime(startedAt);
-    return NextResponse.json({ error: "Invalid session duration" }, { status: 400 });
   }
 
   // No name, or the owner's name, is the owner — the single-user login every
@@ -303,6 +298,10 @@ export async function POST(request: Request) {
   }
 
   const secret = await getSessionSigningSecret();
+  // How long it lasts is the owner's setting (Settings → Health, TASK-4249),
+  // read here. A page or a script from before it still sends a `duration`:
+  // it is ignored, whatever it says, and the sign-in goes on.
+  const duration = sessionSecondsFrom(await get(SESSION_SECONDS_KEY));
   // The cookie names who signed in (src/lib/session-identity.ts): `u` always,
   // and for a user other than the owner the registry's session version, which
   // removing or re-creating that user changes.
