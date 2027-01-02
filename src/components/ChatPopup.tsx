@@ -4723,7 +4723,11 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
     hangUpInRef.current(key)
     // The next turn opens a fresh session on whatever the header names.
     noteConversationModel(key)
-    clearTranscript()
+    // Another chat is on screen by now: blanked, it would pass for an empty one
+    // and close without the question (`askToDelete`). Only the copy kept of the
+    // chat that was reset goes.
+    if (sessionKeyRef.current === key) clearTranscript()
+    else delete tabStashRef.current.get(key)?.messages
   }, [adapter, clearTranscript, dropHeldSends, noteConversationModel])
   const resetSessionRef = useRef(resetSession)
   useEffect(() => { resetSessionRef.current = resetSession }, [resetSession])

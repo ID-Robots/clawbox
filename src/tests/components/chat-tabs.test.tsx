@@ -69,6 +69,8 @@ function assistantMessage(text: string, timestamp: number) {
 /** Transcript per session key, as the gateway would hold it. */
 let histories: Record<string, unknown[]> = {};
 let resetFails = false;
+/** Artificial latency on sessions.reset, to switch chats while it is under way. */
+let resetDelayMs = 0;
 /** Per-key artificial latency on chat.history, for in-flight-read races. */
 let historyDelayMs: Record<string, number> = {};
 /** Every frame the component sent. */
@@ -116,7 +118,7 @@ class FakeGatewayWs extends EventTarget {
           return;
         }
         histories[String(params.key)] = [];
-        this.respond(id, { ok: true, key: params.key });
+        setTimeout(() => this.emit({ type: "res", id, ok: true, payload: { ok: true, key: params.key } }), resetDelayMs);
         return;
       case "sessions.messages.subscribe":
         this.respond(id, { subscribed: true, key: params.key });
@@ -196,6 +198,7 @@ describe("chat tabs", () => {
   beforeEach(() => {
     histories = { [MAIN]: [assistantMessage(SEED_TEXT, 500)] };
     historyDelayMs = {};
+    resetDelayMs = 0;
     sent.length = 0;
     sockets.length = 0;
     window.localStorage.clear();
@@ -629,6 +632,30 @@ describe("chat tabs", () => {
     await settle();
     expect(question()).toBeNull();
     expect(frames("sessions.reset")).toHaveLength(0);
+  });
+
+  it("a reset of main that ends after another chat was opened leaves that chat's messages, and its close still asks", async () => {
+    await mountReady();
+    const key = await openNewTab();
+    await sendInActiveTab("plan my week");
+    histories[key] = [assistantMessage("Monday: rest", 900)];
+    fireEvent.click(tabs()[0]);
+    await screen.findByText(SEED_TEXT);
+    resetDelayMs = 300;
+    fireEvent.click(screen.getByTestId("chat-tab-restart"));
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    fireEvent.click(tabs()[1]);
+    await screen.findByText("Monday: rest");
+    await act(async () => { await new Promise((r) => setTimeout(r, 400)); });
+    expect(screen.getByText("Monday: rest")).toBeInTheDocument();
+    fireEvent.click(closeButton());
+    expect(question()).not.toBeNull();
+    expect(frames("sessions.delete")).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: "Keep" }));
+    // Main was the one cleared.
+    fireEvent.click(tabs()[0]);
+    await settle();
+    expect(screen.queryByText(SEED_TEXT)).toBeNull();
   });
 
   it.each(["/new", "/reset"])("a typed %s is sent without a question", async (command) => {
