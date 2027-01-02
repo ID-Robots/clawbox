@@ -455,8 +455,9 @@ export function holdEarlyStop(sessionKey: string, turnId: string, now: number = 
 /**
  * The owner's Stop: abort every running turn under `sessionKey` and wait —
  * boundedly — for each to finish writing its own ending down. Returns how many
- * stopped, and how many Hermes did not confirm: still running, or ended in an
- * error, the connection to Hermes lost.
+ * stopped, not counting an answer that was finished first, and how many Hermes
+ * did not confirm: still running, or ended in an error, the connection to
+ * Hermes lost.
  *
  * `turnId` names the turn the page that pressed Stop had sent; while it runs,
  * it alone is stopped. When no turn by that id has reached the registry yet,
@@ -488,7 +489,8 @@ export async function stopLiveTurns(
   ]);
   if (timer) clearTimeout(timer);
   const unconfirmed = running.filter((turn) => !turn.ended || turn.frames.at(-1)?.event === "error").length;
-  return { stopped: running.length - unconfirmed, unconfirmed };
+  const answered = running.filter((turn) => turn.ended && turn.frames.at(-1)?.event === "done").length;
+  return { stopped: running.length - unconfirmed - answered, unconfirmed };
 }
 
 /** The response headers every streamed turn is sent with. */

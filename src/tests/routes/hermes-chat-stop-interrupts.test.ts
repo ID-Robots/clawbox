@@ -127,6 +127,11 @@ vi.mock("@/lib/harness", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/harness")>()),
   getActiveHarness: async () => "hermes",
 }));
+/** What a box that reads its answers out was asked to say. */
+const voice = vi.hoisted(() => ({ said: [] as string[] }));
+vi.mock("@/lib/voice-reply", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/voice-reply")>()), getVoiceAutoReply: async () => true }));
+vi.mock("@/lib/hermes-tts", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/hermes-tts")>()), hermesSpeaksReplies: async () => true }));
+vi.mock("@/lib/harness/hermes-spoken-reply", () => ({ speakHermesReply: async (text: string) => { voice.said.push(text); return null; } }));
 vi.mock("@/lib/harness/hermes-turn-record", () => ({
   withHermesStateHome: (_home: unknown, fn: () => unknown) => fn(),
   readHermesTurn: async () => null,
@@ -187,6 +192,7 @@ const notes = async (key = ONE) => (await readTranscript(50, key)).filter((row) 
 
 beforeEach(() => {
   who.person = null;
+  voice.said.length = 0;
   box.endsOnInterrupt = true;
   box.calls.length = 0;
   box.running.clear();
@@ -284,6 +290,27 @@ describe("Stop on a Hermes box", () => {
     await expect(stopping).resolves.toBeUndefined();
     await vi.waitFor(() => expect(turn.ended).toBe("aborted"));
     expect(await notes()).toEqual(["stopped"]);
+  });
+
+  it("keeps an answer Hermes finished before the Stop took hold, and does not call it stopped", async () => {
+    box.endsOnInterrupt = false;
+    const { adapter, send } = page();
+    const { turn, sid } = await send("four commands");
+
+    const stopping = adapter.abortTurn();
+    await vi.waitFor(() => expect(box.interrupted()).toEqual([sid]));
+    box.complete(sid, "complete", "All four files are written.");
+
+    await expect(stopping).resolves.toBeUndefined();
+    await vi.waitFor(() => expect(turn.ended).toBe("said: All four files are written."));
+    expect(await notes()).toEqual([]);
+    expect((await readTranscript(50, ONE)).at(-1)).toMatchObject({ role: "assistant", text: "All four files are written." });
+    // Nor read out: its owner had just pressed Stop. The next answer is again.
+    expect(voice.said).toEqual([]);
+    const next = await send("and now");
+    box.complete(next.sid, "complete", "Done.");
+    await vi.waitFor(() => expect(next.turn.ended).toBe("said: Done."));
+    expect(voice.said).toEqual(["Done."]);
   });
 
   it("is unconfirmed when Hermes does not end the turn in time; the turn goes on and can be stopped again", async () => {
