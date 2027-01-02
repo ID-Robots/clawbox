@@ -482,8 +482,9 @@ export async function installClawboxApp(app: ClawboxStoreApp, keptData?: KeptDat
   // its data, while this one was unpacking.
   let unpacking: string | null = null;
   try {
-    unpacking = await fs.promises.mkdtemp(path.join(root, `.installing-${appId}-`));
-    await fs.promises.chmod(unpacking, 0o755);
+    const own = path.join(root, `.installing-${appId}-${crypto.randomUUID()}`);
+    await fs.promises.mkdir(own);
+    unpacking = own;
     await writeEntries(unpacking, layout.entries);
     const marker: StoreMarker = { source: CLAWBOX_APP_SOURCE, slug: appId, version: app.version, sha256: app.sha256, installedAt: new Date().toISOString() };
     await fs.promises.mkdir(path.join(unpacking, path.dirname(STORE_MARKER)), { recursive: true });

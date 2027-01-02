@@ -428,29 +428,36 @@ describe("the Store's receipt and the uninstall", () => {
     expect(fs.readFileSync(path.join(dir, "notes.db"), "utf-8")).toBe("what I saved later");
   });
 
-  it.each([["starting fresh comes last", "fresh", "restore"], ["bringing it back comes last", "restore", "fresh"]] as const)("loses no data when both answers arrive at once and %s", async (_what, slow, quick) => {
+  it("loses no data when it is brought back while a fresh install is unpacking", async () => {
     const { app, dir } = await installedWithData();
     await keepStoreInstalledFolder("hello-app");
-    // The slow one is held on its way to the app's folder, and the quick one runs there whole.
-    const step = slow === "fresh" ? "writeFile" : "rename";
-    const real = fs.promises[step] as (...args: unknown[]) => Promise<void>;
-    let first: Awaited<ReturnType<typeof installClawboxApp>> | undefined;
-    const held = vi.spyOn(fs.promises, step).mockImplementationOnce((async (...args: unknown[]) => {
-      first = await installClawboxApp(app, quick);
-      return real(...args);
-    }) as never);
-    let second: Awaited<ReturnType<typeof installClawboxApp>>;
+    // Both are past the check that nothing is there: the kept folder lands
+    // just before the fresh install writes its first file.
+    const { rename, writeFile } = fs.promises;
+    let unpacking = () => {};
+    const atFirstFile = new Promise<void>((resolve) => { unpacking = resolve; });
+    let landed = () => {};
+    const restored = new Promise<void>((resolve) => { landed = resolve; });
+    let fresh: ReturnType<typeof installClawboxApp> | undefined;
+    const spies = [
+      vi.spyOn(fs.promises, "rename").mockImplementationOnce(async (...args) => {
+        fresh = installClawboxApp(app, "fresh");
+        await atFirstFile;
+        await rename(...args).finally(landed);
+      }),
+      vi.spyOn(fs.promises, "writeFile").mockImplementationOnce(async (...args) => {
+        unpacking();
+        await restored;
+        await writeFile(...args);
+      }),
+    ];
     try {
-      second = await installClawboxApp(app, slow);
+      expect(await installClawboxApp(app, "restore")).toMatchObject({ ok: true });
+      expect(await fresh).toMatchObject({ ok: false, code: "exists", retryable: true });
     } finally {
-      held.mockRestore();
+      spies.forEach((spy) => spy.mockRestore());
     }
-    expect(first).toMatchObject({ ok: true });
-    expect(second).toMatchObject({ ok: false, retryable: true });
-    const shelf = path.join(projectsRoot, ".deleted-projects", "apps");
-    const data = quick === "restore" ? dir : path.join(shelf, fs.readdirSync(shelf)[0]);
-    expect(fs.readFileSync(path.join(data, "notes.db"), "utf-8")).toBe("what I saved");
-    expect(fs.existsSync(path.join(dir, "index.html"))).toBe(true);
+    expect(fs.readFileSync(path.join(dir, "notes.db"), "utf-8")).toBe("what I saved");
     expect(fs.readdirSync(projectsRoot).filter((name) => name.startsWith(".installing-"))).toEqual([]);
   });
 

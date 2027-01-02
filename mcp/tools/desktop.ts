@@ -735,7 +735,7 @@ export function registerDesktopTools(reg: Registrar, ctx: McpContext): void {
     {
       app_id: zSlug("App id from app_search"),
       owner: zOptText(64, "ClawHub publisher handle. Only needed when a previous call answered that more than one publisher uses this id."),
-      kept_data: zEnumOf(["restore", "fresh"], "Only when a previous call answered that the uninstalled app's data is still kept, and the user chose: bring it back, or start fresh.").optional(),
+      kept_data: zEnumOf(["restore", "fresh"], "Only after a call answered that the app's data is still kept: the user's choice, bring it back or start fresh.").optional(),
     },
     { editions: ["openclaw"], readOnly: false },
     async ({ app_id, owner, kept_data }: { app_id: string; owner?: string; kept_data?: string }) => {
