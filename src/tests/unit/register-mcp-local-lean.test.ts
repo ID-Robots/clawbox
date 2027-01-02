@@ -163,7 +163,9 @@ d("register-mcp.sh — the staff guard", () => {
     for (const file of [code, table]) fs.utimesSync(file, 1_000, 1_000);
     expect(run().status).toBe(0);
     expect(fs.statSync(code).mtimeMs).toBe(1_000_000);
-    expect(Number(fs.readFileSync(record, "utf-8"))).toBeGreaterThan(Number(first));
+    const [boot, at] = fs.readFileSync(record, "utf-8").trim().split(" ");
+    expect(boot).toBe(fs.readFileSync("/proc/sys/kernel/random/boot_id", "utf-8").trim());
+    expect(Number(at)).toBeGreaterThan(Number(first.trim().split(" ")[1]));
     expect(fs.readFileSync(table, "utf-8")).toBe(fs.readFileSync(path.join(REPO, "config/org-staff-policy.json"), "utf-8"));
   });
 });

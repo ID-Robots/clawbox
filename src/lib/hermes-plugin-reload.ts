@@ -399,6 +399,10 @@ export function createHermesPluginWatcher(
       // is in the middle of coming back.
       if (shared.bouncing) return "waiting";
 
+      // A new guard is being copied this moment: nothing is decided, and no
+      // dashboard is restarted into half of it.
+      if (declaration.guardChangedAt === 0) return "waiting";
+
       if (shared.baseline === null) {
         // THE FIRST LOOK IS NOT AUTOMATICALLY A BASELINE, which is the whole of
         // what this asks. Adopting whatever is on disk is right when the running
@@ -427,9 +431,8 @@ export function createHermesPluginWatcher(
         // watcher that bounced the chat over what it could not establish would
         // be worse than one that waits for the next real change.
         const state = await readHermesPluginState().catch(() => null);
-        // A changed guard is never taken for loaded because its copy is still under
-        // way, or because systemd was too slow to say when the dashboard started:
-        // the next tick asks again.
+        // A changed guard is never taken for loaded because systemd was too slow
+        // to say when the dashboard started: the next tick asks again.
         if (state?.guardUnchecked) return "unreadable";
         if (state?.stale !== true || state.changedAfterStart !== true) {
           shared.baseline = declaration.signature;

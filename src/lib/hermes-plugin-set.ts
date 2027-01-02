@@ -1,7 +1,6 @@
 import { execFile } from "child_process";
 import crypto from "crypto";
 import fs from "fs/promises";
-import os from "os";
 import path from "@/lib/runtime-path";
 import { promisify } from "util";
 import { HERMES_DASHBOARD_UNIT } from "@/lib/hermes-dashboard-auth";
@@ -51,10 +50,11 @@ const GUARD_FILES = ["__init__.py", "plugin.yaml", "staff_guard.py", "org-staff-
 
 /**
  * The guard's content hash, when its files were last written, and when
- * register-mcp.sh last replaced one that differed (null: never, as far as this
- * ClawBox knows; 0: it is at it now). A guard that is not whole (a copy that failed takes it away)
- * keeps the last hash seen: nothing newer is there to load, and a restart would
- * only lose the guard that is running.
+ * register-mcp.sh last replaced one that differed, in milliseconds on systemd's
+ * monotonic clock (null: not in this boot, as far as this ClawBox knows; 0: it is
+ * at it now). A guard that is not whole (a copy that failed takes it away) keeps
+ * the last hash seen: nothing newer is there to load, and a restart would only
+ * lose the guard that is running.
  */
 async function readInstalledGuard(): Promise<{ hash: string; writtenAt: number | null; changedAt: number | null }> {
   const dir = path.join(hermesHome(), "plugins", "clawbox_staff_guard");
@@ -63,11 +63,16 @@ async function readInstalledGuard(): Promise<{ hash: string; writtenAt: number |
   const mtimes = files.map((f) => f.mtimeMs).filter((m): m is number => m !== null);
   if (mtimes.length < files.length) return { hash: last.hash, writtenAt: null, changedAt: null };
   last.hash = crypto.createHash("sha256").update(JSON.stringify(files.map((f) => f.text))).digest("hex");
-  const record = await readIfPresent(path.join(dir, "clawbox-changed-at"));
+  const [record, boot] = await Promise.all([
+    readIfPresent(path.join(dir, "clawbox-changed-at")),
+    readIfPresent("/proc/sys/kernel/random/boot_id"),
+  ]);
+  const [bootId, at] = record.text.trim().split(" ");
+  const anotherBoot = bootId !== "" && bootId !== boot.text.trim();
   return {
     hash: last.hash,
     writtenAt: Math.max(...mtimes),
-    changedAt: record.mtimeMs === null ? null : Number(record.text) || 0,
+    changedAt: record.mtimeMs === null || anotherBoot ? null : Number(at) || 0,
   };
 }
 
@@ -180,7 +185,10 @@ export interface HermesPluginDeclaration {
   readonly signature: string;
   /** Newest mtime of the inputs, for reporting only. Null when unreadable. */
   readonly changedAt: number | null;
-  /** When the installed guard's content last changed. Null when that is not recorded, 0 while it is changing. */
+  /**
+   * When the installed guard's content last changed, in milliseconds on systemd's
+   * monotonic clock. Null when not in this boot, or not recorded; 0 while it is changing.
+   */
   readonly guardChangedAt: number | null;
 }
 
@@ -405,7 +413,7 @@ export async function readHermesPluginDeclaration(): Promise<HermesPluginDeclara
  * by yesterday's process must never count as loaded by today's. Same idiom, and
  * the same reason, as `readSwapInvocationId` in `src/lib/harness-swap.ts`.
  */
-async function dashboardRun(): Promise<{ invocationId: string | null; startedAtMs: number | null; answered?: boolean }> {
+async function dashboardRun(): Promise<{ invocationId: string | null; startedAtMs: number | null; monotonicMs?: number }> {
   const { stdout } = await execFileAsync(
     "/usr/bin/systemctl",
     ["show", HERMES_DASHBOARD_UNIT, "--property=InvocationID,ExecMainStartTimestampMonotonic"],
@@ -420,17 +428,18 @@ async function dashboardRun(): Promise<{ invocationId: string | null; startedAtM
   // Monotonic microseconds since boot, turned into wall clock through the same
   // boot this process shares. These boxes have no RTC and step the clock when
   // NTP first lands, so a stored wall-clock start would be wrong across exactly
-  // that window; the monotonic value is not, and the conversion is only ever
-  // used for reporting.
+  // that window; the monotonic value is not. `hrtime` is that same clock, and
+  // exact: `os.uptime()` moves in steps of 10 ms.
   const monotonicUsec = Number(props.ExecMainStartTimestampMonotonic);
   const startedAtMs =
     Number.isFinite(monotonicUsec) && monotonicUsec > 0
-      ? Date.now() - (os.uptime() * 1_000 - monotonicUsec / 1_000)
+      ? Date.now() - (Number(process.hrtime.bigint()) / 1e6 - monotonicUsec / 1_000)
       : null;
   return {
     invocationId: /^[0-9a-f]{8,}$/i.test(id) ? id : null,
     startedAtMs,
-    answered: props.ExecMainStartTimestampMonotonic !== undefined,
+    // What the guard is judged by; absent when systemd did not answer.
+    monotonicMs: Number.isFinite(monotonicUsec) ? monotonicUsec / 1_000 : undefined,
   };
 }
 
@@ -717,6 +726,7 @@ export interface HermesPluginState {
    * THE ONE EXCEPTION is ClawBox's own guard: the registry names a plugin and not
    * its version, so a guard whose content changed after the process started makes
    * this true as well, by the time register-mcp.sh recorded for that change.
+   * Both are on systemd's monotonic clock, so a stepped wall clock changes nothing.
    *
    * ONE-DIRECTIONAL on purpose: a name the box declares that the process does
    * not have. A plugin the process carries that the declaration no longer names
@@ -769,12 +779,19 @@ export interface HermesPluginState {
   readonly signature: string;
 }
 
+/**
+ * How much earlier than its write a file's time can be: the kernel stamps it with
+ * its last tick, 10 ms at the slowest. A dashboard started that close to a write
+ * counts as started before it: one restart too many, never an old guard kept.
+ */
+const FILE_TIME_STEP_MS = 10;
+
 /** Both questions, asked once. Never throws. */
 export async function readHermesPluginState(): Promise<HermesPluginState> {
   const [declaration, loaded, run] = await Promise.all([
     readHermesPluginDeclaration(),
     readLoadedHermesPlugins().catch(() => null),
-    dashboardRun().catch(() => ({ invocationId: null, startedAtMs: null, answered: false })),
+    dashboardRun().catch(() => ({ invocationId: null, startedAtMs: null, monotonicMs: undefined })),
   ]);
   const running = loaded === null ? null : new Set(loaded);
   // THE NAME↔KEY MAP IS ASKED FOR ONLY WHEN IT IS NEEDED. A declared name that
@@ -806,19 +823,22 @@ export async function readHermesPluginState(): Promise<HermesPluginState> {
     if (has === false) missing = true;
     else if (has === null) unknown = true;
   }
-  const guardIsNewer =
-    run.startedAtMs !== null && declaration.guardChangedAt !== null && declaration.guardChangedAt > run.startedAtMs;
-  const guardUnchecked = declaration.guardChangedAt === 0 || (declaration.guardChangedAt !== null && !run.answered);
+  const readFrom = run.startedAtMs === null ? null : run.startedAtMs - FILE_TIME_STEP_MS;
+  const guardChangedAt = declaration.guardChangedAt;
+  // A start of 0: the dashboard has not been started in this boot, and will read these files.
+  const guardIsNewer = Boolean(guardChangedAt && run.monotonicMs && guardChangedAt > run.monotonicMs - FILE_TIME_STEP_MS);
+  const guardUnchecked = guardChangedAt === 0 || (guardChangedAt !== null && run.monotonicMs === undefined);
   const stale = guardIsNewer || missing ? true : running === null || unknown || guardUnchecked ? null : false;
   return {
     declared: declaration.names,
     loaded,
     stale,
     dashboardStartedAt: run.startedAtMs,
-    changedAfterStart:
-      run.startedAtMs === null || declaration.changedAt === null
+    changedAfterStart: guardIsNewer
+      ? true
+      : readFrom === null || declaration.changedAt === null
         ? null
-        : declaration.changedAt > run.startedAtMs,
+        : declaration.changedAt > readFrom,
     guardUnchecked,
     signature: declaration.signature,
   };
