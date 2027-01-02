@@ -126,7 +126,7 @@ import { useDraftWaiting } from '@/lib/chat-email-draft'
 import { samePlainData } from '@/lib/same-plain-data'
 import { RecordingClock, SpeakingReplyLabel, TurnClock } from '@/components/ChatStatusClocks'
 import { useKeptMessage } from '@/lib/use-kept-message'
-import { ChatConnectingState, ChatEmptyState, ChatReadingState, ChatRestoreRunsChip, ChatSpinner, ChatStatusLine } from '@/components/ChatStates'
+import { ChatConnectingState, ChatEmptyState, ChatOlderMessages, ChatReadingState, ChatRestoreRunsChip, ChatSpinner, ChatStatusLine } from '@/components/ChatStates'
 import { ChatAttachedPicture, ChatImagePreview } from '@/components/ChatImagePreview'
 // The live final, the pushed append and the history merge, written once for
 // this chat and the full-page one (TASK-1372).
@@ -637,6 +637,7 @@ import {
 import { useChatFileDrop, useChatUploads } from '@/lib/use-chat-drop'
 import { ChatDropOverlay, ChatUploadChips } from './ChatDropUploads'
 import { useStickToBottom } from '@/lib/use-stick-to-bottom'
+import { useOlderMessages } from '@/lib/use-older-messages'
 import { usePortrait } from '@/lib/use-portrait'
 import { useChatFullscreen, useChatTextScale } from '@/lib/use-chat-phone-layout'
 import {
@@ -2760,6 +2761,9 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
   const transcriptShown = isOpen && visible
   const scrollToBottom = useStickToBottom(transcriptRef, transcriptShown, undefined, mobile, sessionEpoch)
   useEffect(() => { if (transcriptShown) scrollToBottom() }, [transcriptShown, scrollToBottom])
+  const loadOlderRef = useRef<() => Promise<unknown>>(async () => {})
+  const older = useOlderMessages(transcriptRef, loadOlderRef)
+  const { noteRead: noteOlder, holdPlace, reset: resetOlder } = older
 
 
   /**
@@ -4449,7 +4453,7 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
   // Has the conversation on screen been read yet? Until it has, an empty list
   // is not an empty conversation, and the greeting must not say it is.
   const [transcriptRead, setTranscriptRead] = useState(false)
-  const loadHistory = useCallback(async (opts?: { restore?: boolean; change?: { moved: boolean } }) => {
+  const loadHistory = useCallback(async (opts?: { restore?: boolean; older?: boolean; change?: { moved: boolean } }) => {
     // A harness with no durable transcript has nothing to replay. Returning
     // before the bootstrap bookkeeping rather than calling and catching keeps
     // the auto-greet honest: there is no history read here that can be "empty".
@@ -4493,6 +4497,7 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
       // never do is re-derive them.
       const read = () => adapter.loadHistory({
         limit: 50,
+        older: opts?.older,
         imageWaitFrom: generatingImageRef.current ? imageWaitFromRef.current : null,
         failureWords: failureWordsRef.current,
       })
@@ -4502,7 +4507,7 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
       // sent to the console: a conversation the gateway was still rebuilding
       // simply came back empty, with nothing to press.
       const cutOff = cutOffRunRef.current
-      const { messages: chatMsgs, imageGenerationFailed, liveTurn, activeRun } = restoreCtl
+      const { messages: chatMsgs, imageGenerationFailed, liveTurn, activeRun, hasOlder } = restoreCtl
         ? await restoreWithRetry(read, {
           signal: restoreCtl.signal,
           attemptTimeoutMs: HISTORY_ATTEMPT_TIMEOUT_MS,
@@ -4528,6 +4533,14 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
       // failure — including a later ordinary one, once the gateway is free.
       setRestoreState(prev => (prev && prev.key === keyAtCall ? null : prev))
       if (imageGenerationFailed) imageFailedRef.current = true
+      noteOlder(hasOlder, opts?.older === true)
+      if (opts?.older) {
+        const painted = mergeRestoredTranscript(messagesRef.current, chatMsgs, { keepUnconfirmedReplies: true, keepFailureNotes: true })
+        const added = holdPlace(messagesRef.current, painted)
+        // What counts from the top of the list moves down with it.
+        setAsksSettled(was => was && { ...was, at: was.at + added })
+        imageBaselineRef.current += countImages(painted.slice(0, added))
+      }
       // Whether this read moves what is on screen, for the refresh beat's
       // back-off: asked here, because the updater runs at the next render.
       if (opts?.change) {
@@ -4616,7 +4629,8 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
     } finally {
       if (restoreCtl && restoreAbortRef.current === restoreCtl) restoreAbortRef.current = null
     }
-  }, [adapter, caps, applyStreaming])
+  }, [adapter, caps, applyStreaming, noteOlder, holdPlace])
+  useEffect(() => { loadOlderRef.current = () => loadHistory({ older: true }) }, [loadHistory])
 
   useEffect(() => { messagesRef.current = messages }, [messages])
 
@@ -4650,6 +4664,7 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
   // differs, and that difference is the adapter's business, not this one's.
   const clearTranscript = useCallback(() => {
     setMessages([])
+    resetOlder()
     applyStreaming('')
     // The conversation that replaces it is read from its newest line.
     scrollToBottom()
@@ -9377,9 +9392,10 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
     )
   }
 
-  // One row of the transcript. Keyed by position, as the bubbles always were.
+  // One row of the transcript. Keyed by position, as the bubbles always were,
+  // counted from the first message read: older ones land above it.
   const renderRow = (msg: ChatMessage, i: number) => {
-          const longKey = `${i}:${msg.timestamp}`;
+          const longKey = `${i - older.above}:${msg.timestamp}`;
           // Which model actually answered, as the turn recorded it. The header
           // pills are a request; this is the record — the one thing on screen
           // that settles "which model are you" after a mid-conversation
@@ -9390,7 +9406,7 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
             : null;
           const hasAudio = (msg.audio?.length ?? 0) > 0;
           return (
-            <Fragment key={i}>
+            <Fragment key={i - older.above}>
             <ChatMessageRow
               msg={msg}
               longKey={longKey}
@@ -10003,6 +10019,7 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
         // (globals.css, `[data-chat-text-scale]`) and to nothing around it.
         data-chat-text-scale={textScale !== 1 ? textScale : undefined}
         className="chat-transcript"
+        onScroll={older.onScroll}
         style={textScale !== 1 ? { '--chat-text-scale': String(textScale) } as React.CSSProperties : undefined}
       >
         {((status === 'connecting' && !away) || reloadingSkill) && (reloadingSkill || messages.length === 0) && (
@@ -10048,6 +10065,7 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
           />
         ))}
 
+        {!reloadingSkill && messages.length > 0 && <ChatOlderMessages older={older} />}
         {/* One memoised row per message (ChatMessageRow.tsx): a render of the
             popup — a keystroke, a streamed chunk, a clock — no longer parses
             the Markdown of the whole conversation again. Keyed by position,

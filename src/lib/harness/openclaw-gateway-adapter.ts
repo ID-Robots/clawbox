@@ -52,8 +52,30 @@ import { isOfficeDocumentName, isSpreadsheetName, officeTextPath } from "@/lib/o
  * touches 500 lines of event handling.
  */
 
-/** How many messages a history read asks the gateway for. */
+/**
+ * How many rows a history read asks the gateway for. ROWS, not messages: the
+ * core (2026.12.22) counts each command and each result into them, whatever
+ * its docs say about skipping tool-only entries, so one task of 30 commands is
+ * 62 rows and can fill a page by itself.
+ */
 export const HISTORY_LIMIT = 50;
+
+/** The rows asked for with each older page (the core's own default), and how many of those one read may take. */
+const OLDER_PAGE_ROWS = 200;
+const MAX_OLDER_PAGES = 5;
+
+/** What a first read wants to show before it stops reading on: this many messages, this many of them the person's. */
+const ENOUGH_MESSAGES = 20;
+const ENOUGH_QUESTIONS = 3;
+
+/** A chat left open grows by every turn. Past this many rows nobody scrolled back for, the next read starts from a new page. */
+const MAX_LIVE_ROWS = 1000;
+
+/** The rows of a transcript read so far, and the cursor of the page before them: null at the start of the conversation. */
+interface LoadedRows {
+  rows: unknown[];
+  older: string | null;
+}
 
 /**
  * How long the spoken-reply side-fetch may take before the transcript gives up
@@ -87,8 +109,8 @@ export const SPOKEN_HISTORY_TIMEOUT_MS = 10_000;
  * exactly the full read it always was, and no caller has to know which box it
  * is talking to.
  */
-/** The cursor that continues a delta, when the gateway offered one. */
-function asDeltaCursor(value: unknown): string | null {
+/** The cursor the gateway offered, if it did: the one that continues a delta, or the one of the next older page. */
+function asCursor(value: unknown): string | null {
   return typeof value === "string" && value.length > 0 ? value : null;
 }
 
@@ -108,6 +130,28 @@ export function deltaHistoryRows(messages: unknown): unknown[] {
     }
     return row;
   });
+}
+
+/** The rows a transcript is drawn from. The results of commands never are, and would be most of what is kept. */
+function drawnRows(messages: unknown): unknown[] {
+  return deltaHistoryRows(messages).filter((row) => {
+    const role = (row as { role?: unknown } | null)?.role;
+    return typeof role === "string" && !/^tool/i.test(role);
+  });
+}
+
+/** What names a row in every read of it: the gateway's id, or the row itself where it has none. */
+function rowKey(row: unknown): unknown {
+  return (row as { __openclaw?: { id?: unknown } | null } | null)?.__openclaw?.id ?? row;
+}
+
+/** `read` with the older rows `loaded` holds put back above it, when the two share a row; `read` alone when they do not. */
+function withLoadedRows(loaded: LoadedRows, read: LoadedRows): LoadedRows {
+  const at = new Map<unknown, number>();
+  loaded.rows.forEach((row, i) => { if (!at.has(rowKey(row))) at.set(rowKey(row), i); });
+  const shared = read.rows.find((row) => at.has(rowKey(row)));
+  const above = shared === undefined ? 0 : at.get(rowKey(shared))!;
+  return above === 0 ? read : { rows: [...loaded.rows.slice(0, above), ...read.rows], older: loaded.older };
 }
 
 /** Strip gateway wrapper tags like `<final>`, `<thinking>`, etc. */
@@ -502,6 +546,53 @@ export function attachmentLine(attachment: { path: string; type: string }, pictu
   return `[Attached file: ${attachment.path}]`;
 }
 
+/**
+ * What a page has read of its conversation. Held by its connection rather than
+ * by the adapter: the chat makes a new adapter whenever what the box can do
+ * changes (right after the page opens, and with every provider linked), and the
+ * older pages on screen must not go with the old one.
+ */
+interface GatewayHistory {
+  /**
+   * The last raw rows read for a session, and the gateway cursor
+   * that continues them.
+   *
+   * RAW, not projected: the six shipped fixes in `projectGatewayHistory` are
+   * the reason a merge must not re-derive anything, so a delta is appended to
+   * rows and the lot is projected again — one transcript, one rule set. Keyed
+   * by session, because a tab switch is a different transcript and a cursor
+   * pointing into the old one would graft two conversations together.
+   *
+   * The older pages the person scrolled back for are in `rows` too (`paged`),
+   * so what a turn's end reads is added to them rather than put in their place.
+   */
+  delta: (LoadedRows & { sessionKey: string; cursor: string | null; paged?: boolean }) | null;
+
+  /**
+   * Which cleaned transcript `delta` belongs to.
+   *
+   * A read is a round trip, and the owner can clear or delete the session while
+   * one is in flight (a reset is two requests of its own; the spoken-history
+   * half is a third). Without this, the read finishes AFTER the reset and puts
+   * the forgotten rows back as the base, and the next delta appends the new
+   * conversation onto a transcript the owner believes is gone.
+   */
+  generation: number;
+
+  /**
+   * The order reads started in, and the one whose base is current.
+   *
+   * Two reads can overlap — the panel after a push, the catch-up on open — and
+   * the slower one may carry the older cursor. Only a read newer than the last
+   * committed one replaces the base; a stale arrival returns its own rows to
+   * its caller and leaves the cache alone.
+   */
+  readSeq: number;
+  committedSeq: number;
+}
+
+const historyByLink = new WeakMap<GatewayLink, GatewayHistory>();
+
 export class OpenClawGatewayAdapter implements HarnessAdapter {
   readonly id = "openclaw" as const;
 
@@ -512,41 +603,12 @@ export class OpenClawGatewayAdapter implements HarnessAdapter {
      *  the call this uses rather than as `typeof fetch`, whose runtime-specific
      *  extras (Bun adds `preconnect`) a test double has no business providing. */
     private readonly fetchImpl: FetchLike = (input, init) => fetch(input, init),
-  ) {}
+  ) {
+    this.history = historyByLink.get(link) ?? { delta: null, generation: 0, readSeq: 0, committedSeq: 0 };
+    historyByLink.set(link, this.history);
+  }
 
-  /**
-   * The last raw rows this adapter read for a session, and the gateway cursor
-   * that continues them.
-   *
-   * RAW, not projected: the six shipped fixes in `projectGatewayHistory` are
-   * the reason a merge must not re-derive anything, so a delta is appended to
-   * rows and the lot is projected again — one transcript, one rule set. Keyed
-   * by session, because a tab switch is a different transcript and a cursor
-   * pointing into the old one would graft two conversations together.
-   */
-  private historyDelta: { sessionKey: string; rows: unknown[]; cursor: string } | null = null;
-
-  /**
-   * Which cleaned transcript `historyDelta` belongs to.
-   *
-   * A read is a round trip, and the owner can clear or delete the session while
-   * one is in flight (a reset is two requests of its own; the spoken-history
-   * half is a third). Without this, the read finishes AFTER the reset and puts
-   * the forgotten rows back as the base, and the next delta appends the new
-   * conversation onto a transcript the owner believes is gone.
-   */
-  private historyGeneration = 0;
-
-  /**
-   * The order reads started in, and the one whose base is current.
-   *
-   * Two reads can overlap — the panel after a push, the catch-up on open — and
-   * the slower one may carry the older cursor. Only a read newer than the last
-   * committed one replaces the base; a stale arrival returns its own rows to
-   * its caller and leaves the cache alone.
-   */
-  private historyReadSeq = 0;
-  private historyCommittedSeq = 0;
+  private readonly history: GatewayHistory;
 
   connect(): Promise<void> {
     return this.link.open();
@@ -718,10 +780,10 @@ export class OpenClawGatewayAdapter implements HarnessAdapter {
     // The rows behind this cursor are the conversation that was just forgotten.
     // Kept, they would be the base a delta appends to, and the next read would
     // put the cleared transcript back on screen.
-    this.historyDelta = null;
+    this.history.delta = null;
     // A read that started before this reset must not put those rows back.
-    this.historyGeneration += 1;
-    this.historyCommittedSeq = this.historyReadSeq;
+    this.history.generation += 1;
+    this.history.committedSeq = this.history.readSeq;
   }
 
   /**
@@ -762,9 +824,9 @@ export class OpenClawGatewayAdapter implements HarnessAdapter {
     }
     // A history read cached before the summary would graft the old rows back.
     if (sessionKey === this.link.sessionKey()) {
-      this.historyDelta = null;
-      this.historyGeneration += 1;
-      this.historyCommittedSeq = this.historyReadSeq;
+      this.history.delta = null;
+      this.history.generation += 1;
+      this.history.committedSeq = this.history.readSeq;
     }
     const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
     const tokensBefore = num(res.result?.tokensBefore);
@@ -815,12 +877,12 @@ export class OpenClawGatewayAdapter implements HarnessAdapter {
     this.stopUnsent(key);
     // The transcript behind this key is going away; a cursor pointing into it
     // would graft a deleted conversation onto whatever takes its place.
-    if (this.historyDelta?.sessionKey === key) this.historyDelta = null;
+    if (this.history.delta?.sessionKey === key) this.history.delta = null;
     // Same reason as the reset: a read in flight for this key belongs to a
     // transcript that is about to be deleted.
     if (key === this.link.sessionKey()) {
-      this.historyGeneration += 1;
-      this.historyCommittedSeq = this.historyReadSeq;
+      this.history.generation += 1;
+      this.history.committedSeq = this.history.readSeq;
     }
     await this.link.request("chat.abort", { sessionKey: key }).catch(() => { /* best effort */ });
     try {
@@ -834,17 +896,19 @@ export class OpenClawGatewayAdapter implements HarnessAdapter {
   async loadHistory(options?: HistoryOptions): Promise<HistoryPage> {
     const sessionKey = this.link.sessionKey();
     const limit = options?.limit ?? HISTORY_LIMIT;
-    const generation = this.historyGeneration;
-    const readSeq = ++this.historyReadSeq;
-    let rows: unknown[];
-    let cursor: string | null;
-    let activeRun: boolean | undefined;
+    const generation = this.history.generation;
+    const loaded = () => (this.history.delta?.sessionKey === sessionKey ? this.history.delta : null);
+    if (!loaded()?.paged && (loaded()?.rows.length ?? 0) > MAX_LIVE_ROWS) this.history.delta = null;
+    const from = options?.older ? loaded() : null;
+    const older = !!from?.older;
+    const readSeq = older ? 0 : ++this.history.readSeq;
+    let read: LoadedRows & { cursor?: string | null; activeRun?: boolean };
     let spokenPayload: unknown;
     try {
       // Both halves at once: the transcript's rows and the durable spoken-reply
       // supplement are independent, and the supplement is a local route.
-      [{ rows, cursor, activeRun }, spokenPayload] = await Promise.all([
-        this.readHistoryRows(sessionKey, limit),
+      [read, spokenPayload] = await Promise.all([
+        older ? this.readNextOlderRows(sessionKey, from!) : this.readHistoryRows(sessionKey, limit),
         this.fetchImpl("/setup-api/chat/spoken-history", {
           cache: "no-store",
           // `.catch` covers a REJECTED request; it does nothing for one that
@@ -862,19 +926,32 @@ export class OpenClawGatewayAdapter implements HarnessAdapter {
     // The owner cleared or deleted the session while this read was out: these
     // rows are the conversation that was just forgotten, so they are neither
     // cached nor handed back to be painted.
-    if (generation !== this.historyGeneration) {
+    if (generation !== this.history.generation) {
       return projectGatewayHistory([], { items: [] }, { imageWaitFrom: options?.imageWaitFrom });
     }
-    // Armed only when the gateway says it can continue from here. A box that
-    // answered a page WITHOUT a cursor gets the same page next time, exactly as
-    // before. Only the newest read may arm it: a slower older read that landed
-    // after a newer one would otherwise set the base back a step.
-    if (readSeq > this.historyCommittedSeq) {
-      this.historyCommittedSeq = readSeq;
-      this.historyDelta = cursor ? { sessionKey, rows, cursor } : null;
+    // Joined to what is loaded NOW: a turn can end while an older page is being
+    // read, and an older page can land while a turn's end is.
+    const current = loaded();
+    let shown: LoadedRows = read;
+    if (older) {
+      if (current) {
+        shown = withLoadedRows(read, current);
+        this.history.delta = { ...current, ...shown, paged: true };
+      }
+    } else {
+      if (current) shown = withLoadedRows(current, read);
+      // The cursor is armed only when the gateway says it can continue from
+      // here. A box that answered a page WITHOUT one gets the same page next
+      // time, exactly as before. Only the newest read may arm it: a slower older
+      // read that landed after a newer one would otherwise set the base back a
+      // step.
+      if (readSeq > this.history.committedSeq) {
+        this.history.committedSeq = readSeq;
+        this.history.delta = { sessionKey, ...shown, cursor: read.cursor ?? null, paged: current?.paged };
+      }
     }
-    const page = projectGatewayHistory(rows, spokenPayload, { imageWaitFrom: options?.imageWaitFrom, failureWords: options?.failureWords });
-    return activeRun === undefined ? page : { ...page, activeRun };
+    const page = projectGatewayHistory(shown.rows, spokenPayload, { imageWaitFrom: options?.imageWaitFrom, failureWords: options?.failureWords });
+    return { ...page, hasOlder: shown.older !== null, ...(read.activeRun === undefined ? {} : { activeRun: read.activeRun }) };
   }
 
   /**
@@ -882,16 +959,15 @@ export class OpenClawGatewayAdapter implements HarnessAdapter {
    *
    * A delta read when the gateway gave us a cursor to spend, a full page
    * otherwise — and a full page again the moment the delta path says it cannot
-   * be trusted (`kind: "reset"`, or a delta we have no base for). The rows are
-   * capped at `limit` because a delta never shrinks them: a page carries the
-   * last `limit` messages, and both the image-failure window and the
-   * spoken-reply fold in the projection assume that same window.
+   * be trusted (`kind: "reset"`, or a delta we have no base for). A full page is
+   * read on from until it shows enough of the conversation, and until it meets
+   * the rows already loaded, so that none of them is lost between the two.
    */
   private async readHistoryRows(
     sessionKey: string,
     limit: number,
-  ): Promise<{ rows: unknown[]; cursor: string | null; activeRun?: boolean }> {
-    const base = this.historyDelta?.sessionKey === sessionKey ? this.historyDelta : null;
+  ): Promise<LoadedRows & { cursor: string | null; activeRun?: boolean }> {
+    const base = this.history.delta?.sessionKey === sessionKey ? this.history.delta : null;
     let result = await this.requestHistory(sessionKey, limit, base?.cursor ?? null);
     // "I cannot describe what changed" — the session was cleared, the gateway
     // restarted, the cursor aged out — or a delta with nothing to merge it
@@ -901,19 +977,53 @@ export class OpenClawGatewayAdapter implements HarnessAdapter {
     }
     const said = (result.sessionInfo as { hasActiveRun?: unknown } | null | undefined)?.hasActiveRun;
     const activeRun = typeof said === "boolean" ? said : undefined;
+    const cursor = asCursor(result.deltaCursor);
     if (result.kind === "delta" && base) {
-      const appended = deltaHistoryRows(result.messages);
-      return {
-        rows: [...base.rows, ...appended].slice(-limit),
-        cursor: asDeltaCursor(result.deltaCursor),
-        activeRun,
-      };
+      return { rows: [...base.rows, ...drawnRows(result.messages)], older: base.older, cursor, activeRun };
     }
-    return {
-      rows: Array.isArray(result.messages) ? result.messages : [],
-      cursor: asDeltaCursor(result.deltaCursor),
-      activeRun,
-    };
+    const page = { rows: drawnRows(result.messages), older: asCursor(result.olderCursor) };
+    const known = new Set(base?.rows.map(rowKey));
+    const meetsLoaded = (rows: unknown[]) => known.size === 0 || rows.some((row) => known.has(rowKey(row)));
+    const read = await this.readOlderRows(sessionKey, page, (rows) => {
+      if (!meetsLoaded(rows)) return false;
+      const { messages } = projectGatewayHistory(rows, null);
+      return messages.length >= ENOUGH_MESSAGES && messages.filter((m) => m.role === "user").length >= ENOUGH_QUESTIONS;
+    }).catch((err) => {
+      // The newest page alone is still worth showing, but not in place of more.
+      if (!meetsLoaded(page.rows)) throw err;
+      return page;
+    });
+    return { ...read, cursor, activeRun };
+  }
+
+  /** The next older page, and the ones before it while all they hold is commands. */
+  private async readNextOlderRows(sessionKey: string, from: LoadedRows): Promise<LoadedRows> {
+    const shown = projectGatewayHistory(from.rows, null).messages.length;
+    return this.readOlderRows(sessionKey, from, (rows) => projectGatewayHistory(rows, null).messages.length > shown);
+  }
+
+  /**
+   * `from` with the pages before it put above, until `done` says there is
+   * enough, the conversation starts, or the bound is reached.
+   *
+   * The gateway's `olderCursor` names the oldest row of its page, so rows that
+   * arrive meanwhile move nothing and no row comes twice; the page that reaches
+   * the start carries none.
+   */
+  private async readOlderRows(sessionKey: string, from: LoadedRows, done: (rows: unknown[]) => boolean): Promise<LoadedRows> {
+    let { rows, older } = from;
+    for (let pages = 0; older && pages < MAX_OLDER_PAGES && !done(rows); pages += 1) {
+      const result = (await this.link.request("chat.history", { sessionKey, limit: OLDER_PAGE_ROWS, cursor: older })) as Record<string, unknown>;
+      // The transcript was rewritten under the cursor. An empty page, and NOT
+      // the start: forget the place, so the next read takes a new page.
+      if (result.windowReset === true) {
+        if (this.history.delta?.sessionKey === sessionKey) this.history.delta = null;
+        throw new HarnessError("upstream", "The conversation changed while an older page was read.");
+      }
+      rows = [...drawnRows(result.messages), ...rows];
+      older = asCursor(result.olderCursor);
+    }
+    return { rows, older };
   }
 
   /**

@@ -54,6 +54,8 @@ describe("requests from a user's chat", () => {
   it.each([
     ["chat.send", { sessionKey: ALICE_MAIN, message: "hi", idempotencyKey: "k" }],
     ["chat.history", { sessionKey: ALICE_TAB, limit: 50 }],
+    // An older page (TASK-4314): the cursor travels as it is.
+    ["chat.history", { sessionKey: ALICE_TAB, limit: 200, cursor: "history-page:abc" }],
     ["chat.abort", { sessionKey: ALICE_MAIN }],
     ["sessions.patch", { key: ALICE_MAIN, thinkingLevel: "low" }],
     ["sessions.delete", { key: ALICE_TAB, deleteTranscript: true }],
@@ -102,6 +104,7 @@ describe("requests from a user's chat", () => {
     ["chat.send", { message: "no key lands in the gateway's default main" }],
     ["chat.history", { sessionKey: "agent:main:clawbox-0123456789ab" }],
     ["chat.history", { sessionKey: "agent:main:clawbox-user-bob" }],
+    ["chat.history", { sessionKey: "agent:main:clawbox-user-bob", limit: 200, cursor: "history-page:abc" }],
     ["sessions.delete", { key: "agent:main:main" }],
     ["sessions.messages.subscribe", { key: "agent:main:main" }],
     ["progressCard.get", { sessionKey: "agent:main:main" }],
