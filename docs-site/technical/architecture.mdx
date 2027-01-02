@@ -146,7 +146,7 @@ Three cgroup v2 memory guards ship as `50-clawbox-memory.conf` drop-ins, written
 
 **On OpenClaw — the question before a risky command**
 
-Before the assistant runs a risky shell command, it asks the owner: a recursive delete, something downloaded and run right away, formatting a disk, changing system settings, stopping a system service, a force push and the like. You can allow it once or deny it, in the chat or in the **Approvals** app; with no answer in 10 minutes it is not run. When the assistant uses Codex's own shell, you have only about 9 seconds before the command is refused. Ordinary commands run without a question. In another person's chat a risky command is refused, and an automation that needs one does not run it. This helps against accidents; it is not a wall: a script or a program can do the same things without being recognized.
+Before the assistant runs a risky shell command, it asks the owner: a recursive delete, something downloaded and run right away, formatting a disk, changing system settings, stopping a system service, a force push and the like. You can allow it once or deny it, in the chat or in the **Approvals** app; with no answer in 10 minutes it is not run. When the assistant uses Codex's own shell, you have only a few seconds to answer before the command is refused, and Codex lets a command through when this check cannot start or runs into Codex's own time limit. Ordinary commands run without a question. In another person's chat a risky command is refused, and an automation that needs one does not run it. This helps against accidents; it is not a wall: a script or a program can do the same things without being recognized.
 
 ## Stack
 
