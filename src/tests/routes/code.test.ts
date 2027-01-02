@@ -49,7 +49,7 @@ describe("/setup-api/code", () => {
     vi.mocked(readFile).mockResolvedValue("content");
     vi.mocked(editFile).mockResolvedValue({ applied: 1 });
     vi.mocked(searchFiles).mockResolvedValue([]);
-    vi.mocked(buildProject).mockResolvedValue({ url: "/test", filesInlined: 0, html: "" });
+    vi.mocked(buildProject).mockResolvedValue({ url: "/test", filesInlined: 0, html: "", color: "#f97316" });
     vi.mocked(listFiles).mockResolvedValue([]);
     const mod = await import("@/app/setup-api/code/route");
     POST = mod.POST;

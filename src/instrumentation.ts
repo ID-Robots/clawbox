@@ -517,6 +517,13 @@ export async function register() {
     console.error('[instrumentation] Could not look for calls left behind:', err instanceof Error ? err.message : err)
   }
   try {
+    // App icons still waiting for their picture: their retry timer went with the last server.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    require('./lib/webapp-icon').armWaitingIcons()
+  } catch (err) {
+    console.error('[instrumentation] Could not look for icons still waiting:', err instanceof Error ? err.message : err)
+  }
+  try {
     // Old chat transcripts. Age is the only thing left to bound here -- the
     // per-conversation caps already decide how big any ONE of them gets, so
     // what accumulates is stale ones. Boot is the right moment because these

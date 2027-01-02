@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import fs from "fs";
 import os from "os";
 import path from "path";
+import { ICON_COLOR_SETS } from "@/lib/icon-colors";
 
 /**
  * An icon for a web app that was created without one (src/lib/webapp-icon.ts).
@@ -79,6 +80,9 @@ function generationOf(bytes: Buffer) {
   return { path: file, media: `/setup-api/chat/media?path=${encodeURIComponent(file)}` };
 }
 
+/** What was pushed to open desktops; the store also holds the colours. */
+const desktopNotices = () => mocks.kvSet.mock.calls.filter(([key]) => key === "ui:pending-actions") as [string, string][];
+
 /** A generation that finishes when the test says so. */
 function deferredGeneration() {
   let finish!: (value: { path: string; media: string }) => void;
@@ -101,7 +105,9 @@ beforeEach(async () => {
   originalRoot = process.env.CLAWBOX_ROOT;
   process.env.CLAWBOX_ROOT = tmpRoot;
   mocks.hasToken.mockResolvedValue(true);
-  mocks.kvGet.mockReturnValue(null);
+  const kv: Record<string, string> = {};
+  mocks.kvGet.mockImplementation((key: string) => kv[key] ?? null);
+  mocks.kvSet.mockImplementation((key: string, value: string) => { kv[key] = value; });
   // The registry is where the icon is drawn now — for EVERY app that reaches
   // the desktop, not only the ones built from HTML on this box. The stub keeps
   // the preference write out of this suite while behaving like the real one, so
@@ -156,9 +162,8 @@ describe("ensureWebappIcon", () => {
     // The desktop is told through the same action the MCP tool pushes, with a
     // NEW iconUrl so the icon component's props actually change — appended to
     // the owner-notice ring, so every open desktop gets it.
-    expect(mocks.kvSet).toHaveBeenCalledTimes(1);
-    const [key, value] = mocks.kvSet.mock.calls[0] as [string, string];
-    expect(key).toBe("ui:pending-actions");
+    expect(desktopNotices()).toHaveLength(1);
+    const [, value] = desktopNotices()[0];
     const ring = JSON.parse(value) as Record<string, unknown>[];
     expect(ring).toHaveLength(1);
     const action = ring[0];
@@ -184,7 +189,7 @@ describe("ensureWebappIcon", () => {
 
     await expect(mod.ensureWebappIcon("todo-list", { name: "Todo List" })).resolves.toBe("generated");
 
-    const ring = JSON.parse((mocks.kvSet.mock.calls[0] as [string, string])[1]) as Record<string, unknown>[];
+    const ring = JSON.parse((desktopNotices()[0])[1]) as Record<string, unknown>[];
     expect(ring[0]).toMatchObject({ type: "register_webapp", appId: "todo-list", url: "/apps/todo-list/" });
   });
 
@@ -207,7 +212,7 @@ describe("ensureWebappIcon", () => {
 
     expect(fs.readFileSync(iconPath("todo-list"), "utf8")).toBe("the store's icon");
     expect(mocks.generate).not.toHaveBeenCalled();
-    expect(mocks.kvSet).not.toHaveBeenCalled();
+    expect(desktopNotices()).toEqual([]);
   });
 
   it("never overwrites an icon that appeared while the picture was being drawn", async () => {
@@ -223,7 +228,7 @@ describe("ensureWebappIcon", () => {
 
     expect(fs.readFileSync(iconPath("todo-list"), "utf8")).toBe("the store's icon");
     expect(fs.readdirSync(path.dirname(iconPath("todo-list")))).toEqual(["todo-list.png"]);
-    expect(mocks.kvSet).not.toHaveBeenCalled();
+    expect(desktopNotices()).toEqual([]);
   });
 
   it("skips silently on a box with no ClawBox AI token", async () => {
@@ -247,7 +252,7 @@ describe("ensureWebappIcon", () => {
     expect(fs.existsSync(iconPath("todo-list"))).toBe(false);
     expect(fs.existsSync(path.dirname(iconPath("todo-list")))).toBe(false);
     expect(fs.existsSync(generated.path)).toBe(false);
-    expect(mocks.kvSet).not.toHaveBeenCalled();
+    expect(desktopNotices()).toEqual([]);
     expect(warn).toHaveBeenCalledTimes(1);
   });
 
@@ -259,7 +264,7 @@ describe("ensureWebappIcon", () => {
     ).resolves.toBe("skipped");
 
     expect(fs.existsSync(iconPath("todo-list"))).toBe(false);
-    expect(mocks.kvSet).not.toHaveBeenCalled();
+    expect(desktopNotices()).toEqual([]);
     // One line, with the app id and the reason and NOT the prompt.
     expect(warn).toHaveBeenCalledTimes(1);
     const line = warn.mock.calls[0].join(" ");
@@ -284,7 +289,7 @@ describe("ensureWebappIcon", () => {
     }
     expect(mocks.hasToken).not.toHaveBeenCalled();
     expect(mocks.generate).not.toHaveBeenCalled();
-    expect(mocks.kvSet).not.toHaveBeenCalled();
+    expect(desktopNotices()).toEqual([]);
     expect(fs.existsSync(path.join(tmpRoot, "data", "icons"))).toBe(false);
     // Nothing was created anywhere: data/ still holds only the deployed app.
     expect(fs.readdirSync(path.join(tmpRoot, "data"))).toEqual(["webapps"]);
@@ -306,7 +311,7 @@ describe("ensureWebappIcon", () => {
     await expect(first).resolves.toBe("generated");
     await expect(second).resolves.toBe("generated");
     expect(mocks.generate).toHaveBeenCalledTimes(1);
-    expect(mocks.kvSet).toHaveBeenCalledTimes(1);
+    expect(desktopNotices()).toHaveLength(1);
     // A call AFTER the picture landed is a plain stat, not another picture.
     await expect(mod.ensureWebappIcon("todo-list", { name: "Todo List" })).resolves.toBe("kept");
     expect(mocks.generate).toHaveBeenCalledTimes(1);
@@ -509,7 +514,7 @@ describe("ensureWebappIcon", () => {
 
     expect(fs.existsSync(iconPath("todo-list"))).toBe(false);
     expect(fs.existsSync(generated.path)).toBe(false);
-    expect(mocks.kvSet).not.toHaveBeenCalled();
+    expect(desktopNotices()).toEqual([]);
     expect(warn).not.toHaveBeenCalled();
   });
 
@@ -520,12 +525,386 @@ describe("ensureWebappIcon", () => {
   });
 });
 
+/** A real pause, so file work started by a fake timer is over before something is said not to have happened. */
+const realSetTimeout = globalThis.setTimeout;
+const settle = () => new Promise<void>((resolve) => { realSetTimeout(resolve, 40); });
+const MINUTE = 60 * 1000;
+
+describe("an app that got no icon is tried again by itself", () => {
+  const FAULT = new Error("Generating the picture failed (upstream 502).");
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    mocks.generate.mockImplementation(async () => generationOf(PNG));
+  });
+  afterEach(() => { vi.clearAllTimers(); });
+
+  async function pass(ms: number): Promise<void> {
+    await vi.advanceTimersByTimeAsync(ms);
+    await settle();
+  }
+
+  const waiting = (): { id: string; tries: number }[] => {
+    const config = JSON.parse(fs.readFileSync(path.join(tmpRoot, "data", "config.json"), "utf-8"));
+    return config.icons_waiting.apps.map(({ id, tries }: { id: string; tries: number }) => ({ id, tries }));
+  };
+
+  /** What a boot does: the old server's timers are gone, the module is new, and the boot hook arms it. */
+  async function restart(): Promise<void> {
+    const now = Date.now();
+    vi.clearAllTimers();
+    vi.setSystemTime(now); // clearing the timers also set the clock back
+    vi.resetModules();
+    mod = await import("@/lib/webapp-icon");
+    mod.armWaitingIcons();
+  }
+
+  const drawn = (appId: string) => vi.waitFor(() => expect(fs.existsSync(iconPath(appId))).toBe(true));
+
+  it("after the pause, and the desktop is told", async () => {
+    mocks.generate.mockRejectedValueOnce(FAULT);
+    await expect(mod.ensureWebappIcon("todo-list", { name: "Todo List", description: "A to-do list" })).resolves.toBe("skipped");
+
+    await pass(5 * MINUTE - 1000);
+    expect(mocks.generate).toHaveBeenCalledTimes(1);
+
+    await pass(1000);
+    await drawn("todo-list");
+    expect(mocks.generate).toHaveBeenCalledTimes(2);
+    expect(mocks.generate.mock.calls[1][0]).toContain("A to-do list");
+    await vi.waitFor(() => expect(desktopNotices()).toHaveLength(1));
+    expect(waiting()).toEqual([]);
+  });
+
+  it("three times in all, also over a restart and when it is built again", async () => {
+    mocks.generate.mockRejectedValue(FAULT);
+    await mod.ensureWebappIcon("todo-list", { name: "Todo List" });
+    await pass(5 * MINUTE);
+    await pass(5 * MINUTE);
+    expect(mocks.generate).toHaveBeenCalledTimes(3);
+
+    for (let i = 0; i < 6; i += 1) await pass(10 * MINUTE);
+    await restart();
+    await pass(60 * MINUTE);
+    await expect(mod.ensureWebappIcon("todo-list", { name: "Todo List" })).resolves.toBe("skipped");
+    expect(mocks.generate).toHaveBeenCalledTimes(3);
+  });
+
+  it.each([429, 503])("and nothing is asked for in the pause after a %i, also over a restart", async (status) => {
+    for (const id of ["notes", "mail"]) installApp(id);
+    mocks.generate.mockRejectedValueOnce(proxyError(status, "not now"));
+    // Queued together: the pause begins while the second one waits for the slot.
+    await Promise.all(["todo-list", "notes"].map((id) => mod.ensureWebappIcon(id, { name: id })));
+    await mod.ensureWebappIcon("mail", { name: "mail" });
+    expect(waiting()).toEqual([{ id: "todo-list", tries: 1 }, { id: "notes", tries: 0 }, { id: "mail", tries: 0 }]);
+
+    await pass(7 * MINUTE);
+    await restart();
+    await pass(8 * MINUTE - 1000);
+    expect(mocks.generate).toHaveBeenCalledTimes(1);
+
+    await pass(1000);
+    for (const id of ["todo-list", "notes", "mail"]) await drawn(id);
+    expect(mocks.generate).toHaveBeenCalledTimes(4);
+  });
+
+  it("after a restart, with the tries it has used", async () => {
+    mocks.generate.mockRejectedValueOnce(FAULT);
+    await mod.ensureWebappIcon("todo-list", { name: "Todo List" });
+    expect(waiting()).toEqual([{ id: "todo-list", tries: 1 }]);
+
+    await restart();
+    expect(mocks.generate).toHaveBeenCalledTimes(1);
+    await pass(5 * MINUTE);
+    await drawn("todo-list");
+    expect(mocks.generate).toHaveBeenCalledTimes(2);
+  });
+
+  it("also when the config store could not be read at the moment of the retry", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    mocks.generate.mockRejectedValueOnce(FAULT);
+    await mod.ensureWebappIcon("todo-list", { name: "Todo List" });
+    const config = path.join(tmpRoot, "data", "config.json");
+    const good = fs.readFileSync(config);
+    fs.writeFileSync(config, "{");
+    await pass(5 * MINUTE);
+    expect(mocks.generate).toHaveBeenCalledTimes(1);
+
+    fs.writeFileSync(config, good);
+    await pass(5 * MINUTE);
+    await drawn("todo-list");
+  });
+
+  it("once there is a ClawBox AI token, and the wait for one uses no try", async () => {
+    mocks.hasToken.mockResolvedValue(false);
+    await expect(mod.ensureWebappIcon("todo-list", { name: "Todo List" })).resolves.toBe("skipped");
+    for (let i = 0; i < 6; i += 1) await pass(10 * MINUTE);
+    await restart();
+    expect(waiting()).toEqual([{ id: "todo-list", tries: 0 }]);
+    expect(mocks.generate).not.toHaveBeenCalled();
+
+    mocks.hasToken.mockResolvedValue(true);
+    await pass(5 * MINUTE);
+    await drawn("todo-list");
+    expect(mocks.generate).toHaveBeenCalledTimes(1);
+  });
+
+  it("once the local-only AI lock is off, and the lock uses no try", async () => {
+    const { set } = await import("@/lib/config-store");
+    mocks.generate.mockRejectedValue(proxyError(409, "Local-only AI is on."));
+    await set("ai_cloud_lock", true);
+    await expect(mod.ensureWebappIcon("todo-list", { name: "Todo List" })).resolves.toBe("skipped");
+    for (let i = 0; i < 6; i += 1) await pass(10 * MINUTE);
+    expect(waiting()).toEqual([{ id: "todo-list", tries: 0 }]);
+    expect(mocks.generate).not.toHaveBeenCalled();
+
+    mocks.generate.mockImplementation(async () => generationOf(PNG));
+    await set("ai_cloud_lock", undefined);
+    await pass(5 * MINUTE);
+    await drawn("todo-list");
+    expect(mocks.generate).toHaveBeenCalledTimes(1);
+  });
+
+  it("and the three tries are not forgotten when many other apps wait", async () => {
+    mocks.generate.mockRejectedValue(FAULT);
+    await mod.ensureWebappIcon("todo-list", { name: "Todo List" });
+    await pass(5 * MINUTE);
+    await pass(5 * MINUTE);
+    expect(mocks.generate).toHaveBeenCalledTimes(3);
+
+    mocks.hasToken.mockResolvedValue(false);
+    for (let i = 0; i < 205; i += 1) {
+      installApp(`app-${i}`);
+      await mod.ensureWebappIcon(`app-${i}`, { name: `app-${i}` });
+    }
+    expect(waiting()).toHaveLength(206);
+    expect(waiting()[0]).toEqual({ id: "todo-list", tries: 3 });
+    mocks.hasToken.mockResolvedValue(true);
+    await mod.ensureWebappIcon("todo-list", { name: "Todo List" });
+    expect(mocks.generate).toHaveBeenCalledTimes(3);
+  });
+
+  it("but not when the person had one drawn while it waited for its turn", async () => {
+    installApp("notes");
+    const first = deferredGeneration();
+    mocks.generate.mockReturnValueOnce(first.promise);
+    const other = mod.ensureWebappIcon("notes", { name: "Notes" });
+    const icon = mod.ensureWebappIcon("todo-list", { name: "Todo List" });
+    await vi.waitFor(() => expect(mod.admittedGenerations()).toBe(2));
+    await (await import("@/lib/custom-icons")).saveCustomIcon("installed-todo-list", PNG);
+    first.finish(generationOf(PNG));
+    await other;
+    await expect(icon).resolves.toBe("skipped");
+    expect(mocks.generate).toHaveBeenCalledTimes(1);
+    expect(fs.existsSync(iconPath("todo-list"))).toBe(false);
+  });
+
+  it("but not when it is uninstalled during the last look at the token", async () => {
+    let answer!: (linked: boolean) => void;
+    mocks.hasToken.mockResolvedValueOnce(true).mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+    const icon = mod.ensureWebappIcon("todo-list", { name: "Todo List" });
+    await vi.waitFor(() => expect(mocks.hasToken).toHaveBeenCalledTimes(2));
+    uninstallApp("todo-list");
+    await mod.forgetWaitingIcon("todo-list");
+    answer(true);
+    await expect(icon).resolves.toBe("skipped");
+    expect(mocks.generate).not.toHaveBeenCalled();
+    expect(waiting()).toEqual([]);
+  });
+
+  it.each<[string, () => void | Promise<void>, { id: string; tries: number }[]]>([
+    ["was uninstalled", () => uninstallApp("todo-list"), []],
+    ["has an icon now", () => { fs.mkdirSync(path.dirname(iconPath("todo-list")), { recursive: true }); fs.writeFileSync(iconPath("todo-list"), PNG); }, []],
+    ["has one the person had drawn", async () => (await import("@/lib/custom-icons")).saveCustomIcon("installed-todo-list", PNG), [{ id: "todo-list", tries: 0 }]],
+    ["brought its own", async () => (await import("@/lib/config-store")).set("pref:installed_meta", { "todo-list": { iconUrl: "https://example.test/i.png" } }), [{ id: "todo-list", tries: 0 }]],
+    ["brought one this box serves", async () => (await import("@/lib/config-store")).set("pref:installed_meta", { "todo-list": { iconUrl: "/setup-api/apps/icon/calendar-art" } }), [{ id: "todo-list", tries: 0 }]],
+  ])("but not when it %s", async (_, meanwhile, left) => {
+    mocks.hasToken.mockResolvedValue(false);
+    await mod.ensureWebappIcon("todo-list", { name: "Todo List" });
+    await meanwhile();
+    mocks.hasToken.mockResolvedValue(true);
+    await pass(5 * MINUTE);
+    await pass(5 * MINUTE);
+    expect(mocks.generate).not.toHaveBeenCalled();
+    expect(waiting()).toEqual(left);
+  });
+
+  it.each([["calendar-art", 0], ["todo-list?v=1", 1]])("when the saved address is its own, not another app's: %s", async (tail, times) => {
+    await (await import("@/lib/config-store")).set("pref:installed_meta", { "todo-list": { iconUrl: `/setup-api/apps/icon/${tail}` } });
+    await mod.ensureWebappIcon("todo-list", { name: "Todo List" });
+    await pass(5 * MINUTE);
+    expect(mocks.generate).toHaveBeenCalledTimes(times);
+  });
+
+  it.each<[string, () => Promise<unknown>]>([
+    ["the person had one drawn", async () => (await import("@/lib/custom-icons")).saveCustomIcon("installed-todo-list", PNG)],
+    ["it brought its own", async () => (await import("@/lib/config-store")).set("pref:installed_meta", { "todo-list": { iconUrl: "https://example.test/i.png" } })],
+  ])("and the picture is not used when %s during the drawing", async (_, meanwhile) => {
+    const drawing = deferredGeneration();
+    mocks.generate.mockReturnValueOnce(drawing.promise);
+    const icon = mod.ensureWebappIcon("todo-list", { name: "Todo List" });
+    await vi.waitFor(() => expect(mocks.generate).toHaveBeenCalledTimes(1));
+    await meanwhile();
+    drawing.finish(generationOf(PNG));
+    await expect(icon).resolves.toBe("skipped");
+    expect(fs.existsSync(iconPath("todo-list"))).toBe(false);
+    expect(desktopNotices()).toEqual([]);
+  });
+
+  it("but not one uninstalled while its picture failed", async () => {
+    mocks.generate.mockImplementation(async () => {
+      uninstallApp("todo-list");
+      await mod.forgetWaitingIcon("todo-list");
+      throw FAULT;
+    });
+    await mod.ensureWebappIcon("todo-list", { name: "Todo List" });
+    expect(waiting()).toEqual([]);
+  });
+
+  it("without putting an app the person has hidden back on the desktop", async () => {
+    mocks.generate.mockRejectedValueOnce(FAULT);
+    await mod.ensureWebappIcon("todo-list", { name: "Todo List" });
+    await (await import("@/lib/config-store")).set("pref:hidden_installed", ["todo-list"]);
+    await pass(5 * MINUTE);
+    await drawn("todo-list");
+    await settle();
+    expect(desktopNotices()).toEqual([]);
+  });
+
+  it("and so is a Coding Agent project, in its own folder when the run's copy is gone", async () => {
+    const { ensureProjectIcon } = await import("@/lib/project-icon");
+    const [project, copy] = ["site", "site-run"].map((name) => path.join(tmpRoot, name));
+    for (const dir of [project, copy]) fs.mkdirSync(dir);
+    mocks.generate.mockRejectedValueOnce(FAULT);
+    await expect(ensureProjectIcon({ id: "site", directory: copy, projectDirectory: project, name: "site" })).resolves.toMatchObject({ icon: "skipped" });
+    fs.rmSync(copy, { recursive: true });
+
+    await restart();
+    await pass(5 * MINUTE);
+    await drawn("site");
+    await vi.waitFor(() => expect(fs.readdirSync(project).sort()).toEqual(["favicon.ico", "favicon.png"]));
+    expect(mocks.generate).toHaveBeenCalledTimes(2);
+  });
+});
+
+/** The background and the glyph each generated prompt asked for, in order. */
+const drawnColors = () => mocks.generate.mock.calls.map(([prompt]) => /one solid (#\w{6})/.exec(prompt as string)![1]);
+const savedColor = (appId: string) => JSON.parse(fs.readFileSync(path.join(webappDir(appId), "meta.json"), "utf-8")).color as string;
+
+/** Twelve in a row: at least six backgrounds, all Vivid, never the same one twice running. */
+function expectVaried(colors: string[]): void {
+  expect(colors).toHaveLength(12);
+  const vivid: string[] = ICON_COLOR_SETS.vivid.map((c) => c.hex);
+  for (const color of colors) expect(vivid).toContain(color);
+  expect(new Set(colors).size).toBeGreaterThanOrEqual(6);
+  colors.forEach((color, i) => { if (i) expect(color).not.toBe(colors[i - 1]); });
+}
+
+describe("the colour of an app nobody named one for", () => {
+  const ids = Array.from({ length: 12 }, (_, i) => `app-${i}`);
+  beforeEach(() => { mocks.generate.mockImplementation(async () => generationOf(PNG)); });
+
+  it("varies over twelve apps made one after another, and each tile has its picture's colour", async () => {
+    const { deployWebapp } = await import("@/lib/code-projects");
+    const answered: string[] = [];
+    for (const [i, id] of ids.entries()) {
+      answered.push(await deployWebapp(id, "<h1>x</h1>", { name: id }));
+      await vi.waitFor(() => expect(mocks.generate).toHaveBeenCalledTimes(i + 1));
+    }
+    expectVaried(drawnColors());
+    expect(ids.map(savedColor)).toEqual(drawnColors());
+    expect(answered).toEqual(drawnColors());
+    await vi.waitFor(() => expect(mod.admittedGenerations()).toBe(0));
+  });
+
+  it("varies over twelve apps made at the same moment", async () => {
+    const { deployWebapp } = await import("@/lib/code-projects");
+    expectVaried(await Promise.all(ids.map((id) => deployWebapp(id, "<h1>x</h1>", { name: id }))));
+    await vi.waitFor(() => expect(mocks.generate).toHaveBeenCalledTimes(12), { timeout: 4_000 });
+    await vi.waitFor(() => expect(mod.admittedGenerations()).toBe(0));
+    for (const [prompt] of mocks.generate.mock.calls as [string][]) {
+      const id = /called "([^"]+)"/.exec(prompt)![1];
+      expect(prompt).toContain(`one solid ${savedColor(id)} `);
+    }
+  });
+
+  it("varies over twelve Coding Agent projects, and the app a project becomes has its icon's colour", async () => {
+    const { ensureProjectIcon } = await import("@/lib/project-icon");
+    for (const id of ids) {
+      const directory = path.join(tmpRoot, id);
+      fs.mkdirSync(directory);
+      await expect(ensureProjectIcon({ id, directory, name: id })).resolves.toMatchObject({ icon: "generated" });
+    }
+    expectVaried(drawnColors());
+    expect(ids.map((id) => mod.iconColorFor(id))).toEqual(drawnColors());
+  });
+
+  it("is the one it already has when the app is made again, and a new one after an uninstall", async () => {
+    const color = mod.iconColorFor("notes");
+    for (let i = 0; i < 10; i += 1) mod.iconColorFor(`other-${i}`);
+    expect(mod.iconColorFor("notes")).toBe(color);
+    const last = mod.iconColorFor("mail", "#E5E7EB");
+    mod.forgetIconColor("mail");
+    expect(mod.iconColorFor("mail")).not.toBe(last);
+  });
+
+  it("is what an app from before colours were recorded was drawn on", () => {
+    // installApp's meta.json; a project whose icon is on disk and has none.
+    expect(mod.iconColorFor("todo-list")).toBe("#f97316");
+    fs.mkdirSync(path.dirname(iconPath("site")), { recursive: true });
+    fs.writeFileSync(iconPath("site"), PNG);
+    expect(mod.iconColorFor("site")).toBe("#f97316");
+  });
+});
+
+describe("a colour somebody named", () => {
+  it("is used as it is, for the tile and the picture, and replaces the one the app had", async () => {
+    mocks.generate.mockImplementation(async () => generationOf(PNG));
+    const { deployWebapp } = await import("@/lib/code-projects");
+    mod.iconColorFor("notes");
+    await expect(deployWebapp("notes", "<h1>x</h1>", { name: "Notes", color: "#aBc123" })).resolves.toBe("#aBc123");
+    await vi.waitFor(() => expect(mocks.generate).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(mod.admittedGenerations()).toBe(0));
+    expect(savedColor("notes")).toBe("#aBc123");
+    expect(drawnColors()).toEqual(["#aBc123"]);
+  });
+
+  it("is not the next one the box picks", () => {
+    for (let i = 0; i < 20; i += 1) {
+      mod.iconColorFor(`named-${i}`, "#2563eb");
+      expect(mod.iconColorFor(`picked-${i}`)).not.toBe("#2563EB");
+    }
+  });
+
+  it("that is no #rrggbb is no colour", () => {
+    expect(ICON_COLOR_SETS.vivid.map((c) => c.hex as string)).toContain(mod.iconColorFor("notes", "red"));
+  });
+});
+
 describe("buildIconPrompt", () => {
-  it("falls back to the desktop's default colour for anything but #rrggbb", () => {
-    expect(mod.buildIconPrompt({ name: "X", color: "red" })).toContain("#f97316");
-    expect(mod.buildIconPrompt({ name: "X", color: "#fff" })).toContain("#f97316");
-    expect(mod.buildIconPrompt({ name: "X" })).toContain("#f97316");
-    expect(mod.buildIconPrompt({ name: "X", color: "#00AAff" })).toContain("#00AAff");
+  it("takes any #rrggbb as it was written, and nothing else", () => {
+    expect(mod.buildIconPrompt({ name: "X", color: "#00AAff" })).toContain("one solid #00AAff");
+    for (const color of ["red", "#fff", undefined]) expect(mod.buildIconPrompt({ name: "X", color })).toContain("one solid #C2410C");
+  });
+
+  it("asks for a white glyph on every Vivid colour and a dark one on every Light colour", () => {
+    for (const { hex } of ICON_COLOR_SETS.vivid) expect(mod.buildIconPrompt({ name: "X", color: hex })).toContain("The glyph is #FFFFFF,");
+    for (const { hex } of ICON_COLOR_SETS.light) expect(mod.buildIconPrompt({ name: "X", color: hex })).toContain("The glyph is #111827,");
+  });
+
+  it("asks for a background to the edges with no frame, and bans the generic glyphs unless the owner described one", () => {
+    const prompt = mod.buildIconPrompt({ name: "X" });
+    expect(prompt).not.toMatch(/rounded|framing/);
+    expect(prompt).toContain("edge to edge");
+    expect(prompt).toContain("no frame, no inner tile, no white corners");
+    expect(prompt).toContain("No generic document, clipboard, magnifying glass or gear");
+    for (const ban of ["No text", "no border", "no drop shadow", "no photo"]) expect(prompt).toContain(ban);
+    expect(mod.buildIconPrompt({ name: "X", subject: "a gear" })).not.toContain("No generic");
+  });
+
+  it("draws three icons in a row in three styles", () => {
+    const styles = Array.from({ length: 3 }, () => /drawn as (.*?)\./.exec(mod.buildIconPrompt({ name: "X" }))![1]);
+    expect(new Set(styles).size).toBe(3);
   });
 
   it("keeps the prompt to one bounded paragraph", () => {
@@ -536,7 +915,7 @@ describe("buildIconPrompt", () => {
     expect(prompt).toContain('"Todo List"');
     expect(prompt).toContain("line one line two");
     expect(prompt).not.toContain("\n");
-    expect(prompt.length).toBeLessThan(700);
+    expect(prompt.length).toBeLessThan(1200);
   });
 
   it("leaves the description out when there is none", () => {

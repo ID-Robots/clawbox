@@ -12635,6 +12635,7 @@ async function drawProjectIcon(run: CodingRun): Promise<{ icon: string; favicon:
   return ensureProjectIcon({
     id: folder,
     directory: run.directory,
+    projectDirectory: projectDirectoryOf(run),
     name,
     description: firstLineOf(run.task),
   });

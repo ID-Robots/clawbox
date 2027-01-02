@@ -2,7 +2,7 @@ import { getAll } from "@/lib/config-store";
 import { boundPreferenceText } from "@/lib/preference-schema";
 import { setPreferences } from "@/lib/preference-store";
 import { createSerialLock } from "@/lib/serial-lock";
-import { ensureWebappIcon, safeAppId } from "@/lib/webapp-icon";
+import { ensureWebappIcon, iconColorFor, safeAppId } from "@/lib/webapp-icon";
 import { webappRegistrationFlags, type InstalledMeta } from "@/lib/store-categories";
 
 /**
@@ -90,6 +90,9 @@ export async function registerWebappInPreferences(
   if (id === null || RESERVED_APP_IDS.has(id)) {
     throw new Error(`Invalid app id: ${appId}`);
   }
+  // An app that brings its own icon keeps its tile as it was; any other gets
+  // the colour its icon is drawn on.
+  const color = opts.iconUrl ? opts.color || "#f97316" : iconColorFor(id, opts.color);
   await withRegistration(async () => {
   // One read of the config, not three — config-store.get() re-reads and
   // re-parses the whole file on each call, and reading the three keys together
@@ -110,7 +113,7 @@ export async function registerWebappInPreferences(
         // Owner flags survive; a removed manifest default does not.
         ...webappRegistrationFlags(installedMeta[id], opts.manifestLaunch),
         name: boundPreferenceText(name, id),
-        color: opts.color || "#f97316",
+        color,
         iconUrl: opts.iconUrl || "",
         webappUrl: opts.webappUrl || `/setup-api/webapps?app=${encodeURIComponent(id)}`,
       },
@@ -129,7 +132,16 @@ export async function registerWebappInPreferences(
   // one stat when the icon already exists, so a re-register costs nothing; the
   // `.catch` is belt and braces against an unhandled rejection.
   if (!opts.iconUrl) {
-    void ensureWebappIcon(id, { name, color: opts.color, description: opts.description })
+    void ensureWebappIcon(id, { name, color, description: opts.description })
       .catch(() => {});
   }
+}
+
+/** A registered app's tile colour, and nothing else of it: a hidden app stays hidden. */
+export async function setWebappColor(appId: string, color: string): Promise<void> {
+  await withRegistration(async () => {
+    const meta = ((await getAll())["pref:installed_meta"] as Record<string, InstalledMeta> | undefined) ?? {};
+    if (!Object.hasOwn(meta, appId)) return;
+    await setPreferences({ "pref:installed_meta": { ...meta, [appId]: { ...meta[appId], color } } });
+  });
 }

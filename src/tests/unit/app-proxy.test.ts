@@ -11,6 +11,7 @@ import fs from "fs";
 import http from "http";
 import os from "os";
 import path from "path";
+import { ICON_COLOR_SETS } from "@/lib/icon-colors";
 import type { AddressInfo } from "net";
 import { saveEnv } from "@/tests/helpers/env";
 
@@ -250,14 +251,17 @@ describe("registerServerApp", () => {
     try {
       expect(await lib.registerServerApp({ id: "tinder-clone", directory: process.cwd(), manifest: manifest(mine.port) })).toEqual({ ok: true });
       const dir = path.join(root, "data", "webapps", "tinder-clone");
-      expect(JSON.parse(fs.readFileSync(path.join(dir, "meta.json"), "utf-8"))).toEqual({ name: "Tinder Clone", color: "#f97316", icon: "", port: mine.port, directory: process.cwd() });
+      const meta = JSON.parse(fs.readFileSync(path.join(dir, "meta.json"), "utf-8"));
+      // One colour, picked by the box, in the app's record, on its tile and in the notice.
+      expect(ICON_COLOR_SETS.vivid.map((c) => c.hex as string)).toContain(meta.color);
+      expect(meta).toEqual({ name: "Tinder Clone", color: meta.color, icon: "", port: mine.port, directory: process.cwd() });
       const html = fs.readFileSync(path.join(dir, "index.html"), "utf-8");
       expect(html).toContain('location.replace("/apps/tinder-clone/")');
       expect(html).not.toMatch(/location\.hostname|:4230/);
       const config = JSON.parse(fs.readFileSync(path.join(root, "data", "config.json"), "utf-8"));
       expect(config["pref:installed_apps"]).toEqual(["tinder-clone"]);
-      expect(config["pref:installed_meta"]["tinder-clone"]).toMatchObject({ name: "Tinder Clone", webappUrl: "/apps/tinder-clone/" });
-      expect(pushed).toEqual([expect.objectContaining({ type: "register_webapp", appId: "tinder-clone", url: "/apps/tinder-clone/" })]);
+      expect(config["pref:installed_meta"]["tinder-clone"]).toMatchObject({ name: "Tinder Clone", color: meta.color, webappUrl: "/apps/tinder-clone/" });
+      expect(pushed).toEqual([expect.objectContaining({ type: "register_webapp", appId: "tinder-clone", color: meta.color, url: "/apps/tinder-clone/" })]);
       expect(await lib.resolveAppProxyTarget("tinder-clone")).toEqual({ ok: true, target: { id: "tinder-clone", port: mine.port, stripBasePath: false, directory: process.cwd() } });
     } finally {
       await mine.close();

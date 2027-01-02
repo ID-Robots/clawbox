@@ -1,10 +1,16 @@
+import fs from "fs";
 import fsp from "fs/promises";
 import path from "@/lib/runtime-path";
-import { randomUUID } from "crypto";
-import { DATA_DIR } from "@/lib/config-store";
+import { randomInt, randomUUID } from "crypto";
+import { DATA_DIR, get, getKnownSync, set } from "@/lib/config-store";
 import { pushPendingAction } from "@/lib/pending-actions";
 import { appProxyPath, isProxyablePort } from "@/lib/clawbox-manifest";
 import { MAX_ICON_PROMPT_CHARS } from "@/lib/desktop-apps";
+import { glyphColorFor, ICON_COLOR_SETS, isIconColor } from "@/lib/icon-colors";
+import { kvGet, kvSet } from "@/lib/kv-store";
+import { createSerialLock } from "@/lib/serial-lock";
+import { processStore } from "@/lib/process-store";
+import { cloudAiLockOn } from "@/lib/feature-engine";
 import { hasClawaiToken } from "@/lib/harness/credentials";
 import { generateClawaiImage } from "@/lib/harness/clawai-images";
 
@@ -47,6 +53,10 @@ import { generateClawaiImage } from "@/lib/harness/clawai-images";
  *     not retried for a while — a rebuild ten seconds later would only fail
  *     the same way. A refused credential or a spent allowance is box-wide, so
  *     that pause covers every app, not just the one that hit it.
+ *   - THREE TRIES, THEN THE BUILT-IN PICTURE. What has no icon yet waits in
+ *     the config store and is asked for again by itself after the pause, also
+ *     after a restart. Waiting for a ClawBox AI token, or for the local-only
+ *     AI lock to go off, uses no try.
  *   - ONLY FOR AN APP THAT STILL EXISTS. `app_uninstall` can run inside the
  *     generation window, and it removes the app's directory, its icon and its
  *     desktop entry. An icon written after that is an orphan nothing cleans
@@ -117,9 +127,15 @@ const PNG_SIGNATURE = Buffer.from("89504e470d0a1a0a", "hex");
 /** The largest icon fetched from a store: a desktop tile, never a body of any size. */
 export const ICON_MAX_BYTES = 1024 * 1024;
 
-/** The desktop's own default tile colour (see webapp-registry.ts). */
-const DEFAULT_COLOR = "#f97316";
-const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+/** The tile of every app, and the background of its icon, before TASK-4313: what an icon with no recorded colour was drawn on. */
+const OLD_DEFAULT_COLOR = "#f97316";
+
+/** Which colour each app's icon has, oldest first, in kv.json: a JSON array of `{ id, color }`. */
+const ICON_COLORS_KEY = "icons:colors";
+/** Plenty for a desktop, and a bound on the file. */
+const MAX_ICON_COLORS = 500;
+/** How many of the last Vivid colours a pick avoids: any six picks in a row are then six different ones. */
+const AVOID_LAST_COLORS = 5;
 
 /**
  * How much of the name and description reach the prompt. Both are agent-written
@@ -143,6 +159,11 @@ const ICON_FILE_MODE = 0o644;
 const APP_FAILURE_COOLDOWN_MS = 5 * 60 * 1000;
 const BOX_FAILURE_COOLDOWN_MS = 15 * 60 * 1000;
 
+/** How many pictures are asked for, in all, for one app that gets none. */
+const MAX_TRIES = 3;
+/** The apps still without their icon, and the box-wide pause, in the config store (`WaitingIcons`). */
+const WAITING_ICONS_KEY = "icons_waiting";
+
 /**
  * The statuses `ClawaiImageError` carries for "the box, not the picture":
  * 503 is the credential (upstream 401/403), 429 is the allowance. Matched on
@@ -156,7 +177,7 @@ export type WebappIconOutcome = "generated" | "kept" | "skipped";
 export interface WebappIconHints {
   /** The name under the desktop icon. */
   name: string;
-  /** The tile colour as `#rrggbb`; anything else falls back to the default. */
+  /** The tile colour as `#rrggbb`; without one the box picks it (`iconColorFor`). */
   color?: string;
   /** What the app does, when known: a project description or an HTML title. */
   description?: string;
@@ -164,22 +185,47 @@ export interface WebappIconHints {
   subject?: string;
 }
 
+/** One caller at a time up to the generation queue, so pictures are drawn in the order they were asked for. */
+const inAskedOrder = createSerialLock();
+
 /** Generations in progress, by app id: a repeat caller joins, never re-posts. */
 const inFlight = new Map<string, Promise<WebappIconOutcome>>();
 
-/** Is a generation drawing right now? Handed straight from one to the next, so
- *  it is never false while anything is queued. */
-let generationRunning = false;
+/** The one drawing slot. Per process: the boot hook has its own copy of this
+ *  module, and the icons it draws after a restart queue with everybody's. */
+const slot = processStore("webapp-icon.slot", () => ({
+  /** Is a generation drawing right now? Handed straight from one to the next,
+   *  so it is never false while anything is queued. */
+  running: false,
+  /** Who waits for the slot, by class, each in arrival order. A request is
+   *  always served before any background job that is still waiting. */
+  waiting: { request: [], background: [] } as Record<GenerationPriority, Array<() => void>>,
+}));
 
-/** Who waits for the slot, by class, each in arrival order. A request is
- *  always served before any background job that is still waiting. */
-const waitingGenerations: Record<GenerationPriority, Array<() => void>> = { request: [], background: [] };
+/** An app or project whose icon is not drawn yet. */
+interface WaitingIcon {
+  id: string;
+  name: string;
+  color?: string;
+  description?: string;
+  /** The project's folder; a web app that is no project has none. */
+  directory?: string;
+  /** Pictures asked for so far. At MAX_TRIES it stays listed, so a rebuild does not ask either. */
+  tries: number;
+  /** Not before this time. */
+  retryAt: number;
+}
 
-/** App ids whose last generation failed, and until when they are left alone. */
-const appCooldownUntil = new Map<string, number>();
+/** In the store rather than in variables: it outlives a restart, and every copy of this module reads the same. */
+interface WaitingIcons {
+  /** Until when NO app is tried, after the proxy refused the box itself. */
+  pausedUntil: number;
+  apps: WaitingIcon[];
+}
 
-/** Until when NO app is tried, after the proxy refused the box itself. */
-let boxCooldownUntil = 0;
+/** The timer for the next retry, and when it is due. */
+let retryTimer: NodeJS.Timeout | undefined;
+let retryTimerAt = 0;
 
 /**
  * Where the icon for this app lives, whether or not it exists yet.
@@ -209,6 +255,89 @@ function oneLine(text: string, max: number): string {
   return text.replace(/\s+/g, " ").trim().slice(0, max);
 }
 
+interface IconColorEntry {
+  /** The app or project, or "" for a picture that is not an app's own icon ("Change icon"). */
+  id: string;
+  color: string;
+}
+
+/** Lenient: an unreadable list is an empty one, and a colour is still picked. */
+function readIconColors(): IconColorEntry[] {
+  try {
+    const list: unknown = JSON.parse(kvGet(ICON_COLORS_KEY) ?? "[]");
+    return Array.isArray(list) ? list.filter((e): e is IconColorEntry => typeof e?.id === "string" && isIconColor(e?.color)) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeIconColors(list: IconColorEntry[]): void {
+  try {
+    kvSet(ICON_COLORS_KEY, JSON.stringify(list.slice(-MAX_ICON_COLORS)));
+  } catch (err) {
+    console.warn("[webapp-icon] could not save an icon's colour (continuing):", err instanceof Error ? err.message : err);
+  }
+}
+
+/** The colour of an app made before colours were recorded: its meta.json's, else the old default its icon was drawn on. */
+function olderAppColor(appId: string): string | null {
+  const id = safeAppId(appId);
+  if (!id) return null;
+  try {
+    const { color } = JSON.parse(fs.readFileSync(path.join(WEBAPPS_DIR, id, "meta.json"), "utf-8")) as { color?: unknown };
+    if (isIconColor(color)) return color;
+  } catch {
+    // Not deployed, or unreadable: the icon decides.
+  }
+  return fs.existsSync(webappIconPath(id)) ? OLD_DEFAULT_COLOR : null;
+}
+
+/**
+ * The background colour of an app's icon and of its tile: the ONE answer for
+ * both, so they are always the same.
+ *
+ * A valid `named` colour always wins. Without one an app keeps the colour it
+ * has, and a new one gets a Vivid colour that none of the last few icons had.
+ * `appId` is null for a picture that is not an app's own icon.
+ *
+ * Synchronous from the read to the write, so apps made at the same moment each
+ * see the colour the one before them got.
+ */
+export function iconColorFor(appId: string | null, named?: unknown): string {
+  const list = readIconColors();
+  const own = appId ? list.find((entry) => entry.id === appId)?.color : undefined;
+  let color = isIconColor(named) ? named : own ?? (appId ? olderAppColor(appId) : null);
+  if (!color) {
+    const vivid = ICON_COLOR_SETS.vivid.map((c) => c.hex as string);
+    const last = list.map((entry) => entry.color.toUpperCase()).filter((c) => vivid.includes(c)).slice(-AVOID_LAST_COLORS);
+    const free = vivid.filter((c) => !last.includes(c));
+    color = free[randomInt(free.length)];
+  }
+  if (color !== own) {
+    writeIconColors([...list.filter((entry) => !appId || entry.id !== appId), { id: appId ?? "", color }]);
+  }
+  return color;
+}
+
+/** The colour an app has right now: a caller's hint is as old as the call, and the app may have been given another since. */
+function currentIconColor(appId: string, hint?: string): string {
+  return readIconColors().find((entry) => entry.id === appId)?.color ?? iconColorFor(appId, hint);
+}
+
+/** An uninstalled app's colour goes with its icon: a later app under the id gets its own. It still counts as recently used. */
+export function forgetIconColor(appId: string): void {
+  const list = readIconColors();
+  if (list.some((entry) => entry.id === appId)) writeIconColors(list.map((entry) => (entry.id === appId ? { ...entry, id: "" } : entry)));
+}
+
+/** Three ways to draw the glyph, taken in turn so icons made one after another do not look alike. */
+const DRAWING_STYLES = [
+  "a bold solid silhouette with one or two details cut out of it",
+  "a clean line drawing in one thick, even stroke",
+  "a few large, simple geometric shapes put together, with one softer tint of the glyph colour for depth",
+];
+let nextStyle = randomInt(DRAWING_STYLES.length);
+
 /**
  * The prompt for a DESKTOP APP ICON, as opposed to a picture.
  *
@@ -216,20 +345,29 @@ function oneLine(text: string, max: number): string {
  * clause here is a constraint the desktop imposes, not taste: the tile behind
  * the icon is already the app's colour, so the background must match it; the
  * name is rendered as a label underneath, so any text in the picture is a
- * duplicate that will not match the label's font; and the tile is a rounded
- * square, so anything but a centred glyph gets clipped.
+ * duplicate that will not match the label's font; and the desktop cuts the
+ * tile's corners itself, so a frame drawn in the picture shows as white ones.
+ *
+ * The caller settles the colour first (`iconColorFor`).
  */
 export function buildIconPrompt(hints: WebappIconHints): string {
   const name = oneLine(hints.name, MAX_NAME_CHARS) || "an app";
   const description = oneLine(hints.description ?? "", MAX_DESCRIPTION_CHARS);
-  const color = hints.color && HEX_COLOR_RE.test(hints.color) ? hints.color : DEFAULT_COLOR;
+  const color = isIconColor(hints.color) ? hints.color : ICON_COLOR_SETS.vivid[0].hex;
   const about = description ? ` The app: ${description}.` : "";
   const subject = oneLine(hints.subject ?? "", MAX_ICON_PROMPT_CHARS);
+  const style = DRAWING_STYLES[nextStyle];
+  nextStyle = (nextStyle + 1) % DRAWING_STYLES.length;
   return (
     `A desktop app icon for an app called "${name}".${about} ` +
-    `Flat, minimal design: one single centred glyph that ${subject ? `shows this: ${subject}` : "represents the app"}, ` +
-    `on a solid ${color} background filling the whole image, ` +
-    "soft rounded-square framing, high contrast, clean vector look. " +
+    "Flat, minimal design: one single centred glyph that " +
+    (subject
+      ? `shows this: ${subject}. `
+      : "is a concrete, recognisable object specific to what this app does. " +
+        "No generic document, clipboard, magnifying glass or gear unless the app is about exactly that. ") +
+    `The glyph is ${glyphColorFor(color)}, drawn as ${style}. ` +
+    `The background is one solid ${color} that fills the whole square image edge to edge, all four corners included: ` +
+    "no frame, no inner tile, no white corners. High contrast, clean vector look. " +
     "No text, no letters, no words, no numbers, no watermark, no border, no drop shadow, " +
     "no photo. 1024x1024."
   );
@@ -381,6 +519,8 @@ export interface IconFileHooks {
   stillWanted: () => Promise<boolean>;
   /** Ran once the icon is on disk: the desktop nudge, for a web app. */
   onPlaced?: () => Promise<void>;
+  /** The folder of a project, kept for a later try; a web app has none. */
+  directory?: string;
   /**
    * The full-size picture, handed over before the media-tree copy is removed.
    *
@@ -401,43 +541,78 @@ export interface IconFileHooks {
  */
 export async function ensureIconFile(id: string, hints: WebappIconHints, hooks: IconFileHooks): Promise<WebappIconOutcome> {
   const target = webappIconPath(id);
-  if (await exists(target)) return "kept";
-  if (coolingDown(id)) return "skipped";
-  if (!(await hasClawaiToken())) return "skipped";
+  // In an object, so the lock covers joining the queue and not the drawing.
+  const queued = await inAskedOrder(async (): Promise<WebappIconOutcome | { drawing: Promise<WebappIconOutcome> }> => {
+    if (await exists(target)) {
+      await forgetWaitingIcon(id);
+      return "kept";
+    }
+    await changeWaitingIcons((list) => { noteWaiting(list, id, hints, hooks); });
+    if (coolingDown(readWaitingIcons(), id)) return "skipped";
+    if (!(await mayAskClawai())) return "skipped";
+    return { drawing: drawIconFile(id, target, hints, hooks) };
+  });
+  return typeof queued === "string" ? queued : queued.drawing;
+}
 
+/** Joins the queue before it returns, with the app's colour settled in the same step. */
+function drawIconFile(id: string, target: string, hints: WebappIconHints, hooks: IconFileHooks): Promise<WebappIconOutcome> {
+  const hint = currentIconColor(id, hints.color);
   return withGenerationSlot(async () => {
     // The wait for the slot can be long (a queue of creates, each 5–15 s);
-    // what was true before it may not be now. Both checks are one stat.
-    if (await exists(target)) return "kept";
-    if (!(await hooks.stillWanted())) return "skipped";
+    // what was true before it may not be now. What is true of the box first,
+    // what can happen to the app last, right before the request.
+    const mayAsk = await mayAskClawai();
+    const otherIcon = await hasOtherIcon(id);
+    if (await exists(target)) {
+      await forgetWaitingIcon(id);
+      return "kept";
+    }
+    if (!(await hooks.stillWanted())) {
+      await forgetGoneIcon(id, hooks);
+      return "skipped";
+    }
+    if (!mayAsk || otherIcon) return "skipped";
+    if (!(await takeTry(id, hints, hooks))) return "skipped";
 
     let generatedPath: string | null = null;
     let placed = false;
+    let drawnColor = "";
     let fullSize: Buffer | null = null;
     try {
-      const result = await generateClawaiImage(buildIconPrompt(hints));
+      drawnColor = currentIconColor(id, hint);
+      const result = await generateClawaiImage(buildIconPrompt({ ...hints, color: drawnColor }));
       generatedPath = result.path;
       const bytes = await fsp.readFile(/* turbopackIgnore: true */ generatedPath);
       if (!isPng(bytes)) {
         warn(id, "the picture was not a PNG");
-        rememberFailure(id);
+        await rememberFailure(id);
         return "skipped";
       }
-      // The app may have been uninstalled while the picture was drawn.
-      if (!(await hooks.stillWanted())) return "skipped";
+      // The app may have been uninstalled, or have got another picture, while this one was drawn.
+      const gotOtherIcon = await hasOtherIcon(id);
+      if (!(await hooks.stillWanted())) {
+        await forgetGoneIcon(id, hooks);
+        return "skipped";
+      }
+      if (gotOtherIcon) return "skipped";
       const outcome = await placeIcon(target, await shrinkIcon(bytes));
-      if (outcome === "exists") return "kept";
+      if (outcome === "exists") {
+        await forgetWaitingIcon(id);
+        return "kept";
+      }
       placed = true;
       fullSize = bytes;
     } catch (err) {
       warn(id, err instanceof Error ? err.message : String(err));
-      rememberFailure(id, err);
+      await rememberFailure(id, err);
       return "skipped";
     } finally {
       // Whatever happened, the media-tree copy is not a chat picture and must
       // not linger where the transcript reader could serve it.
       if (generatedPath) await fsp.unlink(generatedPath).catch(() => {});
     }
+    await forgetWaitingIcon(id);
 
     // Outside the try on purpose: a favicon that could not be written is not a
     // failed icon, and must not put this id into the failure cooldown.
@@ -456,6 +631,13 @@ export async function ensureIconFile(id: string, hints: WebappIconHints, hooks: 
     if (placed && !(await hooks.stillWanted())) {
       await fsp.unlink(target).catch(() => {});
       return "skipped";
+    }
+    // Given another colour while this was drawn: the picture stays, so the app
+    // goes back to its colour. Loaded lazily: code-projects imports this module.
+    if (currentIconColor(id, drawnColor) !== drawnColor) {
+      await import("@/lib/code-projects")
+        .then(({ putAppOnPictureColor }) => putAppOnPictureColor(id, drawnColor))
+        .catch((err: unknown) => warn(id, `the tile was not put on the picture's colour: ${err instanceof Error ? err.message : String(err)}`));
     }
     if (hooks.onPlaced) await hooks.onPlaced();
     return "generated";
@@ -536,33 +718,33 @@ export async function withGenerationSlot<T>(
 /** How many generations a new caller of this class would wait for: the one
  *  drawing, and the waiting ones it would not jump. */
 function generationsAhead(priority: GenerationPriority): number {
-  const running = generationRunning ? 1 : 0;
-  const requests = waitingGenerations.request.length;
-  return priority === "request" ? running + requests : running + requests + waitingGenerations.background.length;
+  const running = slot.running ? 1 : 0;
+  const requests = slot.waiting.request.length;
+  return priority === "request" ? running + requests : running + requests + slot.waiting.background.length;
 }
 
 /** Take the slot now if it is free and nobody is queued, or queue for it. */
 function takeGenerationSlot(priority: GenerationPriority): Promise<void> {
-  if (!generationRunning) {
-    generationRunning = true;
+  if (!slot.running) {
+    slot.running = true;
     return Promise.resolve();
   }
   return new Promise<void>((resolve) => {
-    waitingGenerations[priority].push(resolve);
+    slot.waiting[priority].push(resolve);
   });
 }
 
 /**
  * Hand the slot to the next waiter, requests first, or free it.
  *
- * Handed over rather than freed and re-taken: `generationRunning` stays true
+ * Handed over rather than freed and re-taken: `slot.running` stays true
  * across the hand-off, so a caller arriving before the next waiter resumes
  * queues behind it instead of slipping in.
  */
 function releaseGenerationSlot(): void {
-  const next = waitingGenerations.request.shift() ?? waitingGenerations.background.shift();
+  const next = slot.waiting.request.shift() ?? slot.waiting.background.shift();
   if (next) next();
-  else generationRunning = false;
+  else slot.running = false;
 }
 
 /** For tests: how many generations hold or wait for the slot right now. */
@@ -570,33 +752,166 @@ export function admittedGenerations(): number {
   return generationsAhead("background");
 }
 
-/** Is this app, or the whole box, inside a failure pause? */
-function coolingDown(appId: string): boolean {
+/** Lenient about what the list holds; throws when the store cannot be read, and then nothing is drawn. */
+function readWaitingIcons(): WaitingIcons {
+  const { value, known } = getKnownSync(WAITING_ICONS_KEY);
+  if (!known) throw new Error("the list of waiting icons could not be read");
+  const saved = value as Partial<WaitingIcons> | null | undefined;
+  const apps = Array.isArray(saved?.apps) ? saved.apps : [];
+  return {
+    pausedUntil: typeof saved?.pausedUntil === "number" ? saved.pausedUntil : 0,
+    apps: apps.filter((app) => safeAppId(app?.id) && typeof app.name === "string" && typeof app.tries === "number" && typeof app.retryAt === "number"),
+  };
+}
+
+/** Read, changed and written in one synchronous step (`set` writes before it answers), so no other change is lost. */
+async function changeWaitingIcons(change: (list: WaitingIcons) => void): Promise<void> {
+  const list = readWaitingIcons();
+  const before = JSON.stringify(list);
+  change(list);
+  if (JSON.stringify(list) !== before) await set(WAITING_ICONS_KEY, list);
+  armWaitingIcons();
+}
+
+/** Put an app on the list, or bring what it says up to date: its tries and its pause stay. */
+function noteWaiting(list: WaitingIcons, id: string, hints: WebappIconHints, hooks: IconFileHooks): WaitingIcon {
+  const at = list.apps.findIndex((app) => app.id === id);
+  const old = at < 0 ? undefined : list.apps[at];
+  const app: WaitingIcon = {
+    id,
+    name: oneLine(hints.name, MAX_NAME_CHARS),
+    color: hints.color ?? old?.color,
+    description: oneLine(hints.description ?? "", MAX_DESCRIPTION_CHARS) || old?.description,
+    directory: hooks.directory ?? old?.directory,
+    tries: old?.tries ?? 0,
+    retryAt: old?.retryAt ?? 0,
+  };
+  if (old) list.apps[at] = app;
+  else list.apps.push(app);
+  return app;
+}
+
+/** An app that has its icon, or is gone, waits no more. Never throws: what stays listed by mistake goes at its next turn. */
+export async function forgetWaitingIcon(appId: string): Promise<void> {
+  try {
+    await changeWaitingIcons((list) => { list.apps = list.apps.filter((app) => app.id !== appId); });
+  } catch {
+    // The next turn finds the icon, or the app gone.
+  }
+}
+
+/** What the icon was for is gone. A project whose run worked in a copy is still there when the copy is not, and keeps its tries. */
+async function forgetGoneIcon(appId: string, hooks: IconFileHooks): Promise<void> {
+  if (hooks.directory === undefined || !(await exists(hooks.directory))) await forgetWaitingIcon(appId);
+}
+
+/** Is there a ClawBox AI token, and is the local-only AI lock off? Otherwise icons wait, and use no try. */
+async function mayAskClawai(): Promise<boolean> {
+  return !(await cloudAiLockOn()) && (await hasClawaiToken());
+}
+
+/** Is this app, or the whole box, inside a failure pause, or has the app had all its tries? */
+function coolingDown(list: WaitingIcons, appId: string): boolean {
   const now = Date.now();
-  if (now < boxCooldownUntil) return true;
-  const until = appCooldownUntil.get(appId);
-  if (until === undefined) return false;
-  if (now < until) return true;
-  appCooldownUntil.delete(appId);
-  return false;
+  if (now < list.pausedUntil) return true;
+  const app = list.apps.find((entry) => entry.id === appId);
+  return app !== undefined && (app.tries >= MAX_TRIES || now < app.retryAt);
 }
 
 /**
- * Note a failure so the next rebuild does not repeat it.
- *
- * Expired entries are dropped on the way in, so the map is bounded by the
- * number of apps that failed in the last few minutes rather than ever.
+ * Count one try, right before its request: a restart in the middle of a
+ * drawing has used it too. False when the app may not be tried now, such as in
+ * a pause that began while it was queued.
  */
-function rememberFailure(appId: string, err?: unknown): void {
+async function takeTry(id: string, hints: WebappIconHints, hooks: IconFileHooks): Promise<boolean> {
+  let taken = false;
+  await changeWaitingIcons((list) => {
+    if (coolingDown(list, id)) return;
+    const app = noteWaiting(list, id, hints, hooks);
+    app.tries += 1;
+    app.retryAt = Date.now() + APP_FAILURE_COOLDOWN_MS;
+    taken = true;
+  });
+  return taken;
+}
+
+/** Start the pause after a failure. An app uninstalled meanwhile is not put back on the list. */
+async function rememberFailure(appId: string, err?: unknown): Promise<void> {
   const now = Date.now();
-  for (const [id, until] of appCooldownUntil) {
-    if (until <= now) appCooldownUntil.delete(id);
-  }
-  appCooldownUntil.set(appId, now + APP_FAILURE_COOLDOWN_MS);
   const status = typeof err === "object" && err !== null ? (err as { status?: unknown }).status : undefined;
-  if (typeof status === "number" && BOX_WIDE_STATUSES.has(status)) {
-    boxCooldownUntil = now + BOX_FAILURE_COOLDOWN_MS;
+  await changeWaitingIcons((list) => {
+    const app = list.apps.find((entry) => entry.id === appId);
+    if (app) app.retryAt = now + APP_FAILURE_COOLDOWN_MS;
+    if (typeof status === "number" && BOX_WIDE_STATUSES.has(status)) list.pausedUntil = now + BOX_FAILURE_COOLDOWN_MS;
+  });
+}
+
+/**
+ * Set the timer for the next waiting icon: when its pause ends, and a slow one
+ * for an app that waits for a ClawBox AI token or for the lock. None while nothing waits.
+ * Called at start (src/instrumentation.ts) and after every change of the list.
+ */
+export function armWaitingIcons(): void {
+  const now = Date.now();
+  let due: number[];
+  try {
+    const { pausedUntil, apps } = readWaitingIcons();
+    due = apps.filter((app) => app.tries < MAX_TRIES).map((app) => {
+      const at = Math.max(app.retryAt, pausedUntil);
+      return at > now ? at : now + APP_FAILURE_COOLDOWN_MS;
+    });
+  } catch {
+    // Unreadable right now: look again later rather than never.
+    due = [now + APP_FAILURE_COOLDOWN_MS];
   }
+  if (due.length === 0) return;
+  const next = Math.min(...due);
+  if (retryTimer && retryTimerAt <= next) return;
+  clearTimeout(retryTimer);
+  retryTimerAt = next;
+  // Bounded: a clock that was set back must not put the next look off for long.
+  retryTimer = setTimeout(() => {
+    retryTimer = undefined;
+    void retryWaitingIcons()
+      .catch((err: unknown) => console.warn("[webapp-icon] could not try the waiting icons again:", err instanceof Error ? err.message : err))
+      .then(armWaitingIcons);
+  }, Math.min(next - now, BOX_FAILURE_COOLDOWN_MS));
+  retryTimer.unref?.();
+}
+
+/** Ask again for every icon whose pause is over, through the same doors as the first time. */
+async function retryWaitingIcons(): Promise<void> {
+  const list = readWaitingIcons();
+  for (const app of list.apps) {
+    const isApp = await appExists(app.id);
+    const isProject = app.directory !== undefined && (await exists(app.directory));
+    if (!isApp && !isProject) {
+      await forgetWaitingIcon(app.id);
+      continue;
+    }
+    if (coolingDown(list, app.id)) continue;
+    // The app first: an open desktop has to be told. Its project then finds the
+    // icon and only writes its favicons, or finds the pause.
+    if (isApp) await ensureWebappIcon(app.id, app);
+    if (isProject && app.directory) {
+      const { ensureProjectIcon } = await import("@/lib/project-icon");
+      await ensureProjectIcon({ id: app.id, directory: app.directory, name: app.name, description: app.description });
+    }
+  }
+}
+
+/**
+ * Has the app a picture that is not in data/icons: one the person had drawn
+ * ("Change icon"), or one it brought itself? Then none is drawn for it. It
+ * stays listed with its tries, for when that picture is taken away again.
+ */
+async function hasOtherIcon(appId: string): Promise<boolean> {
+  const { customIconPath } = await import("@/lib/custom-icons");
+  if (await exists(customIconPath(`installed-${appId}`))) return true;
+  const meta = (await get("pref:installed_meta")) as Record<string, { iconUrl?: unknown } | undefined> | undefined;
+  const iconUrl = meta && Object.hasOwn(meta, appId) ? meta[appId]?.iconUrl : undefined;
+  // Its own address on the icon route (the desktop saves it) only says that one was drawn before.
+  return typeof iconUrl === "string" && iconUrl !== "" && iconUrl.split("?")[0] !== `/setup-api/apps/icon/${appId}`;
 }
 
 /** The desktop draws an icon at 48 CSS px at most; 256 is crisp on a 4× display. */
@@ -675,13 +990,15 @@ export async function placeIcon(target: string, bytes: Buffer): Promise<"placed"
  * it and none can consume it away from the others.
  */
 async function nudgeDesktop(appId: string, hints: WebappIconHints): Promise<void> {
-  const color = hints.color && HEX_COLOR_RE.test(hints.color) ? hints.color : DEFAULT_COLOR;
   try {
+    // The notice shows a hidden app again, and after a later try the person may have hidden it.
+    const hidden = await get("pref:hidden_installed");
+    if (Array.isArray(hidden) && hidden.includes(appId)) return;
     await pushPendingAction({
       type: "register_webapp",
       appId,
       name: oneLine(hints.name, MAX_NAME_CHARS) || appId,
-      color,
+      color: currentIconColor(appId, hints.color),
       url: await desktopUrlOf(appId),
       iconUrl: `/setup-api/apps/icon/${appId}?v=${Date.now()}`,
     });

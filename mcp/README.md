@@ -519,7 +519,10 @@ icon gets one drawn by ClawBox AI's image model when the box is linked — after
 the tool has answered, never overwriting an icon that exists, one picture per
 app and one at a time (a rebuild while it is being drawn does not pay twice),
 dropped if the app is uninstalled meanwhile, and silently skipped on an
-unlinked box (`src/lib/webapp-icon.ts`).
+unlinked box (`src/lib/webapp-icon.ts`). Its background is the app's tile colour:
+the one named, else one the device picks that the last few icons did not have
+(`iconColorFor`; the two sets are `src/lib/icon-colors.ts`). The route answers
+the colour and the tool puts it on the desktop (TASK-4313).
 
 `code_project_init` and `code_project_list` report the project directory as an
 ABSOLUTE path. The agent edits those files with its harness's own file tools,

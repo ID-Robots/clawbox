@@ -25,6 +25,7 @@ vi.mock("@/lib/webapp-icon", async (importOriginal) => ({
 }));
 
 import { getAll, setMany } from "@/lib/config-store";
+import { ICON_COLOR_SETS } from "@/lib/icon-colors";
 import { ensureWebappIcon } from "@/lib/webapp-icon";
 import { registerWebappInPreferences } from "@/lib/webapp-registry";
 import { webappWindowLaunch, type InstalledMeta } from "@/lib/store-categories";
@@ -46,7 +47,7 @@ describe("registerWebappInPreferences", () => {
     });
 
     await registerWebappInPreferences("todo", "Todo App", {
-      color: "#abc",
+      color: "#aabbcc",
       webappUrl: "/setup-api/webapps?app=todo",
     });
 
@@ -54,7 +55,7 @@ describe("registerWebappInPreferences", () => {
     const arg = mockSetMany.mock.calls[0][0] as Record<string, unknown>;
     expect(arg["pref:installed_apps"]).toEqual(["existing", "todo"]);
     expect(arg["pref:installed_meta"]).toMatchObject({
-      todo: { name: "Todo App", color: "#abc", iconUrl: "", webappUrl: "/setup-api/webapps?app=todo" },
+      todo: { name: "Todo App", color: "#aabbcc", iconUrl: "", webappUrl: "/setup-api/webapps?app=todo" },
     });
     // un-hidden so a re-created app reappears
     expect(arg["pref:hidden_installed"]).toEqual([]);
@@ -82,16 +83,17 @@ describe("registerWebappInPreferences", () => {
     expect(meta["openclaw-whatsapp-plugin"]).toMatchObject({ name: "My Page", kind: "plugin", ref: "@openclaw/whatsapp" });
   });
 
-  it("defaults color and webappUrl when omitted, on empty prefs", async () => {
+  it("defaults webappUrl when omitted, and gives the tile the colour its icon is drawn on", async () => {
     mockGetAll.mockResolvedValue({});
 
     await registerWebappInPreferences("calc", "Calculator");
 
     const arg = mockSetMany.mock.calls[0][0] as Record<string, unknown>;
     expect(arg["pref:installed_apps"]).toEqual(["calc"]);
-    expect(arg["pref:installed_meta"]).toMatchObject({
-      calc: { name: "Calculator", color: "#f97316", webappUrl: "/setup-api/webapps?app=calc" },
-    });
+    const { calc } = arg["pref:installed_meta"] as Record<string, InstalledMeta>;
+    expect(calc).toMatchObject({ name: "Calculator", webappUrl: "/setup-api/webapps?app=calc" });
+    expect(ICON_COLOR_SETS.vivid.map((c) => c.hex as string)).toContain(calc.color);
+    expect(vi.mocked(ensureWebappIcon)).toHaveBeenCalledWith("calc", { name: "Calculator", color: calc.color, description: undefined });
   });
 
   it("draws an icon for an app that did not bring one", async () => {

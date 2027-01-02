@@ -187,7 +187,8 @@ async function main() {
   if (cmd === "webapp" && sub === "create") {
     const appId = args[2];
     const name = args[3];
-    const color = args[4] && !args[4].startsWith("--") ? args[4] : "#f97316";
+    // Without one the device picks it, and answers which.
+    const color = args[4] && !args[4].startsWith("--") ? args[4] : undefined;
     if (!appId || !name) {
       console.error("Usage: clawbox webapp create <appId> <name> [color] --html '<html>...' OR pipe HTML via stdin");
       process.exit(1);
@@ -202,7 +203,7 @@ async function main() {
     }
 
     // 1. Save webapp
-    await apiPost("/setup-api/webapps", { appId, html, name, color });
+    const saved = await apiPost("/setup-api/webapps", { appId, html, name, color }) as { color?: string };
 
     // 2. Register on desktop. The legacy single-slot key is what this process
     // can address; /setup-api/kv folds it into the owner-notice ring
@@ -213,7 +214,7 @@ async function main() {
         type: "register_webapp",
         appId,
         name,
-        color,
+        color: saved.color,
         url: `/setup-api/webapps?app=${appId}`,
         ts: Date.now(),
       }),
@@ -354,7 +355,7 @@ async function main() {
     const projectId = args[2];
     const name = args[3];
     const template = args[4] && !args[4].startsWith("--") ? args[4] : "app";
-    const color = args[5] && !args[5].startsWith("--") ? args[5] : "#f97316";
+    const color = args[5] && !args[5].startsWith("--") ? args[5] : undefined;
     if (!projectId || !name) {
       console.error("Usage: clawbox code init <projectId> <name> [template] [color]");
       process.exit(1);
@@ -428,7 +429,7 @@ async function main() {
       console.error("Usage: clawbox code build <projectId>");
       process.exit(1);
     }
-    const data = await apiPost("/setup-api/code", { action: "build", projectId }) as { url: string; filesInlined: number };
+    const data = await apiPost("/setup-api/code", { action: "build", projectId }) as { url: string; filesInlined: number; color?: string };
 
     // Register on desktop
     await apiPost("/setup-api/kv", {
@@ -437,7 +438,7 @@ async function main() {
         type: "register_webapp",
         appId: projectId,
         name: projectId,
-        color: "#f97316",
+        color: data.color,
         url: data.url,
         ts: Date.now(),
       }),

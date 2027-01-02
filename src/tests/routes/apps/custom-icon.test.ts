@@ -2,6 +2,7 @@ import crypto from "crypto";
 import fs from "fs";
 import path from "path";
 import sharp from "sharp";
+import { ICON_COLOR_SETS } from "@/lib/icon-colors";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { installSessionFixture, type SessionFixture } from "@/tests/helpers/session";
 
@@ -146,6 +147,20 @@ describe("changing and restoring", () => {
     expect((await restored.json()).icons).toEqual({});
     expect((await get("?id=settings")).status).toBe(404);
     expect(filesOf("custom-icons")).toEqual([]);
+  });
+
+  it("draws on the colour the owner chose, and without one on a Vivid colour that changes from drawing to drawing", async () => {
+    const drawn = () => /one solid (#\w{6})/.exec(mocks.generate.mock.calls.at(-1)![0])![1];
+    await send("POST", { id: "settings", prompt: "a blue rocket", color: "#FDE047" });
+    expect(drawn()).toBe("#FDE047");
+    expect(mocks.generate.mock.calls[0][0]).toContain("The glyph is #111827,");
+    const picked: string[] = [];
+    for (let i = 0; i < 6; i += 1) {
+      await send("POST", { id: "settings", prompt: "a blue rocket" });
+      picked.push(drawn());
+    }
+    expect(new Set(picked).size).toBe(6);
+    for (const color of picked) expect(ICON_COLOR_SETS.vivid.map((c) => c.hex as string)).toContain(color);
   });
 
   it("keeps a built-in and an installed app of the same id apart, and never touches the original", async () => {

@@ -215,7 +215,14 @@
     { "key": "update.showcase.linkPassword", "locales": ["it"], "reason": "\"Password\" is the word Italian uses." },
     { "key": "updateNotification.later", "locales": ["nl"], "reason": "\"Later\" is the Dutch word." },
     { "key": "wifi.ethernet", "locales": "*", "reason": "Ethernet is a standard's name." },
-    { "key": "wifi.password", "locales": ["it"], "reason": "Italian uses \"Password\"." }
+    { "key": "wifi.password", "locales": ["it"], "reason": "Italian uses \"Password\"." },
+    { "key": "desktop.changeIcon.color.orange", "locales": ["de", "fr", "sv"], "reason": "German, French and Swedish spell this colour \"Orange\"." },
+    { "key": "desktop.changeIcon.color.magenta", "locales": ["de", "es", "fr", "it", "nl", "sv"], "reason": "\"Magenta\" is the colour's name in these languages too." },
+    { "key": "desktop.changeIcon.color.violet", "locales": ["fr", "nl"], "reason": "French and Dutch spell this colour \"Violet\"." },
+    { "key": "desktop.changeIcon.color.cyan", "locales": ["de", "fr", "sv"], "reason": "German, French and Swedish spell this colour \"Cyan\"." },
+    { "key": "desktop.changeIcon.color.gold", "locales": ["de"], "reason": "German spells this colour \"Gold\"." },
+    { "key": "desktop.changeIcon.color.aqua", "locales": ["de", "nl"], "reason": "German and Dutch call this colour \"Aqua\"." },
+    { "key": "desktop.changeIcon.color.mint", "locales": ["de", "nl", "sv"], "reason": "German, Dutch and Swedish call this colour \"Mint\"." }
   ],
   "literals": [
     {

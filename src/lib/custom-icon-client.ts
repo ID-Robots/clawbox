@@ -88,7 +88,7 @@ async function change(init: { method: "POST" | "DELETE"; body: { id: string }; s
   }
 }
 
-export function drawCustomIcon(body: { id: string; prompt: string; name: string; color: string }, signal: AbortSignal): Promise<string | null> {
+export function drawCustomIcon(body: { id: string; prompt: string; name: string; color?: string }, signal: AbortSignal): Promise<string | null> {
   return change({ method: "POST", body, signal });
 }
 

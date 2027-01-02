@@ -3,6 +3,8 @@ import { act, fireEvent, render, screen, waitFor } from "@/tests/helpers/test-ut
 import ChromeDesktop from "@/app/page";
 import StandaloneAppPage from "@/app/app/[id]/page";
 import { resetHarnessCache } from "@/lib/client-harness";
+import { ICON_COLOR_SETS } from "@/lib/icon-colors";
+import { translations } from "@/lib/translations";
 import { mobileBackDepth, runMobileBack } from "@/lib/mobile-back";
 import { _resetSessionUserForTest } from "@/lib/use-session-user";
 
@@ -149,7 +151,7 @@ describe("the dialog", () => {
     fireEvent.submit(screen.getByTestId("change-icon-prompt").closest("form")!);
     expect(await screen.findByRole("status")).toHaveTextContent("Drawing the new icon");
     expect(screen.getByTestId("change-icon-generate")).toBeDisabled();
-    expect(drawings.map((d) => d.body)).toEqual([{ id: "settings", prompt: "a blue rocket", name: "Settings", color: "#6b7280" }]);
+    expect(drawings.map((d) => d.body)).toEqual([{ id: "settings", prompt: "a blue rocket", name: "Settings" }]);
 
     icons = { settings: 11 };
     await act(async () => drawings[0].finish(200, { icons }));
@@ -158,6 +160,41 @@ describe("the dialog", () => {
     // The shelf has it in the same render; the installed app of that id does not.
     expect([...document.querySelectorAll("img")].filter((img) => img.getAttribute("src") === customUrl("settings")).length).toBeGreaterThan(1);
     expect(pictureOf("settings")).toBe("/setup-api/apps/icon/settings");
+  });
+
+  it("starts on Automatic, which sends no colour, and sends the colour of a set once one is chosen", async () => {
+    render(<ChromeDesktop />);
+    await openDialog("desktop-settings");
+    const radio = (name: string) => screen.getByRole("radio", { name });
+    expect(radio("Automatic")).toBeChecked();
+    expect(screen.getAllByRole("radio")).toHaveLength(3);
+
+    fireEvent.click(radio("Light"));
+    expect(screen.getAllByRole("radio").slice(3).map((r) => r.getAttribute("aria-label"))).toEqual(["Peach", "Pink", "Lilac", "Sky blue", "Aqua", "Mint", "Lemon", "Pearl"]);
+    expect(radio("Peach")).toBeChecked();
+    fireEvent.click(radio("Vivid"));
+    expect(radio("Orange")).toBeChecked();
+    fireEvent.click(radio("Violet"));
+    describeIcon("a blue rocket");
+    await waitFor(() => expect(drawings).toHaveLength(1));
+    expect(drawings[0].body.color).toBe("#7C3AED");
+    // The choice stays what was sent while it is drawn; Automatic is a choice again afterwards.
+    fireEvent.click(radio("Automatic"));
+    expect(radio("Violet")).toBeChecked();
+    for (const group of screen.getAllByRole("radiogroup")) expect(group).toHaveAttribute("aria-disabled", "true");
+    await act(async () => drawings[0].finish(500, { code: "failed" }));
+    fireEvent.click(radio("Automatic"));
+    fireEvent.submit(screen.getByTestId("change-icon-prompt").closest("form")!);
+    await waitFor(() => expect(drawings).toHaveLength(2));
+    expect(drawings[1].body).not.toHaveProperty("color");
+  });
+
+  it("has a name for the choice, the sets and every colour in all ten languages", () => {
+    const keys = ["color", "automatic", ...Object.keys(ICON_COLOR_SETS), ...Object.values(ICON_COLOR_SETS).flat().map((c) => `color.${c.id}`)];
+    for (const [locale, words] of Object.entries(translations)) {
+      for (const key of keys) expect(words[`desktop.changeIcon.${key}`], `${locale} ${key}`).toBeTruthy();
+    }
+    expect(Object.keys(translations)).toHaveLength(10);
   });
 
   it.each([

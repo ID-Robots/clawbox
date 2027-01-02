@@ -418,6 +418,17 @@ describe("the app-making tools put every app in a ClawBox app style (TASK-3482)"
     }
   });
 
+  it("sends no colour unless one is named, and puts the one the device answers on the tile", async () => {
+    for (const color of [undefined, "#FDE047"]) {
+      apiPost.mockClear();
+      apiPost.mockImplementation(async (path: string) => (path === "/setup-api/webapps" ? { url: "/x", color: color ?? "#15803D" } : { ok: true }));
+      await harness().call("webapp_create", { app_id: "habits", name: "Habits", html: "<html></html>", open_after_create: false, color });
+      const sent = apiPost.mock.calls.map(([path, body]) => [path, body] as [string, { color?: string; value?: string }]);
+      expect(sent.find(([path]) => path === "/setup-api/webapps")![1].color).toBe(color);
+      expect(JSON.parse(sent.find(([path]) => path === "/setup-api/kv")![1].value!)).toMatchObject({ type: "register_webapp", color: color ?? "#15803D" });
+    }
+  });
+
   it("takes the style the owner named, by id, number or name", async () => {
     for (const style of ["03-swiss-grid", "03", "Swiss Grid", "swiss-grid"]) {
       apiPost.mockClear();

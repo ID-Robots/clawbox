@@ -262,6 +262,7 @@ describe("/setup-api/webapps", () => {
         peak = Math.max(peak, inFlight);
         await new Promise((resolve) => setTimeout(resolve, 20));
         inFlight -= 1;
+        return "#f97316";
       });
 
       const create = (appId: string, name: string) => POST(new NextRequest(new URL("http://localhost/setup-api/webapps"), {

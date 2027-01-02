@@ -6,12 +6,15 @@
  * index.html and deploys to data/webapps/<projectId>/.
  */
 
+import { existsSync } from "fs";
 import fs from "fs/promises";
 import path from "./runtime-path";
 import { isProxyablePort } from "./clawbox-manifest";
 import { DATA_DIR } from "./config-store";
-import { registerWebappInPreferences } from "./webapp-registry";
-import { ensureWebappIcon, htmlHint, safeAppId } from "./webapp-icon";
+import { createSerialLock } from "./serial-lock";
+import { isIconColor } from "./icon-colors";
+import { registerWebappInPreferences, setWebappColor } from "./webapp-registry";
+import { ensureWebappIcon, htmlHint, iconColorFor, safeAppId, webappIconPath } from "./webapp-icon";
 import { WEBAPP_KV_CLIENT_SNIPPET } from "./webapp-sandbox";
 import { appStyleById, appStyleCss, unknownAppStyleMessage } from "./app-styles";
 
@@ -75,6 +78,8 @@ export interface BuildResult {
   html: string;
   url: string;
   filesInlined: number;
+  /** The app's tile colour, for the desktop notice. */
+  color: string;
 }
 
 // ── Validation ──
@@ -248,7 +253,8 @@ export async function initProject(
   const meta: ProjectMeta = {
     projectId,
     name: projectName,
-    color: opts?.color || "#f97316",
+    // Empty when nobody named one: the box picks it when the first build makes this an app.
+    color: isIconColor(opts?.color) ? opts.color : "",
     description: opts?.description || "",
     created: now,
     updated: now,
@@ -614,7 +620,8 @@ export async function buildProject(
   const dir = projectDir(projectId);
   const meta = await getProject(projectId);
   const name = opts?.name || meta.name;
-  const color = opts?.color || meta.color;
+  const named = isIconColor(opts?.color) ? opts.color : undefined;
+  let color: string;
 
   // Read index.html — required entry point
   const indexPath = path.join(dir, "index.html");
@@ -641,6 +648,7 @@ export async function buildProject(
     .catch(() => false);
   if (alreadyDeployed) {
     await writeWebappIndex(projectId, html);
+    color = await withAppDeploy(() => settleDeployedColor(projectId, named));
     // A rebuild of an app that still has no icon — its first build may have
     // happened before the box was linked to ClawBox AI — gets the same
     // after-the-reply generation a create does. `ensureWebappIcon` answers
@@ -654,11 +662,11 @@ export async function buildProject(
       }).catch(() => {});
     }
   } else {
-    await deployWebapp(projectId, html, { name, color, description: meta.description });
+    color = await deployWebapp(projectId, html, { name, color: named ?? meta.color, description: meta.description });
   }
 
   const url = `/setup-api/webapps?app=${projectId}`;
-  return { html, url, filesInlined };
+  return { html, url, filesInlined, color };
 }
 
 /**
@@ -789,6 +797,13 @@ export function serverAppDownHtml(name: string, detail: string): string {
 }
 
 /**
+ * One app put on the desktop (or recoloured) at a time, from the choice of its
+ * colour to its registration: the order the colours are picked in is then the
+ * order the apps appear in, so neighbours never share one (TASK-4313).
+ */
+export const withAppDeploy = createSerialLock();
+
+/**
  * Deploy a single-page webapp to data/webapps/<appId>/ (index.html + meta.json)
  * and durably register it on the desktop. The one chokepoint shared by the
  * webapps POST route and buildProject — so the on-disk layout, the meta.json
@@ -798,19 +813,24 @@ export function serverAppDownHtml(name: string, detail: string): string {
  * Create-time only: it (re)writes meta.json and re-registers in preferences.
  * For rebuilds of an existing app use writeWebappIndex so existing metadata
  * and hidden/uninstalled state are preserved.
+ *
+ * Answers the colour the app was saved with, which the box picks when the
+ * caller named none.
  */
 export async function deployWebapp(
   appId: string,
   html: string,
   meta: { name: string; color?: string; icon?: string; description?: string },
-): Promise<void> {
+): Promise<string> {
   // Same rule and same reason as initProject: the name reaches meta.json and
   // the desktop label, so bound it before any of that is written.
   const name = assertProjectName(meta.name);
+  return withAppDeploy(async () => {
+  const color = meta.icon ? meta.color || "#f97316" : iconColorFor(appId, meta.color);
   await writeWebappIndex(appId, html);
   await fs.writeFile(
     path.join(webappPath(appId), "meta.json"),
-    JSON.stringify({ name, color: meta.color || "#f97316", icon: meta.icon || "" }),
+    JSON.stringify({ name, color, icon: meta.icon || "" }),
     "utf-8",
   );
   // The icon is drawn inside `registerWebappInPreferences`, for every app that
@@ -819,10 +839,44 @@ export async function deployWebapp(
   // and `htmlHint` is the best one available on this path. An app that supplied
   // an icon of its own is left alone there.
   await registerWebappInPreferences(appId, name, {
-    color: meta.color,
+    color,
     iconUrl: meta.icon,
     webappUrl: `/setup-api/webapps?app=${appId}`,
     description: meta.description || htmlHint(html),
+  });
+  return color;
+  });
+}
+
+/**
+ * The colour of an app that is already deployed: the one a rebuild names, else
+ * the one it has. Saved wherever the tile reads it when that changes. An icon
+ * that is drawn stays (nothing redraws it), and the tile stays with it.
+ */
+async function settleDeployedColor(appId: string, asked?: string): Promise<string> {
+  const file = path.join(webappPath(appId), "meta.json");
+  const meta = JSON.parse(await fs.readFile(file, "utf-8").catch(() => "{}")) as { color?: string; icon?: string };
+  // No await between this and the colour's record: a picture placed after it
+  // sees the new colour (putAppOnPictureColor).
+  const named = existsSync(webappIconPath(appId)) ? undefined : asked;
+  // An app with its own icon keeps its tile as it was.
+  const color = meta.icon && !named ? meta.color || "#f97316" : iconColorFor(appId, named);
+  if (color !== meta.color) {
+    await fs.writeFile(file, JSON.stringify({ ...meta, color }), "utf-8");
+    await setWebappColor(appId, color);
+  }
+  return color;
+}
+
+/** A picture was placed for an app that got another colour while it was drawn: everything saved goes to the picture's. */
+export async function putAppOnPictureColor(appId: string, color: string): Promise<void> {
+  await withAppDeploy(async () => {
+    iconColorFor(appId, color);
+    const file = path.join(webappPath(appId), "meta.json");
+    const raw = await fs.readFile(file, "utf-8").catch(() => null);
+    if (raw === null) return;
+    await fs.writeFile(file, JSON.stringify({ ...JSON.parse(raw), color }), "utf-8");
+    await setWebappColor(appId, color);
   });
 }
 

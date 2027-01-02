@@ -49,6 +49,7 @@ vi.mock("@/lib/config-store", () => ({
 // Stub it so the build tests stay focused on the build output, not config IO.
 vi.mock("@/lib/webapp-registry", () => ({
   registerWebappInPreferences: vi.fn(),
+  setWebappColor: vi.fn(),
 }));
 
 // deployWebapp also fires off icon generation for an app created without one
@@ -57,6 +58,7 @@ vi.mock("@/lib/webapp-registry", () => ({
 vi.mock("@/lib/webapp-icon", () => ({
   ensureWebappIcon: vi.fn(async () => "skipped"),
   htmlHint: vi.fn(() => ""),
+  iconColorFor: (_id: string, named?: string) => named || "#f97316",
 }));
 
 import {
@@ -164,7 +166,8 @@ describe("code-projects", () => {
       const meta = await initProject("test-app", "Test App");
       expect(meta.projectId).toBe("test-app");
       expect(meta.name).toBe("Test App");
-      expect(meta.color).toBe("#f97316");
+      // Nobody named one: the first build picks it.
+      expect(meta.color).toBe("");
       expect(mockMkdir).toHaveBeenCalled();
       // index.html, style.css, app.js, project.json — and .github/workflows/
       // check.yml, which exists so the auto-PR flow has a real check to wait

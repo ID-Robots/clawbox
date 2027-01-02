@@ -169,6 +169,7 @@ export async function POST(request: NextRequest) {
           success: true,
           url: result.url,
           filesInlined: result.filesInlined,
+          color: result.color,
         });
       }
 
