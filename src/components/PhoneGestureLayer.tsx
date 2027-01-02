@@ -240,6 +240,9 @@ export function PhoneNavHandle({ compact = false, recentsOpen = false, onHome, o
   };
   const finish = () => {
     clearHold();
+    // The drag's own click comes with the release. Where there is none (a finger,
+    // a cancelled drag), the next press, by key too, is the owner's.
+    setTimeout(() => { swallowClick.current = false; }, 0);
     swipeRef.current = null;
     pointerRef.current = null;
     setLift(0);

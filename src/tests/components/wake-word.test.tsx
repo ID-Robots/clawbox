@@ -955,6 +955,34 @@ describe("the sign of the wake phrase", () => {
     expect(screen.queryByTestId("wake-word-sign")).toBeNull();
   });
 
+  it.each([["let go", "pointerUp"], ["cancelled", "pointerCancel"]] as const)("on a phone stops at the first key after a drag on the bar that was %s", async (_, end) => {
+    render(<><WakeWord phone /><PhoneNavHandle compact /></>);
+    act(() => switchWakeWord(true));
+    await listening();
+    const bar = screen.getByTestId("shelf-phone-nav");
+    fireEvent.pointerDown(bar, { pointerId: 1, button: 0, clientX: 100, clientY: 800 });
+    fireEvent.pointerMove(bar, { pointerId: 1, clientX: 120, clientY: 795 });
+    fireEvent[end](bar, { pointerId: 1, clientX: 120, clientY: 795 });
+    screen.getByTestId("shelf-home-handle").focus();
+    await userEvent.tab();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Stop listening" }));
+    await userEvent.keyboard("{Enter}");
+    expect(wakeMics[0].live).toBe(false);
+    expect(screen.queryByTestId("wake-word-sign")).toBeNull();
+  });
+
+  it("on a phone a drag that began on the microphone does not stop it", async () => {
+    render(<><WakeWord phone /><PhoneNavHandle compact /></>);
+    act(() => switchWakeWord(true));
+    await listening();
+    const sign = screen.getByTestId("wake-word-sign");
+    fireEvent.pointerDown(sign, { pointerId: 1, button: 0, clientX: 300, clientY: 800 });
+    fireEvent.pointerMove(sign, { pointerId: 1, clientX: 270, clientY: 795 });
+    fireEvent.pointerUp(sign, { pointerId: 1, clientX: 270, clientY: 795 });
+    fireEvent.click(sign);
+    expect(wakeMics[0].live).toBe(true);
+  });
+
   it("leaves the phrase to the crab, which says it while the page listens and not in the call", async () => {
     vi.spyOn(Math, "random").mockReturnValue(0.99); // it has nothing to say of its own
     render(<I18nProvider><Desktop /><Mascot /></I18nProvider>);
