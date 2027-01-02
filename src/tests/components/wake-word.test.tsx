@@ -971,7 +971,7 @@ describe("the sign of the wake phrase", () => {
     expect(screen.queryByTestId("wake-word-sign")).toBeNull();
   });
 
-  it("on a phone a drag that began on the microphone does not stop it", async () => {
+  it.each([["with the release, as a mouse's", 0], ["in a later task, as a finger's", 20]])("on a phone a drag that began on the microphone does not stop it: its click comes %s", async (_, late) => {
     render(<><WakeWord phone /><PhoneNavHandle compact /></>);
     act(() => switchWakeWord(true));
     await listening();
@@ -979,6 +979,7 @@ describe("the sign of the wake phrase", () => {
     fireEvent.pointerDown(sign, { pointerId: 1, button: 0, clientX: 300, clientY: 800 });
     fireEvent.pointerMove(sign, { pointerId: 1, clientX: 270, clientY: 795 });
     fireEvent.pointerUp(sign, { pointerId: 1, clientX: 270, clientY: 795 });
+    if (late) await act(() => new Promise((done) => setTimeout(done, late)));
     fireEvent.click(sign);
     expect(wakeMics[0].live).toBe(true);
   });

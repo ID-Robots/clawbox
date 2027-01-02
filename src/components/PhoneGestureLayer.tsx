@@ -240,9 +240,6 @@ export function PhoneNavHandle({ compact = false, recentsOpen = false, onHome, o
   };
   const finish = () => {
     clearHold();
-    // The drag's own click comes with the release. Where there is none (a finger,
-    // a cancelled drag), the next press, by key too, is the owner's.
-    setTimeout(() => { swallowClick.current = false; }, 0);
     swipeRef.current = null;
     pointerRef.current = null;
     setLift(0);
@@ -365,6 +362,8 @@ export function PhoneNavHandle({ compact = false, recentsOpen = false, onHome, o
         ? "flex w-full min-w-0 items-center justify-between select-none has-[[data-testid=wake-word-sign]]:[&>button:first-child]:mr-11"
         : "flex-1 min-w-0 flex items-center justify-center gap-2 self-stretch select-none"}
       style={{ touchAction: "none", ...(compact ? { height: PHONE_HANDLE_PX } : {}) }}
+      // A key press is never a drag's click, which may not have come.
+      onKeyDownCapture={() => { swallowClick.current = false; }}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
