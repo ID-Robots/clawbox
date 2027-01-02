@@ -31,12 +31,40 @@ export function uploadTempPath(destPath: string): string {
   return path.join(path.dirname(destPath), `.clawbox-upload-${crypto.randomBytes(8).toString("hex")}.part`);
 }
 
-/** An upload that may not replace what is there found something: nothing was written. */
+/**
+ * An upload that may not replace what is there found something (`conflict`), or
+ * a save found the file changed since it was opened (`changed`): nothing was written.
+ */
 export class UploadClash extends Error {
-  readonly code = "conflict";
-  constructor(name: string) {
-    super(`"${name}" already exists in the destination`);
+  constructor(name: string, readonly code: "conflict" | "changed" = "conflict") {
+    super(code === "changed" ? `"${name}" has changed since it was opened` : `"${name}" already exists in the destination`);
     this.name = "UploadClash";
+  }
+}
+
+/**
+ * What a file's content is known by from one look to the next (TASK-4061): its
+ * own hash. Times and sizes will not do, two writes can share both.
+ */
+export function contentVersion(bytes: Buffer): string {
+  return crypto.createHash("sha256").update(bytes).digest("hex");
+}
+
+/** The `contentVersion` of the file there now; null when there is no regular file to read. */
+function fileVersion(target: string): string | null {
+  let fd: number | null = null;
+  try {
+    // Asked before the open, which would wait on a pipe.
+    if (!fs.statSync(/* turbopackIgnore: true */ target).isFile()) return null;
+    fd = fs.openSync(/* turbopackIgnore: true */ target, "r");
+    const hash = crypto.createHash("sha256");
+    const chunk = Buffer.allocUnsafe(64 * 1024);
+    for (let got = 0; (got = fs.readSync(fd, chunk)) > 0;) hash.update(chunk.subarray(0, got));
+    return hash.digest("hex");
+  } catch {
+    return null;
+  } finally {
+    if (fd !== null) fs.closeSync(fd);
   }
 }
 
@@ -104,14 +132,18 @@ async function placeWithoutReplacing(tempReal: string, wanted: string, placing: 
  * rename off: null, the destination untouched and the temporary file left
  * for the caller to remove (TASK-2663, a home's quota checked at the commit).
  *
- * With `placing` it replaces nothing (TASK-4061): see `UploadPlacing`.
+ * With `placing` it replaces nothing (TASK-4061): see `UploadPlacing`. With
+ * `opened` it replaces only the file of that version: any other, or none,
+ * throws `UploadClash`; `*` replaces whatever is there. Either answers the
+ * `version` that landed.
  */
 export async function commitUploadTemp(
   tempReal: string,
   destPath: string,
   admit?: (sizes: { landedBytes: number; replacedBytes: number }) => boolean,
   placing?: UploadPlacing,
-): Promise<{ target: string; replacedBytes: number; landedBytes: number } | null> {
+  opened?: string,
+): Promise<{ target: string; replacedBytes: number; landedBytes: number; version: string | null } | null> {
   const target = path.join(path.dirname(tempReal), path.basename(destPath));
   let replaced: fs.Stats | null = null;
   try {
@@ -126,8 +158,13 @@ export async function commitUploadTemp(
   const landed = fs.lstatSync(/* turbopackIgnore: true */ tempReal);
   const landedBytes = landed.isFile() ? landed.size : 0;
   if (admit && !admit({ landedBytes, replacedBytes })) return null;
-  if (placing) return { target: await placeWithoutReplacing(tempReal, target, placing), replacedBytes, landedBytes };
+  // Taken before it lands: after that, someone else may have written already.
+  const version = opened === undefined ? null : fileVersion(tempReal);
+  if (placing) return { target: await placeWithoutReplacing(tempReal, target, placing), replacedBytes, landedBytes, version };
   if (replaced?.isFile()) fs.chmodSync(/* turbopackIgnore: true */ tempReal, replaced.mode & 0o7777);
+  // Compared and renamed with nothing awaited in between, and in one rename: the
+  // name holds the old file or the new one at every moment.
+  if (opened !== undefined && opened !== "*" && fileVersion(target) !== opened) throw new UploadClash(path.basename(target), "changed");
   fs.renameSync(/* turbopackIgnore: true */ tempReal, target);
-  return { target, replacedBytes, landedBytes };
+  return { target, replacedBytes, landedBytes, version };
 }

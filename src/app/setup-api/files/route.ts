@@ -742,7 +742,7 @@ export async function POST(req: NextRequest) {
         if (!landed) throw boundRefusal(guard, "quota");
         written.length = 0;
         if (placing) {
-          result.name = path.basename(landed);
+          result.name = path.basename(landed.target);
           result.path = path.join(path.dirname(staged.dest), result.name);
         }
       } else {
@@ -811,6 +811,9 @@ function resolveAction(fence: FilesFence, filePath: unknown): NextResponse {
 }
 
 // PUT /setup-api/files?dir=relative/path&name=filename  (`&conflict=`, see uploadPlacing)
+// `&version=`: the X-File-Version the file was opened with (TASK-4061). One that
+// changed since, or is gone, is refused 409 `changed` with nothing written; `*`
+// saves over whatever is there. Either answers the `version` it saved.
 // Body: raw binary file (application/octet-stream)
 // Streams directly to disk — handles large files without buffering
 export async function PUT(req: NextRequest) {
@@ -831,6 +834,7 @@ export async function PUT(req: NextRequest) {
 
   const destPath = fence.resolve(path.join(dir, name));
   if (!destPath) return NextResponse.json({ error: "Invalid destination" }, { status: 400 });
+  const opened = req.nextUrl.searchParams.get("version");
   const placing = uploadPlacing(req, fence, dir);
   // Said before the bytes are taken in; the commit asks again.
   if (placing?.conflict === "fail" && nameTaken(destPath)) {
@@ -878,6 +882,7 @@ export async function PUT(req: NextRequest) {
   // null once it has been renamed into place, or when nothing was created.
   let created = null as string | null;
   let landedName = name;
+  let version: string | null = null;
   try {
     const nodeReadable = Readable.fromWeb(bounded.stream as unknown as import("stream/web").ReadableStream);
     let ws: fs.WriteStream;
@@ -897,10 +902,11 @@ export async function PUT(req: NextRequest) {
     // The whole body was accepted: only now does it replace the destination —
     // into a limited home under the home's lock, and only if the home still
     // has room for it net of the file the rename really replaces.
-    const landed = await guard.commit(created ?? temp, destPath, placing);
+    const landed = await guard.commit(created ?? temp, destPath, placing, opened ?? undefined);
     if (!landed) throw boundRefusal(guard, "quota");
     created = null;
-    if (placing) landedName = path.basename(landed);
+    if (placing) landedName = path.basename(landed.target);
+    version = landed.version;
   } catch (err) {
     // The temporary file comes off the disk either way and the destination
     // is untouched; only the STATUS differs, and it is decided by the meter's
@@ -915,5 +921,5 @@ export async function PUT(req: NextRequest) {
     // Nothing landed unless the commit said so (it finished the upload then).
     guard.finish(null);
   }
-  return NextResponse.json({ ok: true, name: landedName });
+  return NextResponse.json({ ok: true, name: landedName, ...(opened === null ? {} : { version }) });
 }

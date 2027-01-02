@@ -444,7 +444,7 @@ describe("FilesApp — when the box does not play along", () => {
   /** One answer a request, by its address; what is not listed gets the home folder. */
   const answer = (by: (url: string, method: string, init?: RequestInit) => Promise<unknown> | unknown) => vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     const said = await by(url, init?.method ?? "GET", init);
-    return said ?? { ok: true, status: 200, statusText: "OK", json: async () => ({ files: HOME }), text: async () => "first line" };
+    return said ?? { ok: true, status: 200, statusText: "OK", json: async () => ({ files: HOME }), text: async () => "first line", headers: new Headers({ "X-File-Version": "v1" }) };
   }));
   const no = (status: number, error: string) => ({ ok: false, status, statusText: "", json: async () => ({ error }) });
 
@@ -457,6 +457,140 @@ describe("FilesApp — when the box does not play along", () => {
     fireEvent.click(screen.getByRole("button", { name: t("files.save") }));
     expect(await screen.findByText(t("files.permissionDenied"))).toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: "notes.txt" })).toHaveValue("an hour of writing");
+  });
+
+  // TASK-4061: the file changed after it was opened.
+  describe("a save over a newer version", () => {
+    let puts: Array<{ version: string | null; body: unknown }>;
+    let onDisk: { text: string; version: string } | null;
+    /** A box that keeps one file, as the routes do. */
+    const box = () => {
+      puts = [];
+      onDisk = { text: "first line", version: "v1" };
+      answer((url, method, init) => {
+        if (method === "PUT") {
+          const version = new URL(url, "http://box").searchParams.get("version");
+          puts.push({ version, body: init?.body });
+          if (version !== "*" && version !== onDisk?.version) return { ...no(409, "changed"), json: async () => ({ error: "changed", code: "changed" }) };
+          const saved = { text: String(init?.body), version: `saved-${puts.length}` };
+          onDisk = saved;
+          return { ok: true, status: 200, json: async () => ({ ok: true, version: saved.version }) };
+        }
+        if (!url.startsWith("/setup-api/files/")) return null;
+        if (!onDisk) return no(404, "Not found");
+        const { text, version } = onDisk;
+        return { ok: true, status: 200, text: async () => text, headers: new Headers({ "X-File-Version": version }) };
+      });
+    };
+    const editor = () => screen.getByRole("textbox", { name: "notes.txt" });
+    const write = (text: string) => {
+      fireEvent.change(editor(), { target: { value: text } });
+      fireEvent.click(screen.getByRole("button", { name: t("files.save") }));
+    };
+    const openFile = async () => {
+      box();
+      render(<FilesApp />);
+      fireEvent.doubleClick(await screen.findByTitle("notes.txt"));
+      await waitFor(() => expect(editor()).toHaveValue("first line"));
+    };
+    const press = (key: string) => fireEvent.click(screen.getByRole("button", { name: t(key) }));
+
+    it("is a question, and the text typed is still there after it", async () => {
+      await openFile();
+      onDisk = { text: "newer line", version: "v2" };
+      write("mine");
+      expect(await screen.findByRole("alertdialog")).toHaveTextContent(t("files.changedAbout", { name: "notes.txt" }));
+      fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: t("cancel") }));
+      expect(editor()).toHaveValue("mine");
+      expect(onDisk.text).toBe("newer line");
+    });
+
+    it("loads the new version and can bring the typed text back, to be saved over it", async () => {
+      await openFile();
+      onDisk = { text: "newer line", version: "v2" };
+      write("mine");
+      await screen.findByRole("alertdialog");
+      press("files.loadNewVersion");
+      await waitFor(() => expect(editor()).toHaveValue("newer line"));
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      // Closing now would lose what was typed: asked first.
+      fireEvent.keyDown(screen.getByTestId("files-viewer"), { key: "Escape" });
+      fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: t("cancel") }));
+      press("files.bringBackMine");
+      expect(editor()).toHaveValue("mine");
+      press("files.save");
+      await waitFor(() => expect(onDisk?.text).toBe("mine"));
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+    });
+
+    it("keeps what was typed through a second new version as well", async () => {
+      await openFile();
+      for (const [n, text] of ["first try", "second try"].entries()) {
+        onDisk = { text: `newer ${n}`, version: `w${n}` };
+        write(text);
+        await screen.findByRole("alertdialog");
+        press("files.loadNewVersion");
+        await waitFor(() => expect(editor()).toHaveValue(`newer ${n}`));
+      }
+      press("files.bringBackMine");
+      expect(editor()).toHaveValue("second try");
+      press("files.bringBackMine");
+      expect(editor()).toHaveValue("first try");
+      press("files.bringBackMine");
+      expect(editor()).toHaveValue("second try");
+    });
+
+    it("means only that one save with anyway: the one that waited behind it asks again", async () => {
+      await openFile();
+      onDisk = { text: "newer line", version: "v2" };
+      write("mine");
+      await screen.findByRole("alertdialog");
+      press("files.saveMineAnyway");
+      // The box has it; before its answer is read, someone writes again and Save is pressed again.
+      expect(onDisk.text).toBe("mine");
+      onDisk = { text: "newest line", version: "v3" };
+      fireEvent.change(editor(), { target: { value: "mine, and more" } });
+      fireEvent.keyDown(screen.getByTestId("files-viewer"), { key: "s", ctrlKey: true });
+      expect(await screen.findByRole("alertdialog")).toHaveTextContent(t("files.changedAbout", { name: "notes.txt" }));
+      expect(puts.map((p) => p.version)).toEqual(["v1", "*", "saved-2"]);
+      expect(onDisk.text).toBe("newest line");
+      expect(editor()).toHaveValue("mine, and more");
+    });
+
+    it("waits for the answer, however often Save was pressed", async () => {
+      await openFile();
+      onDisk = { text: "newer line", version: "v2" };
+      write("mine");
+      fireEvent.keyDown(screen.getByTestId("files-viewer"), { key: "s", ctrlKey: true });
+      await screen.findByRole("alertdialog");
+      await flush();
+      expect(puts).toHaveLength(1);
+    });
+
+    it("keeps the text on screen when there is no new version to load", async () => {
+      await openFile();
+      onDisk = null;
+      write("mine");
+      await screen.findByRole("alertdialog");
+      press("files.loadNewVersion");
+      expect(await screen.findByText(t("files.gone"))).toBeInTheDocument();
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      expect(editor()).toHaveValue("mine");
+    });
+
+    it("saves mine anyway when told to; and a save after a save asks nothing", async () => {
+      await openFile();
+      onDisk = { text: "newer line", version: "v2" };
+      write("mine");
+      await screen.findByRole("alertdialog");
+      press("files.saveMineAnyway");
+      await waitFor(() => expect(onDisk?.text).toBe("mine"));
+      await waitFor(() => expect(screen.getByText(t("files.saved"))).toBeInTheDocument());
+      write("mine, twice");
+      await waitFor(() => expect(onDisk?.text).toBe("mine, twice"));
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      expect(puts.map((p) => p.version)).toEqual(["v1", "*", "saved-2"]);
+    });
   });
 
   it("goes on saying that files did not arrive, until it is read", async () => {

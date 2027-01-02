@@ -35,6 +35,8 @@ export interface UploadRefusalBody {
   quotaBytes?: number;
 }
 
+export type LandedUpload = { target: string; version: string | null };
+
 export interface UploadGuard {
   /**
    * The most the file may be by the disk's room and the upload limit, judged
@@ -74,12 +76,12 @@ export interface UploadGuard {
    * home still has room for it NOW — net of the file the rename really
    * replaces, read right before it — and the figure moves before the lock is
    * let go. Answers the path it landed at — with `placing` perhaps under a
-   * numbered name. Null when the quota refused it at this last check: nothing was
+   * numbered name — and its version (`opened`: the one it may replace). Null when the quota refused it at this last check: nothing was
    * renamed, the old file is untouched, and the caller removes the temporary
    * file, answers `refusalFor("quota")` and calls `finish(null)`. A rename
    * that fails throws, as `commitUploadTemp` does.
    */
-  commit(tempReal: string, destPath: string, placing?: UploadPlacing): Promise<string | null>;
+  commit(tempReal: string, destPath: string, placing?: UploadPlacing, opened?: string): Promise<LandedUpload | null>;
   /**
    * The upload ended: `landedBytes` is the size of the file it wrote, or null
    * when it failed (the file it would have replaced is untouched then).
@@ -217,15 +219,15 @@ export async function userUploadGuard(opts: {
       return null;
     },
     refusalFor,
-    async commit(tempReal: string, destPath: string, placing?: UploadPlacing) {
+    async commit(tempReal: string, destPath: string, placing?: UploadPlacing, opened?: string) {
       // Only a write into the limited user's own home is the quota's: the
       // check, the rename and the figure's move are one step under its lock.
       const home = quota && quotaHome && insideHome(quotaHome, destPath) ? quotaHome : null;
-      const land = async (admit?: (sizes: { landedBytes: number; replacedBytes: number }) => boolean): Promise<string | null> => {
-        const committed = await commitUploadTemp(tempReal, destPath, admit, placing);
+      const land = async (admit?: (sizes: { landedBytes: number; replacedBytes: number }) => boolean): Promise<LandedUpload | null> => {
+        const committed = await commitUploadTemp(tempReal, destPath, admit, placing, opened);
         if (!committed) return null;
         finish(committed.landedBytes, committed.replacedBytes);
-        return committed.target;
+        return committed;
       };
       if (!home || !quota) return land();
       const write = quota;

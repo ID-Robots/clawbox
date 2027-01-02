@@ -1,3 +1,4 @@
+import { createHash } from "crypto";
 import fs from "fs";
 import os from "os";
 import path from "path";
@@ -60,6 +61,7 @@ type Handler = (req: NextRequest, ctx?: unknown) => Promise<Response>;
 let list: Handler;
 let post: Handler;
 let put: Handler;
+let download: (req: NextRequest, ctx: { params: Promise<{ path: string[] }> }) => Promise<Response>;
 let rename: (req: NextRequest, ctx: { params: Promise<{ path: string[] }> }) => Promise<Response>;
 let resetCaches: () => void;
 let resetUsage: () => void;
@@ -132,7 +134,7 @@ beforeAll(async () => {
   process.env.CLAWBOX_ROOT = path.join(ROOT, "clawbox-data");
   vi.resetModules();
   ({ GET: list, POST: post, PUT: put } = await import("@/app/setup-api/files/route"));
-  ({ PUT: rename } = await import("@/app/setup-api/files/[...path]/route"));
+  ({ GET: download, PUT: rename } = await import("@/app/setup-api/files/[...path]/route"));
   ({ resetFilesScopeCachesForTests: resetCaches } = await import("@/lib/files-scope-server"));
   ({ resetHomeUsageForTests: resetUsage } = await import("@/lib/home-usage"));
 });
@@ -367,6 +369,82 @@ describe("an upload that may not replace", () => {
     expect(res.status).toBe(507);
     expect((await res.json()).code).toBe("quota_exceeded");
     expect(filesIn(IVAN)).toEqual(["doc.txt"]);
+  });
+});
+
+// TASK-4061: a save that names the version the file was opened with replaces that one only.
+describe("a save of a file that was opened", () => {
+  const VIEWS = [
+    [{ username: "ivan", isOwner: false }, "Home", IVAN],
+    [{ username: "owner", isOwner: true }, "", OWNER],
+  ] as const;
+  const open = async (dir: string) => {
+    const at = [...(dir ? [dir] : []), "doc.txt"];
+    const res = await download(new NextRequest(url(`/setup-api/files/${at.join("/")}`)), { params: Promise.resolve({ path: at }) });
+    expect(await res.text()).toBe(OLD);
+    return res.headers.get("X-File-Version")!;
+  };
+  const save = (dir: string, text: string, version: string) => putStream(dir, "doc.txt", new Blob([text]).stream(), `&version=${encodeURIComponent(version)}`);
+
+  it("is refused once the file changed or is gone, with nothing written", async () => {
+    for (const [as, dir, folder] of VIEWS) {
+      who.current = as;
+      const file = path.join(folder, "doc.txt");
+      const version = await open(dir);
+      // As long as before: only the time of the write tells them apart.
+      const newer = OLD.toUpperCase();
+      await settle();
+      fs.writeFileSync(file, newer);
+      const res = await save(dir, "mine", version);
+      expect(res.status, as.username).toBe(409);
+      expect((await res.json()).code, as.username).toBe("changed");
+      expect(fs.readFileSync(file, "utf-8"), as.username).toBe(newer);
+      fs.rmSync(file);
+      expect((await save(dir, "mine", version)).status, as.username).toBe(409);
+      expect(filesIn(folder), as.username).toEqual([]);
+    }
+  });
+
+  it("is refused when the newer text is as long and carries the same time", async () => {
+    for (const [as, dir, folder] of VIEWS) {
+      who.current = as;
+      const file = path.join(folder, "doc.txt");
+      const at = new Date("2026-09-01T10:00:00.000Z");
+      fs.utimesSync(file, at, at);
+      const version = await open(dir);
+      fs.writeFileSync(file, OLD.toUpperCase());
+      fs.utimesSync(file, at, at);
+      expect((await save(dir, "mine", version)).status, as.username).toBe(409);
+      expect(fs.readFileSync(file, "utf-8"), as.username).toBe(OLD.toUpperCase());
+    }
+  });
+
+  it("goes by the version of the very text that was sent, whatever was written meanwhile", async () => {
+    for (const [as, dir, folder] of VIEWS) {
+      who.current = as;
+      const at = [...(dir ? [dir] : []), "doc.txt"];
+      const res = await download(new NextRequest(url(`/setup-api/files/${at.join("/")}`)), { params: Promise.resolve({ path: at }) });
+      fs.writeFileSync(path.join(folder, "doc.txt"), OLD.toUpperCase());
+      const sent = Buffer.from(await res.arrayBuffer());
+      expect(res.headers.get("X-File-Version"), as.username).toBe(createHash("sha256").update(sent).digest("hex"));
+    }
+  });
+
+  it("answers the version it saved, which the next save goes by; `*` saves over anything", async () => {
+    for (const [as, dir, folder] of VIEWS) {
+      who.current = as;
+      const file = path.join(folder, "doc.txt");
+      const first = await save(dir, "one", await open(dir));
+      expect(first.status, as.username).toBe(200);
+      const second = await save(dir, "two", (await first.json()).version);
+      expect(second.status, as.username).toBe(200);
+      expect(fs.readFileSync(file, "utf-8"), as.username).toBe("two");
+      fs.writeFileSync(file, "someone else's");
+      const over = await save(dir, "three", "*");
+      expect(over.status, as.username).toBe(200);
+      expect((await save(dir, "four", (await over.json()).version)).status, as.username).toBe(200);
+      expect(fs.readFileSync(file, "utf-8"), as.username).toBe("four");
+    }
   });
 });
 
