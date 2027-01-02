@@ -286,14 +286,9 @@ export function iconColorFor(appId: string | null, named?: unknown): string {
   return color;
 }
 
-/** The colour recorded for an app, if any. */
-function recordedIconColor(appId: string): string | undefined {
-  return readIconColors().find((entry) => entry.id === appId)?.color;
-}
-
 /** The colour an app has right now: a caller's hint is as old as the call, and the app may have been given another since. */
 function currentIconColor(appId: string, hint?: string): string {
-  return recordedIconColor(appId) ?? iconColorFor(appId, hint);
+  return readIconColors().find((entry) => entry.id === appId)?.color ?? iconColorFor(appId, hint);
 }
 
 /** An uninstalled app's colour goes with its icon: a later app under the id gets its own. It still counts as recently used. */
@@ -521,21 +516,25 @@ export async function ensureIconFile(id: string, hints: WebappIconHints, hooks: 
   return typeof queued === "string" ? queued : queued.drawing;
 }
 
+/** Ids whose picture is being drawn right now: its colour is settled, as a drawn icon's is. */
+const drawingIds = new Set<string>();
+export const isIconBeingDrawn = (id: string): boolean => drawingIds.has(id);
+
 /** Joins the queue before it returns, with the app's colour settled in the same step. */
 function drawIconFile(id: string, target: string, hints: WebappIconHints, hooks: IconFileHooks): Promise<WebappIconOutcome> {
   const hint = currentIconColor(id, hints.color);
-  const draw = async (): Promise<WebappIconOutcome> => {
+  return withGenerationSlot(async () => {
     // The wait for the slot can be long (a queue of creates, each 5–15 s);
     // what was true before it may not be now. Both checks are one stat.
     if (await exists(target)) return "kept";
     if (!(await hooks.stillWanted())) return "skipped";
 
-    const color = currentIconColor(id, hint);
     let generatedPath: string | null = null;
     let placed = false;
     let fullSize: Buffer | null = null;
     try {
-      const result = await generateClawaiImage(buildIconPrompt({ ...hints, color }));
+      drawingIds.add(id);
+      const result = await generateClawaiImage(buildIconPrompt({ ...hints, color: currentIconColor(id, hint) }));
       generatedPath = result.path;
       const bytes = await fsp.readFile(/* turbopackIgnore: true */ generatedPath);
       if (!isPng(bytes)) {
@@ -554,16 +553,10 @@ function drawIconFile(id: string, target: string, hints: WebappIconHints, hooks:
       rememberFailure(id, err);
       return "skipped";
     } finally {
+      drawingIds.delete(id);
       // Whatever happened, the media-tree copy is not a chat picture and must
       // not linger where the transcript reader could serve it.
       if (generatedPath) await fsp.unlink(generatedPath).catch(() => {});
-    }
-
-    // The app was given another colour while this was drawn: what was just
-    // placed is taken back, and the app gets a picture on the colour it has.
-    if ((recordedIconColor(id) ?? color) !== color) {
-      await fsp.unlink(target).catch(() => {});
-      return draw();
     }
 
     // Outside the try on purpose: a favicon that could not be written is not a
@@ -586,8 +579,7 @@ function drawIconFile(id: string, target: string, hints: WebappIconHints, hooks:
     }
     if (hooks.onPlaced) await hooks.onPlaced();
     return "generated";
-  };
-  return withGenerationSlot(draw);
+  });
 }
 
 /**
