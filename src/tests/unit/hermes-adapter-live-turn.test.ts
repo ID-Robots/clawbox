@@ -202,7 +202,7 @@ describe("stopping a turn", () => {
   });
 
   it("says that the box could not confirm a Stop, also one delivered late for a turn it names (TASK-4293)", async () => {
-    const { adapter } = makeAdapter(() => json({ stopped: 1, unconfirmed: 1 }));
+    const { adapter } = makeAdapter(() => json({ stopped: 0, unconfirmed: 1 }));
     await expect(adapter.abortTurn({ sessionKey: "desktop", turnId: "turn-abc_1" })).resolves.toBe("unconfirmed");
   });
 

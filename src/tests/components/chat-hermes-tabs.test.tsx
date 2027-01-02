@@ -164,6 +164,26 @@ describe("the + on the Hermes edition", () => {
     await screen.findByText("Earlier in this chat.");
   });
 
+  it("closing the tab whose answer is running stops it at once, however slow the next tab's history is (TASK-4293)", async () => {
+    await mountHermesChat(box);
+    const key = await openNewTab();
+    box.chatResponse = () => new Promise(() => {});
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "write four files" } });
+    fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter", shiftKey: false });
+    await waitFor(() => expect(box.chatPosts).toHaveLength(1));
+
+    box.historyDelayMs[DESKTOP] = 2_500;
+    fireEvent.click(screen.getByRole("button", { name: "Close tab" }));
+    await waitFor(() => expect(box.stops).toEqual([key]), { timeout: 1_000 });
+    await waitFor(() => expect(box.deletedKeys).toEqual([key]));
+    // The next tab opens as ever, and the closed one leaves nothing running behind.
+    await screen.findByText("Earlier in this chat.", undefined, { timeout: 5_000 });
+    expect(tabKeys()).toEqual([DESKTOP]);
+    expect(activeTabKey()).toBe(DESKTOP);
+    expect(screen.queryByTitle("Stop generating")).toBeNull();
+    expect(screen.queryByText("write four files")).toBeNull();
+  });
+
   it("names the strip and sizes its controls for a real finger", async () => {
     // The accessible name goes through the same table every other string in
     // this strip does, and both icon buttons clear the WCAG 2.5.8 floor: they

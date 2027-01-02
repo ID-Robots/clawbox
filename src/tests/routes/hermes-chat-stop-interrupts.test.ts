@@ -34,8 +34,8 @@ const hermes = vi.hoisted(() => {
     /** The turns still running, by live session id. */
     running: new Map<string, { socket: Socket; stored: string; text: string }>(),
     calls: [] as Rpc[],
-    /** The live session a prompt is running in. */
-    sidOf: (text: string) => [...box.running].find(([, turn]) => turn.text === text)?.[0],
+    /** The live session a prompt is running in; a spoken one goes under the box's note on the call. */
+    sidOf: (text: string) => [...box.running].find(([, turn]) => turn.text.endsWith(text))?.[0],
     interrupted: () => box.calls.filter((rpc) => rpc.method === "session.interrupt").map((rpc) => rpc.params.session_id),
     opened: () => box.calls.filter((rpc) => /^session\.(create|resume)$/.test(rpc.method)).map((rpc) => [rpc.method, rpc.params.session_id]),
     event(sid: string, type: string, payload: unknown) {
@@ -89,7 +89,7 @@ const hermes = vi.hoisted(() => {
           return this.say({ id, error: { code: 4007, message: "session not found" } });
         }
         made += 1;
-        this.stored = params.session_id ?? `20270102_10000${made}_abcdef`;
+        this.stored = params.session_id ?? `20270102_1000${String(made).padStart(2, "0")}_abcdef`;
         return ok({ session_id: `live${made}`, stored_session_id: this.stored, info: {} });
       }
       if (method === "prompt.submit") {
@@ -109,6 +109,11 @@ const hermes = vi.hoisted(() => {
   return { box, Socket };
 });
 
+const who = vi.hoisted(() => ({ person: null as { username: string; isOwner: boolean } | null }));
+vi.mock("@/lib/owner-session", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@/lib/owner-session")>();
+  return { ...real, personSession: async (request: Request) => who.person ?? real.personSession(request) };
+});
 vi.mock("ws", () => ({ WebSocket: hermes.Socket }));
 vi.mock("@/lib/hermes-dashboard-auth", () => ({
   dashboardWsTicket: async () => "a-ticket",
@@ -140,6 +145,7 @@ import fs from "fs";
 import { NextRequest } from "next/server";
 import * as chat from "@/app/setup-api/hermes/chat/route";
 import * as history from "@/app/setup-api/chat/history/route";
+import { hermesSessionFor } from "@/lib/chat-scope-server";
 import { capabilitiesFor, UNKNOWN_FACTS } from "@/lib/harness/capabilities";
 import { HermesAdapter } from "@/lib/harness/hermes-adapter";
 import { resetLiveTurns } from "@/lib/harness/hermes-live-turn";
@@ -165,11 +171,11 @@ function page() {
   let sent = 0;
   return {
     adapter,
-    /** Send `text` in the chat `key`; gives how the turn ended, and waits until Hermes runs it. */
-    async send(text: string, key = ONE) {
+    /** Send `text` in the chat `key`, or say it in a call there; gives how the turn ended, and waits until Hermes runs it. */
+    async send(text: string, key = ONE, callerSpeaks = false) {
       shown.key = key;
       const turn = { ended: "" };
-      adapter.sendTurn({ text, attachments: [], idempotencyKey: `${text.replace(/\W/g, "-")}-${sent += 1}` })
+      adapter.sendTurn({ text, attachments: [], idempotencyKey: `${text.replace(/\W/g, "-")}-${sent += 1}`, ...(callerSpeaks ? { callerSpeaks } : {}) })
         .then((reply) => { turn.ended = `said: ${reply.text}`; }, (err: { code?: string }) => { turn.ended = err.code ?? "failed"; });
       await vi.waitFor(() => expect(box.sidOf(text)).toBeDefined());
       return { turn, sid: box.sidOf(text)!, stored: box.running.get(box.sidOf(text)!)!.stored };
@@ -180,6 +186,7 @@ function page() {
 const notes = async (key = ONE) => (await readTranscript(50, key)).filter((row) => row.role === "system").map((row) => row.variant);
 
 beforeEach(() => {
+  who.person = null;
   box.endsOnInterrupt = true;
   box.calls.length = 0;
   box.running.clear();
@@ -208,6 +215,34 @@ describe("Stop on a Hermes box", () => {
     box.complete(other.sid, "complete", "The report.");
     await vi.waitFor(() => expect(other.turn.ended).toBe("said: The report."));
     expect(await notes(OTHER)).toEqual([]);
+  });
+
+  it.each([
+    ["before", "after"],
+    ["after", "before"],
+  ])("does not touch a voice call's turn in the same chat, begun %s the typed one", async (call) => {
+    const { adapter, send } = page();
+    const early = call === "before" ? await send("what is the weather", ONE, true) : null;
+    const typed = await send("four commands");
+    const spoken = early ?? await send("what is the weather", ONE, true);
+
+    await adapter.abortTurn();
+
+    expect(box.interrupted()).toEqual([typed.sid]);
+    await vi.waitFor(() => expect(typed.turn.ended).toBe("aborted"));
+    expect(spoken.turn.ended).toBe("");
+    box.complete(spoken.sid, "complete", "Sunny.");
+    await vi.waitFor(() => expect(spoken.turn.ended).toBe("said: Sunny."));
+  });
+
+  it("does not touch a voice call's turn when the turn it names is over", async () => {
+    const { send } = page();
+    const spoken = await send("what is the weather", ONE, true);
+    const res = await chat.DELETE(new NextRequest(`http://localhost/setup-api/hermes/chat?sessionKey=${ONE}&turnId=four-commands-1`, { method: "DELETE" }));
+    expect(await res.json()).toEqual({ stopped: 0 });
+    expect(box.interrupted()).toEqual([]);
+    box.complete(spoken.sid, "complete", "Sunny.");
+    await vi.waitFor(() => expect(spoken.turn.ended).toBe("said: Sunny."));
   });
 
   it("is reported as stopped only once Hermes ended the turn", async () => {
@@ -261,6 +296,27 @@ describe("Stop on a Hermes box", () => {
     expect(await notes()).toEqual(["error"]);
   });
 
+  it("is not reported as stopped when the chat was cleared meanwhile and the connection to Hermes is lost", async () => {
+    box.endsOnInterrupt = false;
+    const { adapter, send } = page();
+    const { turn, sid } = await send("four commands");
+
+    const stopping = adapter.abortTurn();
+    await vi.waitFor(() => expect(box.interrupted()).toEqual([sid]));
+    const clearing = history.DELETE(new NextRequest(`http://localhost/setup-api/chat/history?sessionKey=${ONE}`, { method: "DELETE" }));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const again = chat.DELETE(new NextRequest(`http://localhost/setup-api/hermes/chat?sessionKey=${ONE}`, { method: "DELETE" }));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    box.running.get(sid)!.socket.emit("close", 1006);
+
+    await expect(stopping).resolves.toBe("unconfirmed");
+    expect(await (await again).json()).toEqual({ stopped: 0, unconfirmed: 1 });
+    await vi.waitFor(() => expect(turn.ended).not.toBe(""));
+    expect(turn.ended).not.toBe("aborted");
+    await clearing;
+    expect(await readTranscript(50, ONE)).toEqual([]);
+  });
+
   it("keeps the session of a new chat whose first answer was stopped, also after a reload", async () => {
     const { adapter, send } = page();
     const first = await send("four commands");
@@ -283,6 +339,22 @@ describe("Stop on a Hermes box", () => {
     ]);
     box.complete(third.sid, "complete", "Done.");
     await vi.waitFor(() => expect(third.turn.ended).toBe("said: Done."));
+  });
+});
+
+describe("Stop by a signed-in user who is not the owner", () => {
+  it("keeps the session of their new chat whose first answer was stopped, and keeps it theirs", async () => {
+    who.person = { username: "alice", isOwner: false };
+    const { adapter, send } = page();
+    const first = await send("four commands", "desktop-user-alice");
+    await adapter.abortTurn();
+    await vi.waitFor(() => expect(first.turn.ended).toBe("aborted"));
+
+    const second = await send("what did I ask you to do", "desktop-user-alice");
+    expect(box.opened()).toEqual([["session.create", undefined], ["session.resume", first.stored]]);
+    box.complete(second.sid, "complete", "Four commands.");
+    await vi.waitFor(() => expect(second.turn.ended).toBe("said: Four commands."));
+    expect(hermesSessionFor({ username: "bob", isOwner: false }, first.stored)).toBe("");
   });
 });
 
@@ -316,6 +388,17 @@ describe("closing a chat on a Hermes box", () => {
     expect(other.turn.ended).toBe("");
     box.complete(other.sid, "complete", "The report.");
     await vi.waitFor(() => expect(other.turn.ended).toBe("said: The report."));
+  });
+
+  it("interrupts the answer and a voice call's turn in that chat alike", async () => {
+    const { adapter, send } = page();
+    const typed = await send("four commands", OTHER);
+    const spoken = await send("what is the weather", OTHER, true);
+
+    await adapter.deleteSession(OTHER, { running: true });
+
+    expect(box.interrupted().sort()).toEqual([typed.sid, spoken.sid].sort());
+    expect(box.running.size).toBe(0);
   });
 
   it("does not bring the closed chat back when Hermes ends its turn late", async () => {

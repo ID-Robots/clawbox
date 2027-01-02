@@ -1111,11 +1111,13 @@ async function runStreamedTurn(
     // Not for an abort: the customer pressed Stop, and a journal line per
     // cancelled turn is noise, not diagnosis.
     if (raw && !isAbort(err)) console.error("[hermes chat] dashboard stream failed", raw);
+    const detail = await turnFailureDetail(raw);
     if (live.cleared) {
-      send("stopped", {});
+      // Stopped only where Hermes said so, and nothing of it is written down.
+      if (isAbort(err)) send("stopped", {});
+      else send("error", { error: detail });
       return;
     }
-    const detail = await turnFailureDetail(raw);
     // ── Silence is not failure: ask the agent before saying so ─────────
     //
     // A quiet stream means this socket stopped hearing. It does NOT mean
@@ -1225,11 +1227,13 @@ function isAbort(err: unknown): boolean {
 /**
  * Write down a turn the owner stopped: whatever part of the answer had been
  * streamed to them, then a `stopped` marker the chat words in its own
- * language, with the Hermes session the turn ran on, which a reloaded page
- * resumes. Never throws — the request is already gone, and a transcript that
- * cannot be written must not turn a Stop into an unhandled rejection.
+ * language, with the Hermes session the turn ran on, which the next message
+ * resumes, a ClawBox user's too. Never throws — the request is already gone, and
+ * a transcript that cannot be written must not turn a Stop into an unhandled
+ * rejection.
  */
 async function recordStoppedTurn(sessionKey: string, partial: string, sessionId = ""): Promise<void> {
+  noteHermesSession(sessionId, sessionKey);
   try {
     const kept = partial.trim();
     if (kept) await appendTranscript({ role: "assistant", text: kept, timestamp: Date.now() }, sessionKey);
@@ -1347,9 +1351,10 @@ async function listenerSession(request: Request): Promise<LiveTurnListenerOption
 // confirmed it and the stopped turn has written down what was streamed and the
 // "Stopped." marker, within `STOP_SETTLE_TIMEOUT_MS`, so a caller that deletes
 // the conversation next cannot have that write land after it. `unconfirmed`
-// counts the turns Hermes did not confirm, which may still be working. Every
-// turn under the key is stopped; with `only=1` (Live activity, whose row shows
-// one turn) the named one.
+// counts the turns Hermes did not confirm, which may still be working. A Stop
+// that names a running turn stops that one alone: a voice call's under the same
+// key goes on. One that names none stops every turn under the key; with `only=1`
+// (Live activity, whose row shows one turn) never another than the named one.
 export async function DELETE(request: Request) {
   if (!isSameOriginRequest(request)) {
     return NextResponse.json({ error: "This can only be done from this ClawBox's own pages.", code: "cross_origin" }, { status: 403 });

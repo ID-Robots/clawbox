@@ -606,7 +606,8 @@ export class HermesAdapter implements HarnessAdapter {
     // Sent with the turn, so a Stop pressed before the route has registered it
     // is still matched to it. Only a value the route will accept is sent.
     const turnId = TURN_ID_RE.test(req.idempotencyKey) ? req.idempotencyKey : undefined;
-    this.inFlight.set(key, { controller, ...(turnId ? { turnId } : {}) });
+    // A voice call's turn runs beside the chat's own, and Stop is for the chat's.
+    if (!req.callerSpeaks || !this.inFlight.has(key)) this.inFlight.set(key, { controller, ...(turnId ? { turnId } : {}) });
     this.unsent.set(controller, key);
     const abortFromCaller = () => controller.abort();
     // A signal that is ALREADY aborted never fires its event again, so a Stop
@@ -916,9 +917,9 @@ export class HermesAdapter implements HarnessAdapter {
   }
 
   /**
-   * Ask the route to stop every turn running under `key`. Best effort and never
-   * rejects: Stop is a button, and a box that cannot be reached has nothing to
-   * stop that this page could act on. `role` is {@link roleQuery}'s. Answers
+   * Ask the route to stop the turn `turnId`, or every turn running under `key`.
+   * Best effort and never rejects: Stop is a button, and a box that cannot be
+   * reached has nothing to stop that this page could act on. `role` is {@link roleQuery}'s. Answers
    * whether the box took the Stop, took it without Hermes confirming that it
    * stopped, refused it, or was not there to be told.
    */

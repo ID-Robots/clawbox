@@ -189,6 +189,23 @@ describe.each([
     expect(screen.queryByTitle("chat.stop")).toBeNull();
   });
 
+  it("does not say Stopped when the box goes away after Stop was pressed, and ends the turn there once it is back (TASK-4293)", async () => {
+    box.slow = true;
+    await type("Write four files");
+    box.lostStops = 1;
+    await act(async () => { fireEvent.click(screen.getByTitle("chat.stop")); });
+    await boxGone();
+    expect(screen.getByText("chat.stopUnconfirmed")).toBeVisible();
+    expect(screen.queryByText("chat.stopped")).toBeNull();
+
+    box.up = true;
+    await advance(20_000);
+    expect(stops).toEqual([`turnId=${posts[0].turnId}&only=1`]);
+    expect(box.ran).toEqual([posts[0].turnId]);
+    expect(screen.queryByTitle("chat.stop")).toBeNull();
+    expect(screen.queryByText("chat.stopped")).toBeNull();
+  });
+
   it("tells the box of that Stop again when the connection drops under it", async () => {
     box.slow = true;
     await type("Tell me a story");

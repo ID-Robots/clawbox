@@ -1806,13 +1806,13 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
       body: JSON.stringify({ activity: { key: null } }),
       signal: AbortSignal.timeout(10_000),
     }).catch(() => { /* an older box, or offline: nothing changes here */ })
+    const startingWait = new AbortController()
     let result: TurnResult | null
     try {
       // A gateway that is still starting (every restart, a network switch's
       // included) refuses `chat.send` with its retryable startup refusal: wait
       // it out under "Starting up, one moment…" and send again, under the same
       // idempotency key, rather than show the owner that refusal.
-      const startingWait = new AbortController()
       startingWaitRef.current = startingWait
       const onEvent = (event: TurnEvent) => {
         // A run that has already ended — Stop, or a late frame after the final —
@@ -1865,7 +1865,8 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
         attachments,
         idempotencyKey,
       }, onEvent), {
-        signal: startingWait.signal,
+        // Hermes answers within this call: what ended a stopped turn there is its own to say (TASK-4293).
+        signal: transport.capabilities.hasLiveConnection ? startingWait.signal : undefined,
         onWaiting: () => { if (runIdRef.current === idempotencyKey) setStartingUp(true) },
       }).catch((err: unknown) => {
         // Stop during the wait: the turn was never taken, and must not be sent later.
@@ -1880,6 +1881,8 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
       // The connection went away under the send: it goes out again under the
       // SAME key once the page is back, and a key starts one turn.
       if (!attach && isConnectionDrop(err)) {
+        // Stopped meanwhile: the box is told first, and the message sent again ends with that Stop.
+        if (startingWait.signal.aborted) stoppedAwayRef.current.set(idempotencyKey, sessionKeyRef.current)
         pendingSendsRef.current.push({ text, attachments: [...attachments], idempotencyKey, sent: true })
         setHeldSends(n => n + 1)
         return

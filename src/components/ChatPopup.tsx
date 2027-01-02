@@ -5148,15 +5148,19 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
     if (sessionKeyRef.current === key) {
       // The neighbour on the left, else the one that slid into its place, else main.
       const next = remaining[idx - 1]?.key ?? remaining[idx]?.key ?? mainSessionKeyRef.current
-      void switchSession(next).then(dispose)
+      const switched = switchSession(next)
       // On its way out switchSession has just stashed this tab again, queued
       // turns and all; nothing would ever take that copy back out.
       tabStashRef.current.delete(key)
+      // It has let go of this tab by now; what it still waits for is the
+      // neighbour's history, and a Hermes answer is stopped without that.
+      if (caps.hasLiveConnection) void switched.then(dispose)
+      else void dispose()
     } else {
       void dispose()
     }
     setDroppedStashes(n => n + 1)
-  }, [tabs, switchSession, adapter, markTabsDirty, dropHeldSends, noteConversationModel, onTabGone, roleTabIdentity])
+  }, [tabs, switchSession, adapter, caps.hasLiveConnection, markTabsDirty, dropHeldSends, noteConversationModel, onTabGone, roleTabIdentity])
 
   // A new tab is named after the first thing the owner says in it, once —
   // and everywhere: the name goes to the box with the next sync, and a tab
@@ -6986,6 +6990,7 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
       // A new turn is the owner's answer to a restore choice left on screen.
       setRestoreState(prev => (prev && prev.key === keyAtSend ? null : prev))
     }
+    const startingWait = new AbortController()
     let result: TurnResult | null
     try {
       const onEvent = (event: TurnEvent) => {
@@ -7052,7 +7057,6 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
       // it out under "Starting up, one moment…" and send again, under the same
       // idempotency key, rather than show the owner that refusal.
       const startingUp = failureWordsRef.current.t('chat.startingUp')
-      const startingWait = new AbortController()
       startingWaitsRef.current.set(keyAtSend, startingWait)
       // A trial ClawBox's claim may still be setting up ClawBox AI (TASK-3377):
       // hold the message under "Getting ClawBox AI ready…" and send it once,
@@ -7091,7 +7095,8 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
           // device's own reasoning effort with "medium".
           reasoning: hermesReasoningKnownRef.current ? hermesReasoningRef.current : '',
         }, onEvent), {
-          signal: startingWait.signal,
+          // Hermes answers within this call: what ended a stopped turn there is its own to say (TASK-4293).
+          signal: adapter.capabilities.hasLiveConnection ? startingWait.signal : undefined,
           onWaiting: () => { if (runIdRef.current === idempotencyKey) setTurnStatus(startingUp) },
         }).then((sent) => {
           setTurnStatus(prev => (prev === startingUp ? null : prev))
@@ -7107,6 +7112,8 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
       // or not; either way it goes out again under the SAME key once the chat
       // is back, and a key starts one turn. Nothing failed, so nothing is said.
       if (!attach && isConnectionDrop(err)) {
+        // Stopped meanwhile: the box is told first, and the message sent again ends with that Stop.
+        if (startingWait.signal.aborted) stoppedAwayRef.current.set(idempotencyKey, keyAtSend)
         pendingSendsRef.current.push({ text, attachments: sendAttachments, idempotencyKey, sessionKey: keyAtSend, role: roleAtSend, sent: true })
         setHeldSends(n => n + 1)
         return

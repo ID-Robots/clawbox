@@ -52,6 +52,8 @@ interface LiveTurnState {
   controller: AbortController;
   /** See {@link LiveTurn.cleared}. */
   cleared: boolean;
+  /** See {@link LiveTurn.callerSpeaks}. */
+  readonly callerSpeaks: boolean;
   readonly frames: LiveTurnFrame[];
   readonly listeners: Set<Listener>;
   ended: boolean;
@@ -232,7 +234,7 @@ function attach(state: LiveTurnState, listener: Listener): () => void {
  *
  * More than one turn can run under the same key — a second message sent while
  * the first is still answering — and each keeps its own log. A re-attaching
- * page is handed the newest; a Stop ends them all.
+ * page is handed the newest; for a Stop see {@link stopLiveTurns}.
  *
  * `turnId` is the id the page sent the turn with. A Stop that named it before
  * the turn got here (see {@link EARLY_STOP_RETENTION_MS}) aborts it at once.
@@ -248,6 +250,7 @@ export function beginLiveTurn(sessionKey: string, opts: { turnId?: string; now?:
     startedAt: opts.now ?? Date.now(),
     controller: new AbortController(),
     cleared: false,
+    callerSpeaks: opts.callerSpeaks === true,
     frames: [],
     listeners: new Set(),
     ended: false,
@@ -261,7 +264,7 @@ export function beginLiveTurn(sessionKey: string, opts: { turnId?: string; now?:
   return {
     id: state.id,
     startedAt: state.startedAt,
-    callerSpeaks: opts.callerSpeaks === true,
+    callerSpeaks: state.callerSpeaks,
     get signal() {
       return state.controller.signal;
     },
@@ -454,21 +457,24 @@ export function holdEarlyStop(sessionKey: string, turnId: string, now: number = 
 /**
  * The owner's Stop: abort every running turn under `sessionKey` and wait —
  * boundedly — for each to finish writing its own ending down. Returns how many
- * were told, and how many of them Hermes did not confirm: still running, or
- * ended in an error, the connection to Hermes lost.
+ * stopped, and how many Hermes did not confirm: still running, or ended in an
+ * error, the connection to Hermes lost.
  *
- * `turnId` names the turn the page that pressed Stop had sent. When no turn by
- * that id has reached the registry yet, the Stop is held for it instead of
- * being lost (see {@link EARLY_STOP_RETENTION_MS}). With `onlyNamed` that turn
- * alone is stopped: the caller may end no other turn under this key.
+ * `turnId` names the turn the page that pressed Stop had sent; while it runs,
+ * it alone is stopped. When no turn by that id has reached the registry yet,
+ * the Stop is held for it instead of being lost (see
+ * {@link EARLY_STOP_RETENTION_MS}), and what else runs under the key is
+ * stopped, a voice call's turn excepted. With `onlyNamed` the caller may end no
+ * other turn under this key.
  */
 export async function stopLiveTurns(
   sessionKey: string,
   opts: { turnId?: string; onlyNamed?: boolean; clearing?: boolean; waitMs?: number; now?: number } = {},
 ): Promise<{ stopped: number; unconfirmed: number }> {
-  const turns = registry().get(sessionKey) ?? [];
+  const turns = (registry().get(sessionKey) ?? []).filter((turn) => !turn.ended);
   if (opts.turnId) holdEarlyStop(sessionKey, opts.turnId, opts.now);
-  const running = turns.filter((turn) => !turn.ended && (!opts.onlyNamed || turn.id === opts.turnId));
+  const named = turns.filter((turn) => turn.id === opts.turnId);
+  const running = named.length || opts.onlyNamed ? named : turns.filter((turn) => !opts.turnId || !turn.callerSpeaks);
   if (!running.length) return { stopped: 0, unconfirmed: 0 };
   const waitMs = opts.waitMs ?? STOP_SETTLE_TIMEOUT_MS;
   for (const turn of running) {
@@ -483,7 +489,8 @@ export async function stopLiveTurns(
     }),
   ]);
   if (timer) clearTimeout(timer);
-  return { stopped: running.length, unconfirmed: running.filter((turn) => !turn.ended || turn.frames.at(-1)?.event === "error").length };
+  const unconfirmed = running.filter((turn) => !turn.ended || turn.frames.at(-1)?.event === "error").length;
+  return { stopped: running.length - unconfirmed, unconfirmed };
 }
 
 /** The response headers every streamed turn is sent with. */

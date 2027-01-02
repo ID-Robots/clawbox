@@ -4,6 +4,7 @@ import { fireEvent, render, screen, waitFor } from "@/tests/helpers/test-utils";
 import ChatApp from "@/components/ChatApp";
 import ChatPopup from "@/components/ChatPopup";
 import { resetHarnessCache } from "@/lib/client-harness";
+import { translations } from "@/lib/translations";
 
 // A jsdom mount of `ChatPopup` — the fake gateway handshake, the model seed,
 // the transcript — costs seconds under a full parallel run, and a case does it
@@ -311,7 +312,7 @@ describe("Stop on a Hermes box", () => {
     ["the desktop chat", ChatPopup],
     ["the full-page chat", ChatApp],
   ])("says the assistant may still be working when the box could not confirm, and can be stopped again, in %s (TASK-4293)", async (_name, Chat) => {
-    stopAnswers = [{ stopped: 1, unconfirmed: 1 }];
+    stopAnswers = [{ stopped: 0, unconfirmed: 1 }];
     const textarea = await mount(Chat);
     await send(textarea, "Write four files");
     await push(frame("delta", { text: REPLY }));
@@ -324,6 +325,25 @@ describe("Stop on a Hermes box", () => {
     await boxStopped();
     expect(await screen.findByText("chat.stopped")).toBeTruthy();
     expect(screen.queryByTitle("chat.stop")).toBeNull();
+  });
+
+  it.each([
+    ["the desktop chat", ChatPopup],
+    ["the full-page chat", ChatApp],
+  ])("offers no second Stop when the box lost its connection to Hermes, in %s (TASK-4293)", async (_name, Chat) => {
+    stopAnswers = [{ stopped: 0, unconfirmed: 1 }];
+    const textarea = await mount(Chat);
+    await send(textarea, "Write four files");
+    await push(frame("delta", { text: REPLY }));
+    fireEvent.click(screen.getByTitle("chat.stop"));
+    await push(frame("error", { error: "dashboard socket closed (1006)" }));
+    await push(null);
+
+    expect(await screen.findByText("chat.stopUnconfirmed")).toBeTruthy();
+    expect(screen.queryByText("chat.stopped")).toBeNull();
+    // The turn is no longer this chat's to stop, so the line must not send the owner to a button that is gone.
+    await waitFor(() => expect(screen.queryByTitle("chat.stop")).toBeNull());
+    expect(translations.en["chat.stopUnconfirmed"]).toMatch(/may still be working\.$/);
   });
 
   it("asks for the reply again when the stream ends without finishing and no Stop was pressed", async () => {
