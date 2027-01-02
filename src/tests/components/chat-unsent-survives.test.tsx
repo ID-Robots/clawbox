@@ -170,11 +170,13 @@ async function show(key: string) {
 const kept = () => Object.keys(window.localStorage).filter((key) => key.includes(":unsent:"));
 /** As if the last page had taken the message for sending this long ago. */
 function takenAgo(ms: number) {
-  for (const key of kept()) {
-    const record = JSON.parse(window.localStorage.getItem(key)!) as { queue: Array<{ sent?: number }> };
-    for (const item of record.queue) if (item.sent) item.sent = Date.now() - ms;
-    window.localStorage.setItem(key, JSON.stringify(record));
+  for (const key of kept().filter((entry) => entry.endsWith("/claim"))) {
+    window.localStorage.setItem(key, JSON.stringify({ ...JSON.parse(window.localStorage.getItem(key)!), sent: Date.now() - ms }));
   }
+}
+/** As if an earlier page had left these waiting in `chat`. */
+function leave(chat: string, ...items: Array<{ id: string; text: string; asked?: boolean }>) {
+  items.forEach((item, at) => window.localStorage.setItem(`clawbox-chat-tabs:unsent:${chat}/${item.id}`, JSON.stringify({ ...item, at })));
 }
 
 beforeEach(() => {
@@ -260,7 +262,7 @@ describe("what was not sent yet survives a reload (TASK-4296)", () => {
     await answer(MAIN, "Here is the week.");
     expect(waiting()).toEqual([]);
 
-    expect(kept().some((key) => key.endsWith(tab))).toBe(true);
+    expect(kept().some((key) => key.includes(tab))).toBe(true);
     await show(tab);
     expect(box().value).toBe("tab draft");
     fireEvent.click(screen.getByTestId("chat-tab-close"));
@@ -336,6 +338,134 @@ describe("what was not sent yet survives a reload (TASK-4296)", () => {
     await settle(400);
     expect(sentTexts()).toEqual(["plan my week", "first"]);
     expect(waiting()).toEqual([]);
+  });
+
+  /**
+   * Two open pages, and the first write of a claim on "first" held back: the
+   * page that made it goes on, and everyone else sees it only after `publish`.
+   */
+  async function heldClaim(...queue: string[]) {
+    await open();
+    await say("plan my week");
+    for (const text of queue) await say(text);
+    await reload();
+    const second = render(<ChatPopup isOpen onClose={() => {}} />);
+    await waitFor(() => expect(waiting()).toEqual([...queue, ...queue]));
+    await settle(80);
+    const set = Storage.prototype.setItem;
+    let late: (() => void) | undefined;
+    const setting = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key: string, value: string) {
+      if (!late && key.includes(":unsent:") && value.includes('"sent":')) late = () => set.call(this, key, value);
+      else set.call(this, key, value);
+    });
+    await answer(MAIN, "Here is the week.");
+    return {
+      there: within(second.container),
+      publish: () => { setting.mockRestore(); expect(late).toBeDefined(); late!(); },
+    };
+  }
+
+  it.each([["while the other is taking it too", 80], ["after the other has sent it", 320]])("sends it once when one page's claim is seen late, %s", async (_, ms) => {
+    const { publish } = await heldClaim("first");
+    await settle(ms);
+    publish();
+    await settle(1_000);
+    expect(sentTexts()).toEqual(["plan my week", "first"]);
+    await answer(MAIN, "First done.");
+    await settle(600);
+    expect(sentTexts()).toEqual(["plan my week", "first"]);
+    await reload();
+    expect(waiting()).toEqual([]);
+    expect(box().value).toBe("");
+  });
+
+  it("a claim seen late undoes nothing the other page did: a new draft, a new message, one called off", async () => {
+    const { there, publish } = await heldClaim("first", "called off");
+    const composer = there.getByRole("textbox");
+    fireEvent.click(there.getAllByTestId("chat-queued-send").at(-1)!.querySelector("button:last-of-type")!);
+    fireEvent.change(composer, { target: { value: "new one" } });
+    fireEvent.keyDown(composer, { key: "Enter" });
+    fireEvent.change(composer, { target: { value: "newer draft" } });
+    await settle();
+    publish();
+    await settle(800);
+    expect(sentTexts()).toEqual(["plan my week", "first"]);
+    await reload();
+    expect(box().value).toBe("newer draft");
+    expect(waiting()).toEqual(["new one"]);
+    await answer(MAIN, "First done.");
+    await waitFor(() => expect(sentTexts()).toEqual(["plan my week", "first", "new one"]));
+    await answer(MAIN, "New one done.");
+    await settle(400);
+    expect(sentTexts()).not.toContain("called off");
+    expect(sentTexts()).toHaveLength(3);
+  });
+
+  it("a page paused between its check and its send: the same id goes out again, and nothing else is lost or brought back", async () => {
+    await open();
+    await say("plan my week");
+    await say("first");
+    await say("called off");
+    await reload();
+    const there = within(render(<ChatPopup isOpen onClose={() => {}} />).container);
+    await waitFor(() => expect(waiting()).toHaveLength(4));
+    await settle(80);
+    // The first page stops with its claim not written, and its timer not run. The box gives the other no answer.
+    deaf = true;
+    const set = Storage.prototype.setItem;
+    const later = window.setTimeout.bind(window);
+    let claim: (() => void) | undefined;
+    let goOn: (() => void) | undefined;
+    const setting = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key: string, value: string) {
+      if (!claim && key.endsWith("/claim")) claim = () => set.call(this, key, value);
+      else set.call(this, key, value);
+    });
+    const timing = vi.spyOn(window, "setTimeout").mockImplementation(((fn: () => void, delay?: number) => {
+      if (claim && !goOn && delay && delay > 100 && delay <= 200) { goOn = fn; return 0; }
+      return later(fn, delay);
+    }) as typeof window.setTimeout);
+    await answer(MAIN, "Here is the week.");
+    timing.mockRestore();
+    setting.mockRestore();
+    await settle(400);
+    expect(sentTexts()).toEqual(["plan my week", "first"]);
+    const composer = there.getByRole("textbox");
+    fireEvent.click(there.getByTestId("chat-queued-send").querySelector("button:last-of-type")!);
+    fireEvent.change(composer, { target: { value: "new one" } });
+    fireEvent.keyDown(composer, { key: "Enter" });
+    fireEvent.change(composer, { target: { value: "newer draft" } });
+    await settle();
+
+    claim!();
+    await act(async () => goOn!());
+    await settle(400);
+    // The box runs one turn per id.
+    expect(new Set(turns.slice(1).map(({ text, id }) => `${text} ${id}`)).size).toBe(1);
+    expect(turns[1].text).toBe("first");
+    histories[MAIN].push({ role: "user", content: [{ type: "text", text: "first" }], timestamp: Date.now(), idempotencyKey: `${turns[1].id}:user` });
+    running[MAIN] = turns[1].id;
+    await reload();
+    expect(box().value).toBe("newer draft");
+    expect(waiting()).toEqual(["new one"]);
+    await answer(MAIN, "First done.");
+    await waitFor(() => expect(sentTexts().at(-1)).toBe("new one"), { timeout: 9_000 });
+    expect(sentTexts()).not.toContain("called off");
+  });
+
+  it("sending from one page leaves the newer draft of the other", async () => {
+    await open();
+    write("older");
+    await settle();
+    const there = within(render(<ChatPopup isOpen onClose={() => {}} />).container);
+    await settle(80);
+    const [first] = screen.getAllByRole("textbox");
+    fireEvent.change(there.getByRole("textbox"), { target: { value: "newer draft" } });
+    await settle();
+    fireEvent.keyDown(first, { key: "Enter" });
+    await settle(80);
+    expect(sentTexts()).toEqual(["older"]);
+    await reload();
+    expect(box().value).toBe("newer draft");
   });
 
   it("does not bring back what was called off, or sent, in the chat's own window", async () => {
@@ -452,7 +582,7 @@ describe("what was not sent yet survives a reload (TASK-4296)", () => {
     localTokens = 100_000;
     histories[MAIN].push(assistant("A very long story."));
     running[MAIN] = "from-before";
-    window.localStorage.setItem(`clawbox-chat-tabs:unsent:${MAIN}`, JSON.stringify({ draft: "", files: [], queue: [{ id: "waits", text: "what is 17 × 23", asked: true }] }));
+    leave(MAIN, { id: "waits", text: "what is 17 × 23", asked: true });
     const held = async () => {
       await open();
       await screen.findByTestId("chat-local-ai-long-chat");
@@ -471,7 +601,8 @@ describe("what was not sent yet survives a reload (TASK-4296)", () => {
     sockets = [];
     resetHarnessCache();
     running[MAIN] = "another";
-    window.localStorage.setItem(`clawbox-chat-tabs:unsent:${MAIN}`, JSON.stringify({ draft: "", files: [], queue: [{ id: "waits", text: "what is 17 × 23", asked: true }] }));
+    window.localStorage.clear();
+    leave(MAIN, { id: "waits", text: "what is 17 × 23", asked: true });
     await held();
     fireEvent.click(screen.getByTestId("chat-local-ai-long-chat-new"));
     await waitFor(() => expect(sentTexts()).toEqual(["what is 17 × 23"]));
@@ -509,7 +640,7 @@ describe("a waiting message of a chat in the background (TASK-4296)", () => {
     await screen.findByText("Second done.");
     await settle();
     expect(sentTexts()).toHaveLength(3);
-    expect(kept().filter((key) => key.endsWith(MAIN))).toEqual([]);
+    expect(kept().filter((key) => key.includes(MAIN))).toEqual([]);
   });
 
   it("goes out after a reload too, from a chat nobody opened again", async () => {
@@ -568,7 +699,8 @@ describe("a waiting message of a chat in the background (TASK-4296)", () => {
     const tab = await newTab();
     await show(MAIN);
     running[tab] = "in-its-window";
-    window.localStorage.setItem(`clawbox-chat-tabs:unsent:${tab}`, JSON.stringify({ draft: "", files: [], queue: [{ id: "one", text: "one", sent: Date.now(), by: "gone" }, { id: "two", text: "two", asked: true }] }));
+    leave(tab, { id: "one", text: "one" }, { id: "two", text: "two", asked: true });
+    window.localStorage.setItem(`clawbox-chat-tabs:unsent:${tab}/one/claim`, JSON.stringify({ sent: Date.now(), by: "gone" }));
     await answer(tab, "Answered.");
     await settle(1_500);
     expect(turns).toEqual([]);
@@ -613,7 +745,7 @@ describe("a waiting message of a chat in the background (TASK-4296)", () => {
       const body = await res.json() as object;
       return { ok: true, json: async () => ({ ...body, ...(box.live ? { liveTurn: true } : {}) }) };
     }));
-    window.localStorage.setItem("clawbox-chat-tabs:unsent:desktop", JSON.stringify({ draft: "", files: [], queue: [{ id: "waits", text: "first", asked: true }] }));
+    leave("desktop", { id: "waits", text: "first", asked: true });
     return box;
   }
 
