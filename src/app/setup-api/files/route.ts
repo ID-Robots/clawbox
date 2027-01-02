@@ -10,12 +10,12 @@ import { DISK_FREE_RESERVE_BYTES } from "@/lib/disk-reserve";
 import { filesBrowseRoot } from "@/lib/file-guard";
 import { openInMemberView, unlinkInMemberView, type FilesFence } from "@/lib/files-scope";
 import { filesFenceFor } from "@/lib/files-scope-server";
-import { MAX_MOVE_ITEMS, moveEntries, type MoveConflictPolicy, type MoveResult } from "@/lib/files-move";
+import { MAX_MOVE_ITEMS, moveEntries, nameTaken, type MoveConflictPolicy, type MoveResult } from "@/lib/files-move";
 import { summarizeSelectionForZip, zipSelectionStream } from "@/lib/zip-stream";
 import { issueZipTicket, redeemZipTicket, uniqueArchiveNames } from "@/lib/zip-tickets";
 import { contentDisposition } from "@/lib/content-disposition";
 import { guardedMove, memberHomeChanged, type GuardedMove, noteLanded, uploadWritingUnder, userUploadGuard, type UploadBound, type UploadGuard } from "@/lib/user-upload-guard";
-import { isUploadTempName, uploadTempPath } from "@/lib/upload-temp";
+import { isUploadTempName, UploadClash, uploadTempPath, type UploadPlacing } from "@/lib/upload-temp";
 import { isSameOriginRequest } from "@/lib/same-origin";
 
 function formatBytes(bytes: number): string {
@@ -133,7 +133,19 @@ function boundRefusal(guard: UploadGuard, bound: UploadBound): UploadRefused {
 
 function refusal(err: unknown): { status: number; body: { error: string; code: string } & Record<string, unknown> } {
   if (err instanceof UploadRefused) return { status: err.status, body: { error: err.message, code: err.code, ...err.extra } };
+  if (err instanceof UploadClash) return { status: 409, body: { error: err.message, code: err.code } };
   return { status: 500, body: { error: `Upload failed: ${err instanceof Error ? err.message : String(err)}`, code: "upload_failed" } };
+}
+
+/**
+ * `?conflict=` on either upload, the move's own word (TASK-4061): `rename`
+ * keeps both, anything else refuses a taken name 409 `conflict` with nothing
+ * written. A caller that does not send it replaces the file, as ever.
+ */
+function uploadPlacing(req: NextRequest, fence: FilesFence, dir: string): UploadPlacing | undefined {
+  const asked = req.nextUrl.searchParams.get("conflict");
+  if (asked === null) return undefined;
+  return { conflict: asked === "rename" ? "rename" : "fail", allows: (name) => fence.resolve(path.join(dir, name)) !== null };
 }
 
 /**
@@ -493,7 +505,7 @@ export async function GET(req: NextRequest) {
 }
 
 // POST /setup-api/files?dir=relative/path
-// Body: multipart (file upload) OR JSON { action: "mkdir", name: "..." }
+// Body: multipart (file upload; `&conflict=`, see uploadPlacing) OR JSON { action: "mkdir", name: "..." }
 export async function POST(req: NextRequest) {
   if (!isSameOriginRequest(req)) {
     return NextResponse.json({ error: "This can only be done from this ClawBox's own pages.", code: "cross_origin" }, { status: 403 });
@@ -535,6 +547,7 @@ export async function POST(req: NextRequest) {
     // everyone, and for a user other than the owner their upload limit and —
     // into their own home — their quota. A body that declares more than the
     // limit or the quota is refused before a byte of it is read.
+    const placing = uploadPlacing(req, fence, dir);
     const guard = await userUploadGuard({ limitedUser, fence, destPath: abs, disk: uploadBudget(abs) });
     const declared = parseInt(req.headers.get("content-length") ?? "0", 10);
     // The quota waits for the part's name (a file it replaces gives its room back).
@@ -644,6 +657,12 @@ export async function POST(req: NextRequest) {
             fail(new UploadRefused("Invalid destination", 400, "invalid_destination"));
             return;
           }
+          // Said before the bytes are taken in; the commit asks again.
+          if (placing?.conflict === "fail" && nameTaken(destPath)) {
+            fileStream.resume();
+            fail(new UploadClash(path.basename(destPath)));
+            return;
+          }
           fileName = partName;
           absPath = destPath;
           // A file of that name gives its room back to the quota, which is
@@ -719,8 +738,13 @@ export async function POST(req: NextRequest) {
       // still has room for it net of the file the rename really replaces. A
       // refusal there leaves `written` as it is, for the cleanup below.
       if (staged) {
-        if (!(await guard.commit(staged.temp, staged.dest))) throw boundRefusal(guard, "quota");
+        const landed = await guard.commit(staged.temp, staged.dest, placing);
+        if (!landed) throw boundRefusal(guard, "quota");
         written.length = 0;
+        if (placing) {
+          result.name = path.basename(landed);
+          result.path = path.join(path.dirname(staged.dest), result.name);
+        }
       } else {
         // No file part: nothing landed.
         guard.finish(null);
@@ -786,7 +810,7 @@ function resolveAction(fence: FilesFence, filePath: unknown): NextResponse {
   return NextResponse.json({ absPath: resolved, relPath: fence.scope.kind === "owner" ? path.relative(fence.scope.base, resolved) : fence.relOf(resolved) });
 }
 
-// PUT /setup-api/files?dir=relative/path&name=filename
+// PUT /setup-api/files?dir=relative/path&name=filename  (`&conflict=`, see uploadPlacing)
 // Body: raw binary file (application/octet-stream)
 // Streams directly to disk — handles large files without buffering
 export async function PUT(req: NextRequest) {
@@ -807,6 +831,12 @@ export async function PUT(req: NextRequest) {
 
   const destPath = fence.resolve(path.join(dir, name));
   if (!destPath) return NextResponse.json({ error: "Invalid destination" }, { status: 400 });
+  const placing = uploadPlacing(req, fence, dir);
+  // Said before the bytes are taken in; the commit asks again.
+  if (placing?.conflict === "fail" && nameTaken(destPath)) {
+    const { status, body } = refusal(new UploadClash(path.basename(destPath)));
+    return NextResponse.json(body, { status });
+  }
 
   if (!fs.existsSync(/* turbopackIgnore: true */ abs)) fs.mkdirSync(abs, { recursive: true });
 
@@ -847,6 +877,7 @@ export async function PUT(req: NextRequest) {
   // The temporary file this upload created, by the path it is taken back at;
   // null once it has been renamed into place, or when nothing was created.
   let created = null as string | null;
+  let landedName = name;
   try {
     const nodeReadable = Readable.fromWeb(bounded.stream as unknown as import("stream/web").ReadableStream);
     let ws: fs.WriteStream;
@@ -866,8 +897,10 @@ export async function PUT(req: NextRequest) {
     // The whole body was accepted: only now does it replace the destination —
     // into a limited home under the home's lock, and only if the home still
     // has room for it net of the file the rename really replaces.
-    if (!(await guard.commit(created ?? temp, destPath))) throw boundRefusal(guard, "quota");
+    const landed = await guard.commit(created ?? temp, destPath, placing);
+    if (!landed) throw boundRefusal(guard, "quota");
     created = null;
+    if (placing) landedName = path.basename(landed);
   } catch (err) {
     // The temporary file comes off the disk either way and the destination
     // is untouched; only the STATUS differs, and it is decided by the meter's
@@ -882,5 +915,5 @@ export async function PUT(req: NextRequest) {
     // Nothing landed unless the commit said so (it finished the upload then).
     guard.finish(null);
   }
-  return NextResponse.json({ ok: true, name });
+  return NextResponse.json({ ok: true, name: landedName });
 }

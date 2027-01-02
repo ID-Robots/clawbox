@@ -21,7 +21,7 @@ import fs from "fs";
 import path from "@/lib/runtime-path";
 import { MEMBER_HOME_ENTRY, type FilesFence } from "@/lib/files-scope";
 import { insideHome, isGoneError, measureHomeUsage, noteHomeChange, openQuotaWrite, unmeasuredQuotaWrite, withHomeLock, type QuotaWrite } from "@/lib/home-usage";
-import { commitUploadTemp } from "@/lib/upload-temp";
+import { commitUploadTemp, type UploadPlacing } from "@/lib/upload-temp";
 import { quotaExceededMessage, quotaUnmeasuredMessage, uploadTooLargeMessage } from "@/lib/user-limits";
 import { homeQuotaBytes, readUserLimits, uploadLimitBytes } from "@/lib/user-limits-server";
 
@@ -73,12 +73,13 @@ export interface UploadGuard {
    * Into a limited home this happens under the home's lock, and only when the
    * home still has room for it NOW — net of the file the rename really
    * replaces, read right before it — and the figure moves before the lock is
-   * let go. False when the quota refused it at this last check: nothing was
+   * let go. Answers the path it landed at — with `placing` perhaps under a
+   * numbered name. Null when the quota refused it at this last check: nothing was
    * renamed, the old file is untouched, and the caller removes the temporary
    * file, answers `refusalFor("quota")` and calls `finish(null)`. A rename
    * that fails throws, as `commitUploadTemp` does.
    */
-  commit(tempReal: string, destPath: string): Promise<boolean>;
+  commit(tempReal: string, destPath: string, placing?: UploadPlacing): Promise<string | null>;
   /**
    * The upload ended: `landedBytes` is the size of the file it wrote, or null
    * when it failed (the file it would have replaced is untouched then).
@@ -216,15 +217,15 @@ export async function userUploadGuard(opts: {
       return null;
     },
     refusalFor,
-    async commit(tempReal: string, destPath: string) {
+    async commit(tempReal: string, destPath: string, placing?: UploadPlacing) {
       // Only a write into the limited user's own home is the quota's: the
       // check, the rename and the figure's move are one step under its lock.
       const home = quota && quotaHome && insideHome(quotaHome, destPath) ? quotaHome : null;
-      const land = (admit?: (sizes: { landedBytes: number; replacedBytes: number }) => boolean): boolean => {
-        const committed = commitUploadTemp(tempReal, destPath, admit);
-        if (!committed) return false;
+      const land = async (admit?: (sizes: { landedBytes: number; replacedBytes: number }) => boolean): Promise<string | null> => {
+        const committed = await commitUploadTemp(tempReal, destPath, admit, placing);
+        if (!committed) return null;
         finish(committed.landedBytes, committed.replacedBytes);
-        return true;
+        return committed.target;
       };
       if (!home || !quota) return land();
       const write = quota;
@@ -232,7 +233,7 @@ export async function userUploadGuard(opts: {
         // A figure a delete or a move left stale is measured again first, so
         // the check below is against what the home really holds.
         await write.settle();
-        // Nothing awaited from here: the check, the rename and the figure's move.
+        // The check, the landing and the figure's move, all before the lock is let go.
         return land(({ landedBytes, replacedBytes }) => write.admits(landedBytes, replacedBytes));
       });
     },

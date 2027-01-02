@@ -4557,7 +4557,8 @@ function ChromeDesktopInner() {
   const uploadFileWithProgress = useCallback((file: File, dir: string, onProgress: (pct: number) => void): Promise<{ ok: boolean; error?: string }> => {
     return new Promise((resolve) => {
       const xhr = new XMLHttpRequest();
-      xhr.open("PUT", `/setup-api/files?dir=${encodeURIComponent(dir)}&name=${encodeURIComponent(file.name)}`);
+      // A name Downloads already holds keeps both, as a browser's own downloads do: this drop asks nothing (TASK-4061).
+      xhr.open("PUT", `/setup-api/files?dir=${encodeURIComponent(dir)}&name=${encodeURIComponent(file.name)}&conflict=rename`);
       xhr.setRequestHeader("Content-Type", "application/octet-stream");
       xhr.upload.onprogress = (e) => {
         if (e.lengthComputable) onProgress(Math.round((e.loaded / e.total) * 100));

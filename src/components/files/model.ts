@@ -17,11 +17,13 @@ export type ViewerKind = "text" | "image" | "pdf" | "video" | "audio" | "toobig"
 export type ViewMode = "grid" | "list";
 export type T = (key: string, params?: Record<string, string | number>) => string;
 
-/** A move the destination refused over names it already holds, waiting on "keep both" or "skip". */
+/** A move, or an upload, the destination refused over names it already holds, waiting on "keep both" or "skip". */
 export interface MoveConflict {
   paths: string[];
   dest: string;
   conflicts: { path: string; name: string }[];
+  /** An upload's: the files that wait. The others of the batch are already there. */
+  files?: File[];
 }
 export function isMoveConflictItem(v: unknown): v is { path: string; name: string } {
   return !!v && typeof v === "object"
