@@ -88,7 +88,7 @@ import {
   isSessionExpiredResponse,
 } from '@/lib/session-expiry'
 import { describeChatSwap, reportAnthropicChatFailure, TurnLedger } from '@/lib/anthropic-chat-swap'
-import { modelFallbackNotice, ModelFallbackWatch, openProvidersSettings, reportModelFallback, type ModelFallbackSignal } from '@/lib/model-fallback-chat'
+import { modelFallbackNotice, ModelFallbackWatch, openProvidersSettings, reportModelFallback, signInToClawaiAgain, type ModelFallbackSignal } from '@/lib/model-fallback-chat'
 import { RunFailureLedger, withFailureNote } from '@/lib/chat-run-failure'
 import { NEW_APP_EVENT, CHAT_MESSAGE_EVENT, FIX_ERROR_EVENT, OPEN_CHAT_EVENT, CHAT_ATTACH_EVENT, VOICE_SETTINGS_CHANGED_EVENT, buildFixErrorPrompt, dispatchOpenChat, dispatchOpenSettingsSection, onProvidersChanged, type ChatAttachDetail, type ChatMessageDetail, type FixErrorContext, type OpenChatDetail } from '@/lib/ui-events'
 import { speechTextFor } from '@/lib/speech-text'
@@ -8031,6 +8031,7 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
     if (onOpenSettingsSection) openFromChat(() => onOpenSettingsSection('ai'))
     else openProvidersSettings()
   }, [onOpenSettingsSection, openFromChat])
+  const signInClawaiFromNotice = useCallback(() => openFromChat(signInToClawaiAgain), [openFromChat])
   // Through a ref: `switchChatModel` changes with the header's state, and a
   // new callback would draw every row of the transcript again.
   const switchChatModelRef = useRef(switchChatModel)
@@ -9407,6 +9408,7 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
               cloudSpoken={hasAudio ? cloudSpoken : NO_AUDIO_NOTES}
               autoplayBlocked={hasAudio ? autoplayBlocked : NO_AUDIO_NOTES}
               onOpenProviders={openProvidersFromNotice}
+              onSignInClawai={signInClawaiFromNotice}
               onSwitchTo={switchFromNotice}
               terminal={terminal}
             />

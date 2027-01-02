@@ -375,3 +375,29 @@ describe("a trial ClawBox's welcome and model picker", () => {
     }
   });
 });
+
+it("on a phone the sign-in button takes the chat out of the way of the page it opens, on a desktop the chat stays (TASK-4319)", async () => {
+  for (const mobile of [true, false]) {
+    histories = { [MAIN]: [{ role: "assistant", content: [{ type: "text", text: SEED_TEXT }], timestamp: 500 }] };
+    sent.length = 0;
+    sockets.length = 0;
+    resetHarnessCache();
+    window.localStorage.clear();
+    Element.prototype.scrollIntoView = vi.fn();
+    vi.stubGlobal("WebSocket", FakeGatewayWs as unknown as typeof WebSocket);
+    _resetSessionUserForTest();
+    _resetTrialClawaiForTest();
+    installFetch();
+    const onClose = vi.fn();
+    const { unmount } = render(<ChatPopup isOpen mobile={mobile} onClose={onClose} />);
+    await waitFor(() => expect(socket()).not.toBeNull());
+    await screen.findByText(SEED_TEXT);
+    const { runId, sessionKey } = await sendPrompt();
+    await failWithoutSignIn(runId, sessionKey);
+    fireEvent.click(await screen.findByTestId("chat-notice-clawai-sign-in"));
+    expect(onClose).toHaveBeenCalledTimes(mobile ? 1 : 0);
+    delete (window as Window & { __clawboxPendingClawAiOffer?: boolean }).__clawboxPendingClawAiOffer;
+    unmount();
+    vi.unstubAllGlobals();
+  }
+});
