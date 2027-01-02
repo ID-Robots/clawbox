@@ -15,12 +15,15 @@
 // saying whose agent is calling. Installed and enabled by gateway-pre-start.sh
 // beside the other hook plugins, with the policy table copied in beside it.
 //
-// Every agent that is not a member of staff's — the owner's — gets "no
-// opinion" without anything else being looked at.
+// On a home box it holds each person's own agent, `clawbox-person-<name>`
+// (TASK-4317), to the wider list of the same table.
+//
+// Every agent that is neither — the owner's — gets "no opinion" without
+// anything else being looked at.
 
 import { fileURLToPath } from "node:url";
 import path from "node:path";
-import { staffDenyMessage, staffOfficeReadParams, staffToolCallDenyReason } from "./staff-guard.mjs";
+import { PERSON_PREFIX, staffDenyMessage, staffOfficeReadParams, staffToolCallDenyReason } from "./staff-guard.mjs";
 
 const PLUGIN_ID = "clawbox-staff-guard";
 
@@ -45,13 +48,13 @@ export function onBeforeToolCall(event, ctx) {
   try {
     reason = staffToolCallDenyReason(event, ctx, OPENCLAW_HOME ? { openclawHome: OPENCLAW_HOME } : {});
   } catch (err) {
-    // Only a staff call can get here with a table that would not load, and
-    // a member's call that cannot be judged is not run.
+    // A table that would not load, or a path that could not be judged: a
+    // member's or a person's call that cannot be judged is not run.
     reason = `the staff policy could not be read (${err instanceof Error ? err.message : String(err)})`;
     const agent = typeof ctx?.agentId === "string" ? ctx.agentId : String(ctx?.sessionKey ?? "");
-    if (!agent.toLowerCase().includes("clawbox-staff-")) return undefined;
+    if (!agent.toLowerCase().includes("clawbox-staff-") && !agent.toLowerCase().includes(PERSON_PREFIX)) return undefined;
   }
-  if (reason) return { block: true, blockReason: staffDenyMessage(reason) };
+  if (reason) return { block: true, blockReason: staffDenyMessage(reason, ctx) };
   // A member's own office upload is read as the text ClawBox took out of it.
   try {
     const params = staffOfficeReadParams(event, ctx, OPENCLAW_HOME ? { openclawHome: OPENCLAW_HOME } : {});
@@ -64,7 +67,7 @@ export function onBeforeToolCall(event, ctx) {
 const clawboxStaffGuardPlugin = {
   id: PLUGIN_ID,
   name: "ClawBox staff guard",
-  description: "On an organisation ClawBox, holds a member of staff's agent to the staff tool allow-list and its file tools to that member's own folder.",
+  description: "On an organisation ClawBox, holds a member of staff's agent to the staff tool allow-list and its file tools to that member's own folder; on a home ClawBox, each person's own agent to theirs.",
   register(api) {
     api.on("before_tool_call", onBeforeToolCall);
   },

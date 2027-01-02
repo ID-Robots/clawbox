@@ -2240,6 +2240,9 @@ export const de: Record<string, string> = {
   "users.audit.event.twoFactor": "Zwei-Faktor-Anmeldung",
   "users.audit.badCode": "falscher Zwei-Faktor-Code",
   "users.audit.recoveryCode": "mit einem Wiederherstellungscode",
+  "users.ownChat.settingUp": "Ihr Assistent wird auf dieser ClawBox gerade eingerichtet. Versuchen Sie es in einer Minute erneut.",
+  "users.ownChat.earlier": "Das ist eine frühere Unterhaltung. Sie können sie lesen, aber nicht fortsetzen. Öffnen Sie einen neuen Chat, um weiterzumachen.",
+  "users.ownChat.command": "{command} ist in Ihrem Chat auf dieser ClawBox nicht verfügbar. Geben Sie /help ein, um zu sehen, was Sie nutzen können.",
 
   // === Settings → System → Agent databases (OpenClaw database maintenance) ===
   "dbMaintenance.title": "Agenten-Datenbanken",

@@ -377,13 +377,36 @@ describe("/setup-api/chat/tabs", () => {
 
       person = ALICE;
       const aliceTabs = await tabsOf(await (await load()).GET(get()));
-      expect(aliceTabs.map((t) => t.key).sort()).toEqual([ALICE_HERMES_TAB, ALICE_TAB].sort());
+      // Her main conversation on the owner's agent too: she has an agent of her
+      // own by now, and can read there what she said before it (TASK-4317).
+      expect(aliceTabs.map((t) => t.key).sort()).toEqual([ALICE_HERMES_TAB, ALICE_TAB, "agent:main:clawbox-user-alice"].sort());
       expect(JSON.stringify(aliceTabs)).not.toMatch(/taxes|Owner in OpenClaw/);
 
       person = OWNER;
       const ownerTabs = await tabsOf(await (await load()).GET(get()));
       expect(ownerTabs.map((t) => t.key).sort()).toEqual([HERMES_TAB, DESKTOP_TAB].sort());
       expect(JSON.stringify(ownerTabs)).not.toMatch(/Rome|Alice in OpenClaw/);
+    });
+
+    it("lists no main conversation as a tab for an Admin, or on an organisation box, or the one on a person's own agent (TASK-4317)", async () => {
+      const MAIN_ON_OWNERS = "agent:main:clawbox-user-alice";
+      const config = (values: object) => fs.writeFileSync(path.join(root, "data", "config.json"), JSON.stringify(values));
+      const alice = { username: "alice", createdAt: "2026-01-01T00:00:00.000Z", sv: "0123456789abcdef" };
+      fs.mkdirSync(path.join(root, "data"), { recursive: true });
+      writeAgentStore("main", { [MAIN_ON_OWNERS]: { createdAt: 9_000 } });
+      writeAgentStore("clawbox-person-alice", { "agent:clawbox-person-alice:clawbox-user-alice": { createdAt: 9_500 } });
+      person = ALICE;
+      const keys = async () => (await tabsOf(await (await load()).GET(get()))).map((t) => t.key);
+
+      config({ clawbox_users: [alice] });
+      expect(await keys()).toEqual([MAIN_ON_OWNERS]);
+      // The owner marks them Admin: that conversation is their main one again, and no tab — not even from the kept list.
+      config({ clawbox_users: [{ ...alice, admin: true }] });
+      expect(await keys()).toEqual([]);
+      config({ clawbox_users: [alice], org_mode: true });
+      expect(await keys()).toEqual([]);
+      config({ clawbox_users: [alice] });
+      expect(await keys()).toEqual([MAIN_ON_OWNERS]);
     });
   });
 });

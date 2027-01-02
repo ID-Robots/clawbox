@@ -10,13 +10,19 @@ import path from "path";
  * staff, and in the shared media tree a member is served only what is
  * recorded as their own chat's (src/lib/chat-media-owners.ts): never another
  * member's file and never the owner's, even by its exact absolute path. The
- * owner, and every user on a home box, are served both trees as before.
+ * owner is served both trees as before, and so is an Admin of a home box; any
+ * other person there gets their own assistant's workspace in place of the
+ * owner's (TASK-4317).
  */
 
 const h = vi.hoisted(() => ({
   member: vi.fn(async (): Promise<{ username: string } | null | "unknown"> => ({ username: "alice" })),
+  person: null as { username: string; isOwner: boolean } | null,
+  users: [] as Array<{ username: string; admin?: boolean }>,
 }));
-vi.mock("@/lib/org-mode-server", () => ({ orgMemberOf: h.member, orgMemberStrictOf: h.member }));
+vi.mock("@/lib/org-mode-server", () => ({ orgMemberOf: h.member, orgMemberStrictOf: h.member, readOrgMode: async () => false, readOrgModeStrict: async () => false }));
+vi.mock("@/lib/owner-session", async (original) => ({ ...(await original<object>()), personSession: async () => h.person }));
+vi.mock("@/lib/clawbox-users", async (original) => ({ ...(await original<object>()), listUsersStrict: async () => h.users }));
 
 const PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
@@ -54,6 +60,8 @@ beforeEach(async () => {
   ownersFile = path.join((await import("@/lib/config-store")).DATA_DIR, "chat-media-owners.json");
   fs.rmSync(ownersFile, { force: true });
   as({ username: "alice" });
+  h.person = null;
+  h.users = [{ username: "alice" }, { username: "bob" }];
 });
 
 afterEach(() => {
@@ -135,6 +143,34 @@ describe("a member of staff on an organisation box", () => {
     owners.recordMediaOwner("alice", [media("chat-generated", "old.png")]);
     owners.forgetMediaOwner("alice");
     expect((await get(media("chat-generated", "old.png"))).status).toBe(404);
+  });
+});
+
+describe("another person on a home box (TASK-4317)", () => {
+  const notes = () => path.join(tmpHome, ".openclaw", "workspace", "MEMORY.md");
+  const own = (name: string) => path.join(tmpHome, ".openclaw", "person", name);
+
+  beforeEach(() => {
+    as(null);
+    h.person = { username: "alice", isOwner: false };
+    for (const name of ["alice", "bob"]) {
+      fs.mkdirSync(own(name), { recursive: true });
+      fs.writeFileSync(path.join(own(name), "report.md"), `${name}'s report`);
+    }
+  });
+
+  it("is served their own assistant's workspace, never the owner's or another person's", async () => {
+    expect(await (await get(path.join(own("alice"), "report.md"))).text()).toBe("alice's report");
+    expect(await (await get("report.md")).text()).toBe("alice's report");
+    expect((await get(notes())).status).toBe(404);
+    expect((await get("MEMORY.md")).status).toBe(404);
+    expect((await get("../../workspace/MEMORY.md")).status).toBe(404);
+    expect((await get(path.join(own("bob"), "report.md"))).status).toBe(404);
+  });
+
+  it("is served the owner's as before when the owner marked them Admin", async () => {
+    h.users = [{ username: "alice", admin: true }];
+    expect(await (await get(notes())).text()).toBe("the owner's notes");
   });
 });
 

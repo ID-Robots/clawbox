@@ -240,6 +240,13 @@ describe("planRoleInstall", () => {
     expect(after.agents.defaults.systemAgent.agentId).toBe("main");
   });
 
+  it("pins the owner, never another person's own agent (TASK-4317)", () => {
+    const before = { agents: { entries: { "clawbox-person-maria": { name: "ClawBox", workspace: "/p" } } } };
+    const after = apply(before, plan(before).writes) as { agents: { entries: Record<string, unknown>; defaults: { systemAgent: { agentId: string } } } };
+    expect(after.agents.entries.main).toEqual({ workspace: OWNER_WS });
+    expect(after.agents.defaults.systemAgent.agentId).toBe("main");
+  });
+
   it("appends to a legacy agents.list roster, every other entry as it is", () => {
     const before = { agents: { list: [{ id: "main", workspace: "/m", default: true }, { id: "coder", workspace: "/c" }] } };
     const p = plan(before);

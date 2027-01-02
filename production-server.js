@@ -29,10 +29,9 @@ const {
   createUpgradeSessionWatch,
   recheckMsFromEnv,
 } = require("./scripts/upgrade-session-watch.js");
-const { isChatAdmin, loadOrCreateRelayIdentity, readGatewayToken, relayUserChat, staffReadyReader } = require("./scripts/gateway-user-relay.js");
+const { isChatAdmin, loadOrCreateRelayIdentity, ownAgentId, readGatewayToken, relayUserChat, staffReadyReader } = require("./scripts/gateway-user-relay.js");
 const { claimReplyMedia } = require("./scripts/chat-reply-media.js");
 const { createMediaOwners } = require("./scripts/chat-media-owners.js");
-const { staffAgentId } = require("./scripts/org-staff-policy.js");
 const { OPENCLAW_SHARED_KEY, USER_CHAT_WS_PATH, openclawSharedFrom } = require("./scripts/openclaw-sharing.js");
 const { ORG_MODE_KEY, orgModeFrom, orgModeRefusesUpgrade } = require("./scripts/org-mode.js");
 const { MAIN_SCREEN_ID, findScreen } = require("./scripts/vnc-screens.js");
@@ -456,17 +455,18 @@ function relayUserChatUpgrade(req, socket, head, url, identity) {
     if (!relayIdentity) relayIdentity = loadOrCreateRelayIdentity(RELAY_IDENTITY_PATH);
     // The relay closes its gateway side when the browser's socket closes.
     const endSession = endWsWithSession(clientWs, req, identity);
-    // On an organisation box a member of staff talks to their own agent, held
-    // to the staff tool policy (scripts/org-staff-policy.js); the socket lasts
-    // only as long as the switch, and the owner's admin mark on this user,
-    // stay where they were when it opened.
+    // A member of staff on an organisation box, and on a home box everybody
+    // but an Admin, talks to their own agent, held to its tool policy
+    // (scripts/org-staff-policy.js); the socket lasts only as long as the
+    // switch, and the owner's admin mark on this user, stay where they were
+    // when it opened.
     const config = readSessionConfig();
     const orgMode = config.orgMode;
     const admin = isChatAdmin(config, identity.username);
-    const staffAgent = orgMode ? staffAgentId(identity.username) : null;
-    if (orgMode && !staffAgent) {
-      // A member of staff whose name cannot be an agent id gets no chat at
-      // all rather than the home box's relay.
+    const staffAgent = ownAgentId(config, identity.username);
+    if (!staffAgent && !admin) {
+      // A user whose name cannot be an agent id gets no chat at all rather
+      // than one on the owner's agent.
       try { clientWs.close(1008, "This chat is not available."); } catch { /* gone */ }
       return;
     }
@@ -491,7 +491,7 @@ function relayUserChatUpgrade(req, socket, head, url, identity) {
       // Each turn the user starts is counted against the owner's chat limits
       // for them, read fresh per turn (scripts/user-limits.js); `peek` only asks.
       admitChat: ({ peek = false } = {}) => admitChatRequest(identity.username, readSessionConfig().userLimits, Date.now(), peek),
-      onReplyMedia: staffAgent ? (claim) => recordStaffReplyMedia(identity.username, claim) : null,
+      onReplyMedia: orgMode ? (claim) => recordStaffReplyMedia(identity.username, claim) : null,
       connectUpstream: () => new WebSocket(`ws://127.0.0.1:${GATEWAY_PORT}${url}`, {
         // Port-less to satisfy the gateway's strict origin allowlist, as the
         // owner's pipe and the WSS proxy below send it.

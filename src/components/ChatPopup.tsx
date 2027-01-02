@@ -77,7 +77,7 @@ import {
   type EmailGesture,
 } from '@/lib/chat-email-batch'
 import { installPendingRefresh } from '@/lib/email-pending-refresh'
-import { chatFailureNote, describeChatFailure, describeFallbackReply, describeImageFailure, EMPTY_RUN_TEXT, isUnacknowledgedTurn, TRIAL_CLAWAI_NOT_READY_TEXT, UNACKNOWLEDGED_TURN_TEXT, userChatLimitSentence } from '@/lib/chat-error-text'
+import { chatFailureNote, describeChatFailure, describeFallbackReply, describeImageFailure, EMPTY_RUN_TEXT, isUnacknowledgedTurn, ownAssistantRefusal, TRIAL_CLAWAI_NOT_READY_TEXT, UNACKNOWLEDGED_TURN_TEXT, userChatLimitSentence } from '@/lib/chat-error-text'
 import { TrialClawaiNotReadyError, waitForTrialClawai } from '@/lib/trial-client'
 import { useSettledSessionUser } from '@/lib/use-session-user'
 import {
@@ -4731,7 +4731,7 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
       // still holds the thread, but the user believes it is gone.
       setMessages(prev => [...prev, {
         role: 'system',
-        text: `Could not start a new chat: ${err instanceof Error ? err.message : 'unknown error'}`,
+        text: `Could not start a new chat: ${err instanceof Error ? ownAssistantRefusal(err.message, failureWordsRef.current) ?? err.message : 'unknown error'}`,
         timestamp: Date.now(),
         variant: 'error',
       }])

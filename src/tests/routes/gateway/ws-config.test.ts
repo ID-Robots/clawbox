@@ -7,6 +7,8 @@ vi.mock("@/lib/gateway-proxy", () => ({
 
 const who = vi.hoisted(() => ({ identity: null as { username: string; isOwner: boolean } | null }));
 vi.mock("@/lib/route-auth", () => ({ sessionIdentity: vi.fn(async () => who.identity) }));
+const sync = vi.hoisted(() => vi.fn(async () => {}));
+vi.mock("@/lib/org-staff-agents", () => ({ syncStaffAgents: sync }));
 
 vi.mock("fs/promises", () => ({
   default: {
@@ -43,6 +45,9 @@ describe("/setup-api/gateway/ws-config", () => {
       expect(body.wsUrl).toBe("ws://clawbox.local/user-chat-ws");
       const { getGatewayToken } = await import("@/lib/gateway-proxy");
       expect(getGatewayToken).not.toHaveBeenCalled();
+      // Their own agent first, organisation box or not (TASK-4317): an updated
+      // box needs no hand step.
+      expect(sync).toHaveBeenCalledOnce();
     } finally {
       who.identity = null;
     }
@@ -53,6 +58,7 @@ describe("/setup-api/gateway/ws-config", () => {
     try {
       const body = await (await GET(new NextRequest(new URL("http://clawbox.local/setup-api/gateway/ws-config")))).json();
       expect(body.token).toBe("test-token");
+      expect(sync).not.toHaveBeenCalled();
       expect(body.relayed).toBeUndefined();
       expect(body.wsUrl).toBe("ws://clawbox.local");
     } finally {

@@ -8,6 +8,7 @@ import { getActiveHarness } from "@/lib/harness";
 import { openclawWorkspaceDir } from "@/lib/language-persona";
 import { orgMemberStrictOf } from "@/lib/org-mode-server";
 import { isMediaOwnedBy } from "@/lib/chat-media-owners";
+import { personSession } from "@/lib/owner-session";
 
 export const dynamic = "force-dynamic";
 
@@ -111,7 +112,7 @@ interface Root {
  * `~`, the whole home — so every dot-segment below it is refused, which keeps
  * `~/.openclaw`, `.ssh`, `.env` and `.git` out of reach.
  */
-async function allowedRoots(member: string | null): Promise<{ roots: Root[]; workspace: string | null }> {
+async function allowedRoots(member: string | null, person: string | null): Promise<{ roots: Root[]; workspace: string | null }> {
   const roots: Root[] = [];
   const mediaLogical = await chatMediaRoot();
   const mediaReal = await resolvedRoot(mediaLogical);
@@ -130,7 +131,9 @@ async function allowedRoots(member: string | null): Promise<{ roots: Root[]; wor
     return { roots, workspace: null };
   }
   if (harness !== "hermes") {
-    workspace = openclawWorkspaceDir();
+    // The owner's workspace holds the owner's memory: a person with an agent of
+    // their own (a home box, TASK-4317) is served that agent's instead.
+    workspace = person === null ? openclawWorkspaceDir() : await personFolder(person);
     const wsReal = await resolvedRoot(workspace);
     if (wsReal) roots.push({ logical: workspace, real: wsReal, hideDotfiles: true });
   }
@@ -145,6 +148,12 @@ async function memberFolder(harness: string, username: string): Promise<string |
   }
   const [{ staffWorkspaceDir }, { OPENCLAW_HOME }] = await Promise.all([import("@/lib/org-staff-agents"), import("@/lib/openclaw-config")]);
   return staffWorkspaceDir(OPENCLAW_HOME, username);
+}
+
+/** The workspace of a person's own OpenClaw agent on a home box. */
+async function personFolder(username: string): Promise<string> {
+  const [{ personWorkspaceDir }, { OPENCLAW_HOME }] = await Promise.all([import("@/lib/org-staff-agents"), import("@/lib/openclaw-config")]);
+  return personWorkspaceDir(OPENCLAW_HOME, username);
 }
 
 /** A path relative to `base` that stays inside it, or null. */
@@ -240,13 +249,16 @@ async function resolveRequest(req: NextRequest): Promise<Resolved> {
   // A member of staff on an organisation box is served files of their OWN
   // chat only: never the workspace, and in the shared media tree only what is
   // recorded as theirs (src/lib/chat-media-owners.ts). The owner, the agent's
-  // bearer and every user on a home box are served as before.
+  // bearer and an Admin of a home box are served as before; any other person
+  // there their own assistant's workspace in place of the owner's.
   // STRICT: a signed-in user other than the owner on a box whose switch
   // cannot be read is refused, never served the owner's view of the tree.
   const memberState = await orgMemberStrictOf(req);
   if (memberState === "unknown") return fail(503, "Organisation mode could not be read");
   const member = memberState;
-  const { roots, workspace } = await allowedRoots(member?.username ?? null);
+  const me = member ? null : await personSession(req);
+  const person = me && !me.isOwner && (await (await import("@/lib/org-staff-agents")).chatsOnOwnAgent(me.username)) ? me.username : null;
+  const { roots, workspace } = await allowedRoots(member?.username ?? null, person);
 
   // TWO containment tests. The first is purely lexical and runs before any
   // filesystem call touches the query string: the request is reduced to a

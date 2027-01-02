@@ -53,6 +53,7 @@ import { DESKTOP_TRANSCRIPT_KEY } from "@/lib/harness/transcript-key";
 import { personaOwnerName } from "@/lib/language-persona";
 import { openclawDefaultAgentId } from "@/lib/openclaw-default-agent";
 import { readOrgModeStrict } from "@/lib/org-mode-server";
+import { personAgentId } from "@/lib/org-staff-policy";
 import { ownerUsername } from "@/lib/owner-username";
 import { PREFERENCE_KEY_PREFIX } from "@/lib/preference-schema";
 import { languageFor } from "@/lib/user-language";
@@ -81,9 +82,10 @@ const OPENCLAW_MAIN_RE = /^agent:[a-z0-9][a-z0-9_-]{0,63}:main$/;
 export async function personOfChat(key: string): Promise<ChatPerson | null> {
   const org = await readOrgModeStrict();
   if (org === null) return null;
-  // Another agent's session (a role, a staff member's) is no chat of the box's own assistant.
-  if (key.startsWith("agent:") && agentIdOfKey(key) !== (await openclawDefaultAgentId())) return null;
   const user = chatKeyUser(key);
+  // Another agent's session (a role, a staff member's) is no chat of the box's own assistant; a person's own (TASK-4317) is.
+  const agent = key.startsWith("agent:") ? agentIdOfKey(key) : null;
+  if (agent !== null && agent !== (user === null ? null : personAgentId(user)) && agent !== (await openclawDefaultAgentId())) return null;
   if (user !== null) return !org && (await listUsersStrict()).some((u) => u.username === user) ? { username: user, isOwner: false } : null;
   return key === DESKTOP_TRANSCRIPT_KEY || OPENCLAW_MAIN_RE.test(key) || isOwnerChatTabKey(key) ? { username: ownerUsername(), isOwner: true } : null;
 }

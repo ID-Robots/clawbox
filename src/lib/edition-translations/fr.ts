@@ -2241,6 +2241,9 @@ export const fr: Record<string, string> = {
   "users.audit.event.twoFactor": "Connexion à deux facteurs",
   "users.audit.badCode": "code à deux facteurs erroné",
   "users.audit.recoveryCode": "avec un code de récupération",
+  "users.ownChat.settingUp": "Votre assistant est en cours de préparation sur cette ClawBox. Réessayez dans une minute.",
+  "users.ownChat.earlier": "C'est une ancienne conversation. Vous pouvez la lire, mais pas la poursuivre. Ouvrez un nouveau chat pour continuer.",
+  "users.ownChat.command": "{command} n'est pas disponible dans votre chat sur cette ClawBox. Tapez /help pour voir ce que vous pouvez utiliser.",
 
   // === Settings → System → Agent databases (OpenClaw database maintenance) ===
   "dbMaintenance.title": "Bases de données des agents",

@@ -2237,6 +2237,9 @@ export const sv: Record<string, string> = {
   "users.audit.event.twoFactor": "Tvåstegsinloggning",
   "users.audit.badCode": "fel tvåstegskod",
   "users.audit.recoveryCode": "med en återställningskod",
+  "users.ownChat.settingUp": "Din assistent förbereds på den här ClawBox. Försök igen om en minut.",
+  "users.ownChat.earlier": "Det här är en tidigare konversation. Du kan läsa den men inte fortsätta i den. Öppna en ny chatt för att fortsätta.",
+  "users.ownChat.command": "{command} finns inte i din chatt på den här ClawBox. Skriv /help för att se vad du kan använda.",
 
   // === Settings → System → Agent databases (OpenClaw database maintenance) ===
   "dbMaintenance.title": "Agentdatabaser",

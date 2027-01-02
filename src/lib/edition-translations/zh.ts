@@ -2249,6 +2249,9 @@ export const zh: Record<string, string> = {
   "users.audit.event.twoFactor": "两步登录",
   "users.audit.badCode": "两步验证码错误",
   "users.audit.recoveryCode": "使用了恢复码",
+  "users.ownChat.settingUp": "这台 ClawBox 正在为您准备助手。请一分钟后再试。",
+  "users.ownChat.earlier": "这是以前的对话。您可以查看，但不能继续。请打开新聊天继续。",
+  "users.ownChat.command": "在这台 ClawBox 上，您的聊天不能使用 {command}。输入 /help 查看您可以使用的内容。",
 
   // === Settings → System → Agent databases (OpenClaw database maintenance) ===
   "dbMaintenance.title": "智能体数据库",

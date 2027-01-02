@@ -23,7 +23,7 @@
  * its whole cached list without resurrecting a tab closed elsewhere meanwhile.
  */
 
-import { isUserTabKey } from "@/lib/chat-scope";
+import { isEarlierUserMainKey, isUserTabKey } from "@/lib/chat-scope";
 import { roleAgentId, roleIdFromAgentId } from "@/lib/agent-roles";
 
 /** One side conversation, as the strip shows it and the box keeps it. */
@@ -135,11 +135,13 @@ export function isOwnerChatTabKey(key: unknown): key is string {
 
 /**
  * Any tab the popup can mint: the owner's two shapes, or a ClawBox user's
- * (`clawbox-utab-…` / `desktop-utab-…`, src/lib/chat-scope.ts). WHOSE it is
- * is the route's question — each person's inventory holds their own alone.
+ * (`clawbox-utab-…` / `desktop-utab-…`, src/lib/chat-scope.ts) — and the one
+ * it cannot, a user's earlier main conversation, which the box lists for them
+ * to read (TASK-4317). WHOSE it is is the route's question — each person's
+ * inventory holds their own alone.
  */
 export function isChatTabKey(key: unknown): key is string {
-  return isOwnerChatTabKey(key) || isUserTabKey(key);
+  return isOwnerChatTabKey(key) || isUserTabKey(key) || isEarlierUserMainKey(key);
 }
 
 /**

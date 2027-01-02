@@ -96,6 +96,13 @@ describe("what the assistant could not settle, on OpenClaw", () => {
     expect(await turn(BOB)).toContain("Stimmt das noch? „The lamp needs two keys.“ (The lamp)");
   });
 
+  it("is asked of them by the agent that is theirs (TASK-4317), and by no other person's", async () => {
+    items = await twoOpenQuestions("Bob");
+    setOutbound(true);
+    expect(await turn("agent:clawbox-person-maria:clawbox-user-bob")).toBeUndefined();
+    expect(await turn("agent:clawbox-person-bob:clawbox-user-bob")).toContain("(The lamp)");
+  });
+
   it("is never turned into the other side's once its page is gone: the later turn settles nothing, and that side's owner is asked", async () => {
     items = await twoOpenQuestions("maria", "Bob");
     setOutbound(true);

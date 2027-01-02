@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { NO_MARKS, planStaffRoster, staffAgentEntry, staffWorkspaceDir, type RosterWrite, type StaffRosterMarks } from "@/lib/org-staff-agents";
+import { NO_MARKS, personAgentEntry, personWorkspaceDir, planStaffRoster, staffAgentEntry, staffWorkspaceDir, type RosterWrite, type StaffRosterMarks } from "@/lib/org-staff-agents";
 
 // The OpenClaw roster an organisation box keeps (src/lib/org-staff-agents.ts):
 // one agent per member of staff while `org_mode` is on, each with the staff
@@ -205,5 +205,70 @@ describe("staff MCP grants", () => {
     const next = syncWith(owned, ["maria"]) as typeof owned;
     expect(Object.keys(next.mcp.servers).sort()).toEqual(["clawbox", "docs"]);
     expect((next.agents.entries.main as { tools: { deny: string[] } }).tools.deny).toEqual(["browser"]);
+  });
+});
+
+// A home box (org_mode off): one agent per person who is neither the owner nor
+// an Admin, from the same plan (TASK-4317).
+describe("the people of a home box", () => {
+  const before = { agents: { defaults: { model: { primary: "clawai/flash" } } }, skills: { load: { extraDirs: ["/srv/skills"] } } };
+  const plan = (config: Record<string, unknown>, input: { people?: string[]; staff?: string[]; leaving?: string }) => {
+    const out = planStaffRoster(config, { staff: [], openclawHome: HOME, ownerWorkspace: OWNER_WS, marks: null, ...input });
+    return { writes: out.writes, config: apply(config, out.writes) };
+  };
+  const ids = (config: Record<string, unknown>) => Object.keys((config.agents as { entries: object }).entries);
+
+  it("writes nothing for one person on the box", () => {
+    expect(plan(before, { people: [] }).writes).toEqual([]);
+  });
+
+  it("gives a second person one agent, and names the owner's agent as the fleet's owner", () => {
+    const on = plan(before, { people: ["maria"] });
+    expect(ids(on.config)).toEqual(["main", "clawbox-person-maria"]);
+    const agents = on.config.agents as { entries: Record<string, unknown>; ownership: string; defaults: { systemAgent: { agentId: string } } };
+    expect(agents.entries.main).toEqual({ workspace: OWNER_WS });
+    expect(agents.entries["clawbox-person-maria"]).toEqual(personAgentEntry(HOME, "maria"));
+    expect(personWorkspaceDir(HOME, "maria")).toBe(`${HOME}/person/maria`);
+    expect(agents.ownership).toBe("explicit");
+    expect(agents.defaults.systemAgent.agentId).toBe("main");
+    expect(plan(on.config, { people: ["maria"] }).writes).toEqual([]);
+  });
+
+  it("gives them the box's skills beside what was there, and no shell, browser, sub-agent or Vault", () => {
+    const on = plan(before, { people: ["maria"] });
+    expect(on.config.skills).toEqual({ load: { extraDirs: ["/srv/skills", `${OWNER_WS}/skills`] } });
+    const entry = personAgentEntry(HOME, "maria") as { skills?: unknown; subagents: unknown; tools: { allow: string[]; deny: string[]; profile: string; elevated: unknown } };
+    expect(entry.skills).toBeUndefined();
+    expect(entry.subagents).toEqual({ allowAgents: [] });
+    expect(entry.tools.profile).toBe("full");
+    expect(entry.tools.elevated).toEqual({ enabled: false });
+    expect(entry.tools.allow).toEqual(expect.arrayContaining(["web_search", "read", "memory_search", "clawbox__device_status"]));
+    expect(entry.tools.allow.filter((tool) => /^(exec|process|code_execution|browser|sessions_|subagents|cron|gateway|group:)|vault|\*/.test(tool))).toEqual([]);
+    expect(entry.tools.deny).toEqual(expect.arrayContaining(["group:runtime", "group:ui", "group:sessions", "group:automation", "clawbox__vault_*"]));
+  });
+
+  it("keeps a person's agent through the organisation switch and an Admin mark; only their removal takes it", () => {
+    const on = plan(before, { people: ["maria", "ivan"] });
+    const org = plan(on.config, { staff: ["maria", "ivan"] });
+    expect(ids(org.config)).toEqual(["main", "clawbox-person-maria", "clawbox-person-ivan", "clawbox-staff-maria", "clawbox-staff-ivan"]);
+    const home = plan(org.config, { people: ["ivan"] });
+    expect(ids(home.config)).toEqual(["main", "clawbox-person-maria", "clawbox-person-ivan"]);
+    expect(plan(home.config, { people: ["ivan"], leaving: "maria" }).writes).toEqual([{ path: 'agents.entries["clawbox-person-maria"]' }]);
+  });
+
+  it("does the same in a legacy list", () => {
+    const on = plan({ agents: { list: [{ id: "main", default: true }] } }, { people: ["maria"] });
+    const list = (config: Record<string, unknown>) => (config.agents as { list: Array<{ id: string }> }).list.map((entry) => entry.id);
+    expect(list(on.config)).toEqual(["main", "clawbox-person-maria"]);
+    expect(plan(on.config, { people: ["maria"] }).writes).toEqual([]);
+    expect(list(plan(on.config, { staff: ["maria"] }).config)).toEqual(["main", "clawbox-person-maria", "clawbox-staff-maria"]);
+    expect(list(plan(on.config, { leaving: "maria" }).config)).toEqual(["main"]);
+  });
+
+  it("never makes a person's agent the box's", () => {
+    const only = { agents: { entries: { "clawbox-person-maria": personAgentEntry(HOME, "maria") } } };
+    const out = plan(only, { people: ["maria"] });
+    expect(out.writes).toContainEqual({ path: 'agents.entries["main"]', value: { workspace: OWNER_WS } });
+    expect(out.writes).toContainEqual({ path: "agents.defaults.systemAgent.agentId", value: "main" });
   });
 });

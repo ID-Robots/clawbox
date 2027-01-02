@@ -29,6 +29,7 @@ import { chatKeyUser } from "@/lib/chat-scope";
 import { forgetHermesSessionsOf } from "@/lib/chat-scope-server";
 import { removeUserInventory } from "@/lib/chat-tab-store";
 import { forgetMediaOwner } from "@/lib/chat-media-owners";
+import { isPersonAgentId } from "@/lib/org-staff-policy";
 import { clearTranscript, TRANSCRIPT_DIR } from "@/lib/harness/transcript-store";
 
 /**
@@ -54,6 +55,8 @@ async function openclawKeysOf(username: string): Promise<string[]> {
   const { AGENTS_DIR_DEFAULT, listAgentIds, readSessionEntries } = await import("@/lib/openclaw-session-store");
   const keys: string[] = [];
   for (const agentId of listAgentIds(AGENTS_DIR_DEFAULT)) {
+    // What a person said to an agent of their own is set aside whole (forgetStaffAgent), not deleted.
+    if (isPersonAgentId(agentId.toLowerCase())) continue;
     for (const { key } of readSessionEntries(agentId, AGENTS_DIR_DEFAULT) ?? []) {
       if (chatKeyUser(key) === username) keys.push(key.toLowerCase());
     }
@@ -97,8 +100,9 @@ export async function forgetUserChats(username: string): Promise<void> {
     console.error("[user-chats] could not delete the user's conversations:", err instanceof Error ? err.message : err);
   }
 
-  // Their own assistant on an organisation box goes too — its memory and their
-  // folder with it (src/lib/org-staff-agents.ts, src/lib/hermes-staff-profile.ts).
+  // Their own assistant goes too: on an organisation box its memory and their
+  // folder with it, on a home box set aside (src/lib/org-staff-agents.ts,
+  // src/lib/hermes-staff-profile.ts).
   const [{ forgetStaffAgent }, { forgetStaffHermesProfile }] = await Promise.all([
     import("@/lib/org-staff-agents"),
     import("@/lib/hermes-staff-profile"),
