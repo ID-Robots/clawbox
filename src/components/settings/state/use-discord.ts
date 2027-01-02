@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useOffScreen } from "@/lib/mobile-back";
 import { settingsJobFetch } from "@/lib/settings-job-client";
 import type { ChannelReads } from "./channels-type";
 import { asksForChannel } from "../map";
@@ -200,8 +201,9 @@ export function useDiscord({ t, reads, later, page, channels }: SettingsContext 
   // joined one. The `{sync:true}` save is a no-op until it has, and then gives
   // the server's owner access and restarts the channel — the step the owner
   // used to do by telling the agent in the chat.
+  const offScreen = useOffScreen();
   useEffect(() => {
-    if (page !== "discord" || !dcNeedsInvite) return;
+    if (page !== "discord" || !dcNeedsInvite || offScreen) return;
     let cancelled = false;
     let inFlight = false;
     const tick = async () => {
@@ -237,7 +239,7 @@ export function useDiscord({ t, reads, later, page, channels }: SettingsContext 
     // discordWarningText and t are recreated each render and read only when a
     // tick lands; re-arming the interval for them would reset the clock.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [page, dcNeedsInvite, refreshDiscordStatus, refreshDiscordMembers]);
+  }, [page, dcNeedsInvite, offScreen, refreshDiscordStatus, refreshDiscordMembers]);
 
   const saveDiscord = async () => {
     if (!dcToken.trim()) {

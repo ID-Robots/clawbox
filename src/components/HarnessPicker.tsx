@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useOffScreen } from "@/lib/mobile-back";
 
 import { useT } from "@/lib/i18n";
 import { PORTAL_DASHBOARD_URL, PORTAL_SUBSCRIBE_URL } from "@/lib/max-subscription";
@@ -615,8 +616,9 @@ export default function HarnessPicker() {
   // desktop on the harness the box now runs. Only the tab that started the
   // swap reads `inProgress` false here, since its own dialog owns the reload.
   const inProgress = swap?.inProgress === true;
+  const offScreen = useOffScreen();
   useEffect(() => {
-    if (!inProgress) return;
+    if (!inProgress || offScreen) return;
     let settled = false;
     const timer = window.setInterval(async () => {
       try {
@@ -635,7 +637,7 @@ export default function HarnessPicker() {
       settled = true;
       window.clearInterval(timer);
     };
-  }, [inProgress]);
+  }, [inProgress, offScreen]);
 
   const select = useCallback(
     async (id: string) => {

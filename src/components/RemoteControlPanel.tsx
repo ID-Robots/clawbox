@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useOffScreen } from "@/lib/mobile-back";
 import { QRCodeSVG } from "qrcode.react";
 import { useT } from "@/lib/i18n";
 import { copyToClipboard } from "@/lib/clipboard";
@@ -257,8 +258,9 @@ function PairPhoneSection({ remoteOn, address, onStart, startLabel, startDisable
 
   // While a code is on screen: it runs out on time, and a phone that used it
   // shows up in the list (which spends it, so the QR goes).
+  const offScreen = useOffScreen();
   useEffect(() => {
-    if (!code) return;
+    if (!code || offScreen) return;
     const timer = setTimeout(() => setExpired(true), Math.max(0, code.expiresAt - Date.now()));
     const poll = setInterval(async () => {
       const now = await loadDevices();
@@ -266,7 +268,7 @@ function PairPhoneSection({ remoteOn, address, onStart, startLabel, startDisable
       if (now?.some((d) => d.codeId === code.id)) setCode((c) => (c?.id === code.id ? null : c));
     }, 4_000);
     return () => { clearTimeout(timer); clearInterval(poll); };
-  }, [code, loadDevices]);
+  }, [code, offScreen, loadDevices]);
 
   // A code still being made when Remote Access goes off or its address
   // changes would point nowhere too: `epoch` tells makeCode to drop it.

@@ -3,6 +3,7 @@
 import { useId, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useModalDialog } from "@/hooks/useModalDialog";
+import { useOffScreen } from "@/lib/mobile-back";
 
 /**
  * A question that has to be answered first. Focus goes in, stays in and comes
@@ -14,9 +15,11 @@ export default function Dialog({ open, onClose, title, children, actions, alert,
   const id = titleId ?? own;
   const close = () => { if (!locked) onClose(); };
   const panel = useModalDialog<HTMLDivElement>({ open, onClose: close });
+  // On the page, not in its window: it goes out of sight with a window that is put away.
+  const offScreen = useOffScreen();
   if (!open || typeof document === "undefined") return null;
   return createPortal(
-    <div className="k main-screen-scrim k-scrim" style={over ? { zIndex: 2147483000 } : undefined} onMouseDown={(e) => { if (e.target === e.currentTarget) close(); }}>
+    <div className="k main-screen-scrim k-scrim" style={{ ...(over ? { zIndex: 2147483000 } : {}), ...(offScreen ? { display: "none" } : {}) }} onMouseDown={(e) => { if (e.target === e.currentTarget) close(); }}>
       <div ref={panel} role={alert ? "alertdialog" : "dialog"} aria-modal="true" aria-labelledby={id} aria-describedby={describedBy} className="k-dialog" data-testid={testId} {...data} tabIndex={-1}>
         <h3 id={id} className="k-say">{title}</h3>
         {children}

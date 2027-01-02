@@ -24,7 +24,7 @@ test("desktop launcher, files window, and power menu work across a reload", asyn
   await expect(page.getByTestId("files-app")).toBeVisible();
 
   await filesWindow.getByRole("button", { name: "Minimize" }).click();
-  await expect(page.locator('[data-testid="chrome-window-files"]')).toHaveCount(0);
+  await expect(page.getByTestId("chrome-window-files")).toBeHidden();
 
   await page.getByTestId("shelf-app-files").click();
   await expect(page.getByTestId("chrome-window-files")).toBeVisible();

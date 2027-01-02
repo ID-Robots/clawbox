@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type FocusEvent, type KeyboardEvent, type ReactNode, type RefObject, type TouchEvent } from "react";
 import type { ReleaseMedia } from "@/lib/release-highlights";
 import { whatsNewEn } from "@/lib/edition-translations/en-whats-new";
+import { useOffScreen } from "@/lib/mobile-back";
 import { useClipSound, type ClipSound } from "@/lib/use-clip-sound";
 import { CLIP_TIMEOUT_MS, ClipPauseButton, ClipSoundButton, ClipVideo, REDUCED_MOTION, useMediaQuery } from "@/components/WhatsNewClip";
 import WhatsNewLightbox, { type LightboxSlide } from "@/components/WhatsNewLightbox";
@@ -1085,7 +1086,9 @@ export default function UpdateWhatsNewShowcase({
   const pointed = activeView?.kind === "points" && !playing;
   // Only while the text is there, with the button that folds it again.
   const reading = phone && unfolded && !pointed && !!item?.body;
-  const paused = viewer || reading || held || focused || (hovered && !sound.sound);
+  // With its window out of sight the show stands still, its clip too.
+  const offScreen = useOffScreen();
+  const paused = offScreen || viewer || reading || held || focused || (hovered && !sound.sound);
   /** Whether it had its sound on as it ended; null while it plays: a press on the speaker plays it again. */
   const [endedWith, setEndedWith] = useState<boolean | null>(null);
   const ended = endedWith === sound.sound;
@@ -1321,7 +1324,7 @@ export default function UpdateWhatsNewShowcase({
                   next={at === (current + 1) % count}
                   video={videoOf(entry, failed)}
                   sound={sound}
-                  paused={clipPaused}
+                  paused={clipPaused || offScreen}
                   onPaused={setClipPaused}
                   loop={at === current && !sound.sound && (paused || count < 2)}
                   tr={tr}

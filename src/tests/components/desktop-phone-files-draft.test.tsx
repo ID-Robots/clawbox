@@ -10,8 +10,8 @@ import { heldPhoneWindowsForTests, resetPhoneSnapshotsForTests } from "@/compone
 // TASK-3385: on the phone, Home and a switch in Recents used to unmount the
 // app on screen, so an unsaved edit in the Files editor was gone when the
 // window came back. A window that has been on screen now stays mounted,
-// hidden, with its draft — and claims no Back while it is off screen. Only
-// Files: other apps still unmount off screen.
+// hidden, with its draft — and claims no Back while it is off screen. The
+// apps kept are page.tsx's KEPT_HIDDEN (TASK-4061); others unmount off screen.
 
 vi.mock("@/components/Mascot", () => ({ default: () => null }));
 vi.mock("@/components/ChatPopup", () => ({ default: () => null, CHAT_PANEL_GAP: 12 }));
@@ -126,8 +126,8 @@ describe("an unsaved Files edit on the phone", () => {
 
     const files = await switchTo("Files");
     expect(within(files).getByRole("textbox", { name: "notes.txt" })).toHaveValue("unsaved draft");
-    // Settings is not kept: it unmounted when Files came back.
-    expect(screen.queryByTestId("settings-app-stub")).toBeNull();
+    // Settings is kept the same way (TASK-4061): on the page, out of reach.
+    expect(screen.getByTestId("settings-app-stub").closest("[inert]")).toHaveStyle({ visibility: "hidden" });
   });
 
   // The board failure on 2505fbb05: one folder deep, the levels came back in

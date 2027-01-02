@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useOffScreen } from "@/lib/mobile-back";
 import { formatFreesUpAt } from "@/lib/clawai-allowance";
 import { useT } from "@/lib/i18n";
 import { Bar, Fold, Loading, Note, Row, Section } from "./kit";
@@ -14,7 +15,9 @@ import { API, errorText, formatCount, formatTokens, formatWhen, prJson, type Cos
  */
 export function useTokensByRun(key: unknown, everyMs = 0): ReadonlyMap<string, number> | null {
   const [byRun, setByRun] = useState<ReadonlyMap<string, number> | null>(null);
+  const offScreen = useOffScreen();
   useEffect(() => {
+    if (offScreen) return;
     const ctl = new AbortController();
     const read = () =>
       prJson<CostSummary>(`${API}/costs`, { signal: ctl.signal })
@@ -29,7 +32,7 @@ export function useTokensByRun(key: unknown, everyMs = 0): ReadonlyMap<string, n
       ctl.abort();
       if (timer) clearInterval(timer);
     };
-  }, [key, everyMs]);
+  }, [key, everyMs, offScreen]);
   return byRun;
 }
 

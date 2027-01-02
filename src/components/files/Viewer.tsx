@@ -60,7 +60,9 @@ export function Viewer({ relPath, entry, narrow, screenshotReady, onClose, onSav
   const url = filesUrl(relPath);
   const dirty = kind === "text" && content !== original;
   const unsaved = dirty || kept.length > 0;
-  useUnsavedGuard(rootRef, () => (unsaved ? "text" : null));
+  /** What Discard does: closes the file, or the window somebody is closing over it. */
+  const discardRef = useRef(onClose);
+  useUnsavedGuard(rootRef, () => (unsaved ? "text" : null), (discard) => { discardRef.current = discard; setQuestion("discard"); });
 
   // Fetch text content; a binary sniff downgrades to the non-editable view.
   useEffect(() => {
@@ -161,7 +163,7 @@ export function Viewer({ relPath, entry, narrow, screenshotReady, onClose, onSav
   }, [put]);
 
   const attemptClose = useCallback(() => {
-    if (unsaved) setQuestion("discard");
+    if (unsaved) { discardRef.current = onClose; setQuestion("discard"); }
     else onClose();
   }, [unsaved, onClose]);
   // The question gives the keyboard back to the text it was asked over.
@@ -294,7 +296,7 @@ export function Viewer({ relPath, entry, narrow, screenshotReady, onClose, onSav
                   <Button kind="danger" disabled={reloading} onClick={() => { stay(); void save(true); }}>{t("files.saveMineAnyway")}</Button>
                   <Button kind="main" busy={reloading} onClick={() => void loadNew()}>{t("files.loadNewVersion")}</Button>
                 </>
-              ) : <Button kind="danger" onClick={onClose}>{t("files.discard")}</Button>}
+              ) : <Button kind="danger" onClick={() => discardRef.current()}>{t("files.discard")}</Button>}
             </div>
           </div>
         </div>

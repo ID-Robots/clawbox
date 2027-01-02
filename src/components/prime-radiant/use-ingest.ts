@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useOffScreen } from "@/lib/mobile-back";
 import { useT } from "@/lib/i18n";
 import { useTokensByRun } from "../PrimeRadiantUsage";
 import {
@@ -68,6 +69,8 @@ export function useIngest(onChanged: () => void) {
   const [confirmFor, setConfirmFor] = useState<string | null>(null);
   const streamRef = useRef<EventSource | null>(null);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  /** The job being followed, kept while the window is minimized. */
+  const followedRef = useRef<string | null>(null);
 
   const loadJobs = useCallback(async () => {
     try {
@@ -87,6 +90,7 @@ export function useIngest(onChanged: () => void) {
 
   const finished = useCallback((job: IngestJob) => {
     detach();
+    followedRef.current = null;
     setRunning(null);
     setJobs((list) => [job, ...list.filter((j) => j.id !== job.id)]);
     onChanged();
@@ -118,7 +122,8 @@ export function useIngest(onChanged: () => void) {
   const follow = useCallback((job: IngestJob) => {
     detach();
     setRunning(job);
-    setLines([]);
+    if (followedRef.current !== job.id) setLines([]);
+    followedRef.current = job.id;
     if (job.status !== "running") {
       finished(job);
       return;
@@ -149,22 +154,31 @@ export function useIngest(onChanged: () => void) {
     startPolling(job.id);
   }, [detach, finished, startPolling]);
 
+  const offScreen = useOffScreen();
   useEffect(() => {
+    if (offScreen) return;
     let alive = true;
+    // Back from minimized: the job may have ended meanwhile.
+    const before = followedRef.current;
     prJson<{ running: string | null; jobs: IngestJob[] }>(`${API}/ingest`)
       .then((answer) => {
         if (!alive) return;
         setRead(true);
         setJobs(answer.jobs ?? []);
-        const job = answer.running ? answer.jobs.find((j) => j.id === answer.running) : undefined;
+        const id = answer.running ?? before;
+        const job = id ? answer.jobs.find((j) => j.id === id) : undefined;
         if (job) follow(job);
+        else if (before) {
+          followedRef.current = null;
+          setRunning(null);
+        }
       })
       .catch((err) => { if (alive) setError(errorText(err, stableT)); });
     return () => {
       alive = false;
       detach();
     };
-  }, [follow, detach, stableT]);
+  }, [follow, detach, stableT, offScreen]);
 
   // Count what the chosen folders would read, again whenever the list changes.
   const folderKey = JSON.stringify(folders);

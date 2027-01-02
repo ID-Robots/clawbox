@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
+import { useOffScreen } from "@/lib/mobile-back";
 import StatusMessage from "./StatusMessage";
 import OllamaModelPanel from "./OllamaModelPanel";
 import LlamaCppModelPanel from "./LlamaCppModelPanel";
@@ -798,7 +799,9 @@ export default function AIModelsStep({
   // interval matches how the Voice and Local Models panels stay honest, and it
   // pauses while the tab is hidden so a background desktop does not poll the
   // portal all day; coming back to the tab refreshes immediately.
+  const offScreen = useOffScreen();
   useEffect(() => {
+    if (offScreen) return;
     let controller: AbortController | null = null;
     const refresh = () => {
       controller?.abort();
@@ -842,7 +845,7 @@ export default function AIModelsStep({
       document.removeEventListener("visibilitychange", onVisible);
       controller?.abort();
     };
-  }, []);
+  }, [offScreen]);
 
   useEffect(() => {
     fetch("/setup-api/ai-models/oauth/providers")

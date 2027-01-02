@@ -29,7 +29,10 @@ export type UnsavedKind = "text" | "unseen" | "program" | "prompt";
 
 type Check = () => UnsavedKind | null | Promise<UnsavedKind | null>;
 
-const guards = new Set<{ element: () => Element | null; check: Check }>();
+/** Puts the app's own question up in its window. `discard` is what letting the text go does. */
+type Ask = (discard: () => void) => void;
+
+const guards = new Set<{ element: () => Element | null; check: Check; ask?: Ask }>();
 const typed = new WeakSet<Element>();
 /** The frames the person has been in. */
 const entered = new WeakSet<Element>();
@@ -37,15 +40,31 @@ const entered = new WeakSet<Element>();
 /** How long a frame has to answer: it is a page beside this one, not the network. */
 const FRAME_MS = 300;
 
-/** An app's own word on what its element holds, asked when something wants to close it. */
-export function useUnsavedGuard(ref: RefObject<Element | null>, check: Check): void {
-  const latest = useRef(check);
-  useEffect(() => { latest.current = check; });
+/** An app's own word on what its element holds, asked when something wants to close it; with `ask`, a person who closes it is asked first. */
+export function useUnsavedGuard(ref: RefObject<Element | null>, check: Check, ask?: Ask): void {
+  const latest = useRef({ check, ask });
+  useEffect(() => { latest.current = { check, ask }; });
+  const asks = ask !== undefined;
   useEffect(() => {
-    const guard = { element: () => ref.current, check: () => latest.current() };
+    const guard = { element: () => ref.current, check: () => latest.current.check(), ...(asks ? { ask: (discard: () => void) => latest.current.ask?.(discard) } : {}) };
     guards.add(guard);
     return () => { guards.delete(guard); };
-  }, [ref]);
+  }, [ref, asks]);
+}
+
+/**
+ * A person closes the window `root` (TASK-4061): an app in it that knows of
+ * unsaved text asks its own question, and `close` runs if they let it go. False
+ * when there is nothing to ask. Only what an app KNOWS counts here: words that
+ * merely stand in a box are often saved already, and a person sees them.
+ */
+export function askUnsaved(root: Element | null, close: () => void): boolean {
+  const holds = [...guards].find(({ element, check, ask }) => {
+    const at = element();
+    return ask && at && root?.contains(at) && check() === "text";
+  });
+  holds?.ask?.(close);
+  return holds !== undefined;
 }
 
 /** Boxes whose words are a question, not work: a search, a secret, a number. */

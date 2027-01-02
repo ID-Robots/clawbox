@@ -2,6 +2,7 @@
 
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useT } from "@/lib/i18n";
+import { useOffScreen } from "@/lib/mobile-back";
 import { useTr } from "@/lib/i18n-floor";
 import { useRadiantWindow } from "@/lib/radiant-window";
 import { AppFrame, Button, Loading, Note } from "./kit";
@@ -106,6 +107,8 @@ export default function PrimeRadiantApp({ windowId }: { windowId?: string } = {}
   const showHistory = () => setOpen((was) => was && { ...was, history: true });
   const path = open?.trail.at(-1) ?? null;
 
+  /** The Map is a 3D scene with a worker behind it: off the screen it leaves the page. */
+  const offScreen = useOffScreen();
   const mapHands = useRef<MapHands | null>(null);
   useRadiantWindow(windowId, {
     state: ready ? "ready" : phase === "failed" ? "failed" : "loading",
@@ -174,7 +177,7 @@ export default function PrimeRadiantApp({ windowId }: { windowId?: string } = {}
             )}
             {wiring}
           </Start>
-        ) : tab === "map" ? (
+        ) : tab === "map" ? (!offScreen &&
           <Suspense fallback={<Loading label={tr("primeRadiant.map.loading", "Drawing the map…")} rows={4} />}>
             <PrimeRadiantMap revision={revision} onOpenPage={openPage} onIngest={() => showTab("ingest")} focusMode={focused} onFocusModeChange={setMapFocus} handsRef={mapHands} />
           </Suspense>

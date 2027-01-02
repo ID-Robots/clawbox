@@ -73,7 +73,9 @@ function ScreenshotEditor({ image, onBack, onDirtyChange, onSaved, canUseBrowser
   const [noticeOpen, setNoticeOpen] = useState(true);
   const rootRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  useUnsavedGuard(rootRef, () => (dirty ? "text" : null));
+  /** What Discard does: back to the list, or the window closes that somebody is closing over the picture. */
+  const discardRef = useRef(onBack);
+  useUnsavedGuard(rootRef, () => (dirty ? "text" : null), (discard) => { discardRef.current = discard; setConfirmLeave(true); });
 
   useEffect(() => {
     onDirtyChange(dirty);
@@ -186,7 +188,7 @@ function ScreenshotEditor({ image, onBack, onDirtyChange, onSaved, canUseBrowser
   };
 
   const leave = () => {
-    if (dirty) setConfirmLeave(true);
+    if (dirty) { discardRef.current = onBack; setConfirmLeave(true); }
     else onBack();
   };
   // On a phone Back leaves the picture, by the same question, and not the app.
@@ -258,7 +260,7 @@ function ScreenshotEditor({ image, onBack, onDirtyChange, onSaved, canUseBrowser
         open={confirmLeave && dirty} onClose={() => setConfirmLeave(false)} alert title={t("screenshot.discardConfirm")} testId="screenshot-discard"
         actions={<>
           <Button onClick={() => setConfirmLeave(false)}>{t("screenshot.keepEditing")}</Button>
-          <Button kind="danger" onClick={onBack} testId="screenshot-discard-yes">{t("screenshot.discard")}</Button>
+          <Button kind="danger" onClick={() => discardRef.current()} testId="screenshot-discard-yes">{t("screenshot.discard")}</Button>
         </>}
       />
     </div>

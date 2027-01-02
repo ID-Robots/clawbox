@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useOffScreen } from "@/lib/mobile-back";
 import { BACKGROUND_TASK_EVENT, fetchBackgroundTasks } from "@/lib/background-task-client";
 import { settingsJobOf, type SettingsJob } from "@/lib/settings-job-client";
 
@@ -44,8 +45,9 @@ export function useSettingsJobs(
   const onEndedRef = useRef(options.onEnded);
   useEffect(() => { onEndedRef.current = options.onEnded; }, [options.onEnded]);
 
+  const offScreen = useOffScreen();
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled || offScreen) return;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
     // One loop: a kick during a poll is answered by one more poll after it
@@ -105,7 +107,7 @@ export function useSettingsJobs(
       if (timer) clearTimeout(timer);
       window.removeEventListener(BACKGROUND_TASK_EVENT, kick);
     };
-  }, [enabled, group]);
+  }, [enabled, offScreen, group]);
 
   const refresh = useCallback(() => kickRef.current(), []);
   const shown = enabled ? jobs : [];
