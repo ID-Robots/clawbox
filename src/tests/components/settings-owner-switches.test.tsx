@@ -8,6 +8,7 @@ import { act, fireEvent, render, screen, waitFor } from "@/tests/helpers/test-ut
 import SettingsApp, { type UISettings } from "@/components/SettingsApp";
 import { BackgroundTaskInline } from "@/components/BackgroundTaskProgress";
 import { translations } from "@/lib/translations";
+import { dispatchOpenSettingsSection } from "@/lib/ui-events";
 import { _resetSessionUserForTest } from "@/lib/use-session-user";
 
 vi.setConfig({ testTimeout: 20_000, hookTimeout: 20_000 });
@@ -39,11 +40,13 @@ const PAGES: [string, string, string[]][] = [
 ];
 
 type PendingWindow = Window & { __clawboxPendingSettingsSection?: unknown };
-let me: typeof OWNER;
+/** Who /users/me names; null answers 503. */
+let me: typeof OWNER | null;
 
 beforeEach(() => {
   _resetSessionUserForTest();
   vi.stubGlobal("fetch", vi.fn((input: string | URL | undefined) => {
+    if (String(input) === "/setup-api/users/me" && me === null) return Promise.resolve({ ok: false, status: 503, json: () => Promise.resolve({}) });
     const body = ({
       "/setup-api/users/me": me,
       "/setup-api/harness/mcp": { enabled: true, registered: { openclaw: true, hermes: null } },
@@ -61,6 +64,9 @@ afterEach(() => {
   vi.unstubAllGlobals();
   delete (window as PendingWindow).__clawboxPendingSettingsSection;
 });
+
+/** Every answer already out has landed. */
+const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
 
 const posts = (route: string) =>
   vi.mocked(fetch).mock.calls.filter(([input, init]) => String(input) === route && init?.method === "POST");
@@ -91,10 +97,29 @@ describe.each(PAGES)("Settings → %s, %s", (page, route, switches) => {
     }));
     (window as PendingWindow).__clawboxPendingSettingsSection = page;
     render(<SettingsApp ui={ui} />);
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+    await settle();
     for (const id of switches) expect(screen.queryByTestId(id)).toBeNull();
     sayWho();
     for (const id of switches) expect(await screen.findByTestId(id)).toBeDisabled();
+  });
+
+  it("stays locked when the box could not say who is signed in, and opens once it names the owner", async () => {
+    me = null;
+    (window as PendingWindow).__clawboxPendingSettingsSection = page;
+    render(<SettingsApp ui={ui} />);
+    for (const id of switches) {
+      const sw = await screen.findByTestId(id);
+      expect(sw).toBeDisabled();
+      expect(sw).toHaveAccessibleDescription(OWNER_ONLY);
+      fireEvent.click(sw);
+    }
+    expect(posts(route)).toHaveLength(0);
+    // Coming back to the page asks again who is looking.
+    me = OWNER;
+    act(() => dispatchOpenSettingsSection("appearance"));
+    await waitFor(() => expect(screen.queryByTestId(switches[0])).toBeNull());
+    act(() => dispatchOpenSettingsSection(page));
+    await waitFor(() => expect(screen.getByTestId(switches[0])).toBeEnabled());
   });
 
   it("is the owner's to press, with nothing said", async () => {
@@ -120,6 +145,25 @@ describe("the work a Settings row started", () => {
     me = SECOND;
     render(<BackgroundTaskInline taskId="t1" />);
     await screen.findByTestId("settings-task-log-toggle");
-    await waitFor(() => expect(screen.queryByTestId("settings-task-cancel")).toBeNull());
+    await settle();
+    expect(screen.queryByTestId("settings-task-cancel")).toBeNull();
+  });
+
+  it("has none when the box could not say who is signed in", async () => {
+    me = null;
+    render(<BackgroundTaskInline taskId="t1" />);
+    await screen.findByTestId("settings-task-log-toggle");
+    await settle();
+    expect(screen.queryByTestId("settings-task-cancel")).toBeNull();
+  });
+
+  it("has none while the box has not said yet", async () => {
+    me = SECOND;
+    const answered = fetch;
+    vi.stubGlobal("fetch", vi.fn((input: string | URL) => (String(input) === "/setup-api/users/me" ? new Promise(() => {}) : answered(input))));
+    render(<BackgroundTaskInline taskId="t1" />);
+    await screen.findByTestId("settings-task-log-toggle");
+    await settle();
+    expect(screen.queryByTestId("settings-task-cancel")).toBeNull();
   });
 });

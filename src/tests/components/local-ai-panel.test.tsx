@@ -16,6 +16,12 @@ import { clawkeepTranslations } from "@/lib/clawkeep-translations";
 import LocalAiPanel from "@/components/LocalAiPanel";
 import { OPEN_APP_EVENT, PROVIDERS_CHANGED_EVENT } from "@/lib/ui-events";
 
+// Stopping a task is the owner's (TASK-4318): the person looking here is the owner.
+vi.mock("@/lib/use-session-user", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/use-session-user")>()),
+  useSessionUser: () => ({ username: "clawbox", isOwner: true, multiUser: false, openclawShared: false, orgMode: false }),
+}));
+
 function model(over: Record<string, unknown>) {
   return {
     id: "x", name: "X", kind: "llm", runtime: "llama.cpp", installed: true, enabled: null,

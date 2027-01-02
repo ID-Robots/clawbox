@@ -15,7 +15,8 @@ import type { PageProps } from "../SettingsPage";
 
 /** The engine that runs the assistant, and what it may touch: its tools, the protected files, the screen. */
 export function HarnessPage({ titleId, state: { t }, sessionUser }: PageProps) {
-  const locked = sessionUser?.isOwner === false;
+  // Only a confirmed owner: a lookup that failed is not one.
+  const locked = sessionUser?.isOwner !== true;
   return (
     <>
       <PageHeader id={titleId} title={t("set.harness")} about={t("set.harness.about")} />
@@ -40,7 +41,7 @@ export function JobsPage({ titleId, state: { t }, links, sessionUser }: PageProp
     <>
       <PageHeader id={titleId} title={t("set.jobs")} about={t("set.jobs.about")} />
       <div className="k-host set-stack">
-        {sessionUser !== undefined && <BackgroundJobsPanel locked={sessionUser?.isOwner === false} />}
+        {sessionUser !== undefined && <BackgroundJobsPanel locked={sessionUser?.isOwner !== true} />}
         <JobAlertsPanel show={links.showJobAlerts} onShown={links.jobAlertsShown} />
       </div>
     </>

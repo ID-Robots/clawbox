@@ -124,8 +124,8 @@ export function BackgroundTaskProgress({
   const current = task.steps.find((s) => s.state === "running") ?? null;
   const stepIndex = current ? task.steps.indexOf(current) + 1 : null;
   const stopping = running && (task.cancelRequested === true || cancelAsked);
-  // Stopping it is the owner's: the route refuses anybody else (TASK-4318).
-  const mayStop = useSessionUser()?.isOwner !== false;
+  // Stopping it is the owner's: the route refuses anybody else (TASK-4318), so it is offered once the box has named them.
+  const mayStop = useSessionUser()?.isOwner === true;
   const cancellable = mayStop && onCancel !== undefined && canCancelBackgroundTask(task) && !cancelAsked;
   // Where Cancel would be, on work that has none (a root step: the box may
   // start it, never stop it half-way) — so the owner is not left looking for

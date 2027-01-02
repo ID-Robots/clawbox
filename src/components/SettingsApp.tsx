@@ -78,8 +78,8 @@ export default function SettingsApp({ ui, asPage = false }: SettingsAppProps) {
   const { page: asked, setPage, atList, setAtList, monitorsAsked, setMonitorsAsked } = links;
 
   // ── Who is looking ──
-  // A lookup that failed (null) is asked again each time a page of the box itself opens.
-  const sessionUser = useSettledSessionUser(asked === "system" || asked === "people");
+  // A lookup that failed (null) is asked again each time a page of the box itself, or one only the owner may change, opens.
+  const sessionUser = useSettledSessionUser(asked === "system" || asked === "people" || asked === "harness" || asked === "jobs");
   // A trial box (TASK-3232): WiFi and the hotspot open "Available only on the
   // real ClawBox" instead of acting; every other box acts as before.
   const realOnly = useRealClawBoxOnly();
