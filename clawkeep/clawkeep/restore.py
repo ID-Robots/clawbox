@@ -997,6 +997,8 @@ def _restore_snapshot(
                     allowed_roots=allowed_roots,
                     skipped=skipped_members,
                 )
+                if kind == hermes.SESSION_OWNERS_KIND:
+                    hermes.keep_session_owners(swap_source, target)
                 backup = _swap_into_place(swap_source, target, ts=ts)
                 if v.sqlite:
                     # DEFERRED, not done here. Retiring the sidecars is the one

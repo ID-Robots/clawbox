@@ -166,6 +166,9 @@ class HermesAsset:
     sqlite: bool = False
 
 
+#: The record of whose each Hermes session is.
+SESSION_OWNERS_KIND = "session-owners"
+
 ASSETS: tuple[HermesAsset, ...] = (
     HermesAsset("config", "config.yaml", entry="file"),
     HermesAsset("credentials", ".env", entry="file", credential_bearing=True),
@@ -181,7 +184,7 @@ ASSETS: tuple[HermesAsset, ...] = (
     HermesAsset("identity", "agent-identity", root="clawbox"),
     # Whose each Hermes session is, on a box with more people (src/lib/chat-scope-server.ts). Without it the
     # owner's restored store would hold other people's old chats as the owner's, and nobody could go on with theirs.
-    HermesAsset("session-owners", "hermes-chat-sessions.json", entry="file", root="data"),
+    HermesAsset(SESSION_OWNERS_KIND, "hermes-chat-sessions.json", entry="file", root="data"),
 )
 
 #: The same allowlist keyed by kind — a TEST-ONLY mirror of :data:`ASSETS`,
@@ -271,6 +274,21 @@ def _root_for(asset: HermesAsset) -> Path:
 
 def source_path(asset: HermesAsset) -> Path:
     return _root_for(asset) / asset.relative
+
+
+def keep_session_owners(restored: Path, current: Path) -> None:
+    """Add what this box's record says to the restored one, before it takes its place.
+
+    A person the snapshot does not have keeps their profile, so their sessions
+    must stay theirs; and one who was removed since stays removed. A record
+    that cannot be read adds nothing."""
+    try:
+        now = json.loads(current.read_text(encoding="utf-8"))
+        then = json.loads(restored.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    if isinstance(now, dict) and isinstance(then, dict):
+        restored.write_text(json.dumps({**then, **now}), encoding="utf-8")
 
 
 def _tar_name(target: Path) -> str:

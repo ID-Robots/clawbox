@@ -478,6 +478,25 @@ def test_a_backup_from_before_people_had_profiles_restores_and_leaves_theirs_alo
     assert _said(maria / "state.db") == ["since then"]
 
 
+def test_a_restore_keeps_whose_the_sessions_since_the_snapshot_are(
+    edition_file: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    home = _hermes_box(edition_file, tmp_path, monkeypatch)
+    _seed(home)
+    owners = home / "clawbox" / "data" / "hermes-chat-sessions.json"
+    owners.parent.mkdir(parents=True)
+    owners.write_text('{"s1": "desktop-user-maria", "s2": "desktop-user-ivan"}', encoding="utf-8")
+    owners.chmod(0o600)
+    made = agent.create_archive(_cfg(), output_dir=tmp_path / "out").path
+    # Since then maria was removed and petya came.
+    owners.write_text('{"s1": "removed-user", "s3": "desktop-user-petya"}', encoding="utf-8")
+    _restore(made)
+    assert json.loads(owners.read_text()) == {
+        "s1": "removed-user", "s2": "desktop-user-ivan", "s3": "desktop-user-petya",
+    }
+    assert owners.stat().st_mode & 0o777 == 0o600
+
+
 def test_a_snapshot_does_not_choose_where_a_persons_store_lands(
     edition_file: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
