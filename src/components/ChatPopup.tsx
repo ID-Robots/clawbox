@@ -895,13 +895,16 @@ function writeStoredTabs(storageKey: string, stored: StoredTabs): void {
  * What one chat still has to say — its draft and its waiting messages — kept
  * beside the tab list, under the same person's key, so a reload loses neither
  * (TASK-4296). Words only: a file's name is all that is kept of it. `sent` is
- * when a page took the message for sending; it goes once the box has it.
+ * when a page took the message for sending, `by` which one; it goes once the
+ * box has it. `shared`: a second page has read it, and may take it too.
  */
-interface KeptSend { id: string; text: string; voice?: boolean; asked?: boolean; background?: boolean; files?: string[]; sent?: number }
+interface KeptSend { id: string; text: string; voice?: boolean; asked?: boolean; background?: boolean; files?: string[]; sent?: number; by?: string; shared?: boolean }
 interface KeptComposer { draft: string; files: string[]; queue: KeptSend[] }
 
 /** A message taken for sending this recently may still be on its way from another window. */
 const KEPT_SEND_IN_FLIGHT_MS = 10_000
+/** How long a page's claim on a shared message must stand: two windows write without seeing each other at once, and the last one has it. */
+const KEPT_SEND_CLAIM_MS = 200
 /** How often a chat with restored messages asks whether it is free. */
 const KEPT_SEND_POLL_MS = 5_000
 /** How long a chat's answer has ended before a page that does not show it sends what it only found kept. */
@@ -1731,6 +1734,8 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
   // strip: the previous behaviour was to return early on a non-OK response,
   // which is indistinguishable to the user from a paste that never fired.
   const [attachmentError, setAttachmentError] = useState<(StagingFailure & { file: string }) | null>(null)
+  // The files the draft had before a reload, by name: kept with it, and said, until it is sent or the owner puts the note away.
+  const [draftLostFiles, setDraftLostFiles] = useState<string[]>([])
   // What is still on its way to the box — a chip per file or dropped folder,
   // so a big upload is not a composer that looks like nothing happened.
   const uploadTracker = useChatUploads()
@@ -2422,45 +2427,75 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
   const forgetKeptSend = useCallback((key: string, turnId: string) => {
     updateKept(key, kept => ({ ...kept, queue: kept.queue.filter(q => queuedTurnId(q) !== turnId) }))
   }, [updateKept])
-  /** Take a waiting message for sending, before it is sent. False: another window has. */
-  const claimKeptSend = useCallback((key: string, id: string): boolean => {
-    if (!keptIdsRef.current.get(key)?.delete(id)) return true
-    let mine = false
-    updateKept(key, kept => ({
-      ...kept,
-      queue: kept.queue.map(q => {
-        if (q.id !== id || q.sent) return q
-        mine = true
-        return { ...q, sent: Date.now() }
-      }),
-    }))
-    return mine
-  }, [updateKept])
-  /** What a chat off screen was left with: in this page, before the reload, and in a window of its own since. */
+  // Sends the next waiting message of a chat that is not on screen, once its answer has ended.
+  const sendBehindRef = useRef<(key: string, asked?: string) => void>(() => {})
+  // Asks, a little later, whether the chats off screen that still have a waiting message are free.
+  const askBehindRef = useRef<() => void>(() => {})
+  const [pageId] = useState(uuid)
+  // The draft this page last kept, by chat: what the browser holds instead is newer.
+  const keptDraftsRef = useRef<Map<string, string>>(new Map())
+  /**
+   * Take a waiting message for sending, before it is sent. `theirs`: another
+   * window has it, or called it off. `soon`: it is asked again when the claim
+   * has stood long enough; until then the message stays where it is.
+   */
+  const claimKeptSend = useCallback((key: string, id: string): 'mine' | 'theirs' | 'soon' => {
+    const ids = keptIdsRef.current.get(key)
+    if (!ids?.has(id)) return 'mine'
+    const storageKey = `${tabsStorageKeyRef.current}:unsent:${key}`
+    const held = readKeptComposer(storageKey).queue.find(q => q.id === id)
+    if (!held || (held.sent && held.by !== pageId)) {
+      ids.delete(id)
+      return 'theirs'
+    }
+    const sent = held.sent ?? Date.now()
+    const written = Boolean(held.sent) || updateKept(key, kept => ({ ...kept, queue: kept.queue.map(q => (q.id === id ? { ...q, sent, by: pageId } : q)) }))
+    const left = sent + KEPT_SEND_CLAIM_MS - Date.now()
+    if (written && held.shared && left > 0) {
+      window.setTimeout(() => {
+        setUnprovenMoves(n => n + 1)
+        // The owner may have left the chat meanwhile.
+        sendBehindRef.current(key, id)
+      }, left)
+      return 'soon'
+    }
+    ids.delete(id)
+    return 'mine'
+  }, [updateKept, pageId])
+  /**
+   * What a chat off screen was left with: in this page, before the reload, and
+   * in a window of its own since. Of what this page had kept, only what is
+   * still kept: the rest was sent or called off in another window.
+   */
   const stashFor = useCallback((key: string) => {
     const held = tabStashRef.current.get(key)
     const ids = keptIdsRef.current.get(key)
     const kept = readKeptComposer(`${tabsStorageKeyRef.current}:unsent:${key}`)
     const waiting = kept.queue.filter(q => !q.sent && !ids?.has(q.id))
-    keptIdsRef.current.set(key, new Set([...(ids ?? []), ...waiting.map(q => q.id)]))
+    const still = new Set(kept.queue.filter(q => !q.sent || q.by === pageId).map(q => q.id))
+    const ours = (held?.queuedSends ?? []).filter(q => !ids?.has(q.id) || still.has(q.id))
+    keptIdsRef.current.set(key, new Set([...[...(ids ?? [])].filter(id => still.has(id)), ...waiting.map(q => q.id)]))
+    if (waiting.length > 0) updateKept(key, now => ({ ...now, queue: now.queue.map(q => ({ ...q, shared: true })) }))
     if (waiting.length > 0 || (!ids && kept.queue.length > 0)) {
       unprovenRef.current.add(key)
       setUnprovenMoves(n => n + 1)
     }
     if (!held && !kept.draft && kept.files.length === 0 && waiting.length === 0) return undefined
+    const fromKept = !held || keptDraftsRef.current.get(key) === held.input
+    if (fromKept) keptDraftsRef.current.set(key, kept.draft)
     const stash = {
       attachments: [], runId: null, voiceTurnKey: null, askedTurnKey: null,
       ...held,
-      input: kept.draft || (held?.input ?? ''),
-      lostFiles: held ? [] : kept.files,
+      input: fromKept ? kept.draft : held.input,
+      lostFiles: fromKept ? kept.files.filter(name => !held?.attachments.some(a => a.name === name)) : held.lostFiles,
       queuedSends: [
-        ...(held?.queuedSends ?? []),
-        ...waiting.map(({ files, ...q }): QueuedSend => ({ ...q, attachments: [], restored: true, ...(files?.length ? { lostFiles: files } : {}) })),
+        ...ours,
+        ...waiting.map(({ id, text, voice, asked, background, files }): QueuedSend => ({ id, text, voice, asked, background, attachments: [], restored: true, ...(files?.length ? { lostFiles: files } : {}) })),
       ],
     }
     tabStashRef.current.set(key, stash)
     return stash
-  }, [])
+  }, [updateKept, pageId])
   /**
    * A chat with restored messages is free. One that a page had taken for
    * sending is done when the conversation holds it; otherwise nobody can say
@@ -2469,13 +2504,15 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
    */
   const proveFree = useCallback((key: string, read: readonly ChatMessage[] | null) => {
     if (!unprovenRef.current.has(key) || key !== sessionKeyRef.current) return
-    const taken = readKeptComposer(`${tabsStorageKeyRef.current}:unsent:${key}`).queue.filter(q => q.sent)
+    // Not one this page is taking right now (`claimKeptSend`).
+    const isTaken = (q: KeptSend) => Boolean(q.sent) && !keptIdsRef.current.get(key)?.has(q.id)
+    const taken = readKeptComposer(`${tabsStorageKeyRef.current}:unsent:${key}`).queue.filter(isTaken)
     if (taken.length > 0) {
       if (!read) return
       const there = new Set(read.map(m => (m.role === 'user' ? runIdOf(m.idempotencyKey) : undefined)))
       const unclear = taken.filter(q => !there.has(queuedTurnId(q)))
       if (unclear.some(q => Date.now() - (q.sent ?? 0) < KEPT_SEND_IN_FLIGHT_MS)) return
-      updateKept(key, kept => ({ ...kept, queue: kept.queue.filter(q => !q.sent) }))
+      updateKept(key, kept => ({ ...kept, queue: kept.queue.filter(q => !isTaken(q)) }))
       const words = unclear.filter(q => !q.files?.length).map(q => q.text)
       if (words.length > 0) setInput(prev => joinDrafts(...words, prev))
       const withFiles = unclear.filter(q => q.files?.length).map((q): QueuedSend => ({ id: q.id, text: q.text, attachments: [], asked: q.asked, lostFiles: q.files }))
@@ -2484,8 +2521,6 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
     unprovenRef.current.delete(key)
     setUnprovenMoves(n => n + 1)
   }, [updateKept])
-  // Sends the next waiting message of a chat that is not on screen, once its answer has ended.
-  const sendBehindRef = useRef<(key: string, late?: boolean) => void>(() => {})
   const chatGoneRef = useRef(false)
   // Waiting messages the long-conversation card holds (`admitTurn`), kept until it lets them go.
   const onCardRef = useRef<{ key: string; turnId: string }[]>([])
@@ -2784,7 +2819,10 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
         greetedRef.current = true
         setQueuedSends(prev => [...back.queuedSends, ...prev])
       }
-      if (back.lostFiles?.length) setAttachmentError({ reason: 'notKept', detail: null, file: back.lostFiles.join(', ') })
+      if (back.lostFiles?.length) {
+        setDraftLostFiles(back.lostFiles)
+        setAttachmentError({ reason: 'notKept', detail: null, file: back.lostFiles.join(', ') })
+      }
     }
     void syncTabsRef.current()
     return bound
@@ -4734,8 +4772,9 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
       // Every read may find one, the 5-second refresh included, and
       // `attachTurn` ignores it while this page already has a run going.
       if (liveTurn) attachTurnRef.current(keyAtCall)
-      // Busy with a run this page does not follow: its end, or the next read, asks again.
-      if (!activeRun || sendingRef.current) proveFree(keyAtCall, chatMsgs)
+      // Free: the gateway said so, or Hermes has no turn on. Busy with a run this
+      // page does not follow, or a gateway that did not say: its end, or the next read, asks again.
+      if (sendingRef.current || (caps.hasLiveConnection ? activeRun === false : !liveTurn)) proveFree(keyAtCall, chatMsgs)
 
       // Open the FIRST conversation, but only on a box that actually has an
       // introduction waiting.
@@ -4959,7 +4998,7 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
     // The status line of a run left going rides with it too: its clock counts
     // from when the turn started, not from when the owner came back (TASK-2494).
     const turn = sendingRef.current && turnLineRef.current.startedAt > 0 ? { ...turnLineRef.current, verb: turnVerbRef.current } : null
-    if (oldKey) tabStashRef.current.set(oldKey, { input, queuedSends, attachments, runId: runIdRef.current, voiceTurnKey: voiceTurnKeyRef.current, askedTurnKey: askedTurnKeyRef.current, turn, messages: messagesRef.current })
+    if (oldKey) tabStashRef.current.set(oldKey, { input, queuedSends, attachments, lostFiles: draftLostFiles, runId: runIdRef.current, voiceTurnKey: voiceTurnKeyRef.current, askedTurnKey: askedTurnKeyRef.current, turn, messages: messagesRef.current })
     voiceTurnKeyRef.current = null
     // Rides with the tab for the same reason: a question typed in THIS tab and
     // still running is owed its clip when the owner comes back, and a single
@@ -5036,6 +5075,7 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
     // The staged files too — a screenshot attached in one conversation must
     // not ride into another and be sent with its next message.
     setAttachments(stash?.attachments ?? [])
+    setDraftLostFiles(stash?.lostFiles ?? [])
     setAttachmentError(stash?.lostFiles?.length ? { reason: 'notKept', detail: null, file: stash.lostFiles.join(', ') } : null)
     // Its run is still going: Stop stays available and the composer queues,
     // exactly as if the owner had never left.
@@ -5102,7 +5142,7 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
         setMessages(prev => [...prev, { role: 'system', text: storedError, timestamp: Date.now() }])
       }
     }
-  }, [input, queuedSends, attachments, clearTranscript, endImageWait, loadHistory, wsRequest, markActiveSeen, stashFor])
+  }, [input, queuedSends, attachments, draftLostFiles, clearTranscript, endImageWait, loadHistory, wsRequest, markActiveSeen, stashFor])
   useEffect(() => { switchSessionRef.current = switchSession }, [switchSession])
 
   /**
@@ -7749,6 +7789,7 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
     const currentAttachments = [...attachments]
     setInput('')
     setAttachments([])
+    setDraftLostFiles([])
     setAttachmentError(null)
     // Same ref-based decision as enqueueRun, for the same reason: an Enter can
     // land while the drain is mid-handoff and the closure still says idle.
@@ -7800,8 +7841,10 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
   useEffect(() => {
     const key = sessionKeyRef.current
     if (!keptIdsRef.current.has(key)) return
-    updateKept(key, kept => ({ ...kept, draft: input, files: attachments.map(a => a.name) }))
-  }, [input, attachments, activeTabKey, mainSessionKey, updateKept])
+    const files = [...new Set([...draftLostFiles, ...attachments.map(a => a.name)])]
+    if (updateKept(key, kept => ({ ...kept, draft: input, files }))) keptDraftsRef.current.set(key, input)
+    else keptDraftsRef.current.delete(key)
+  }, [input, attachments, draftLostFiles, activeTabKey, mainSessionKey, updateKept])
   useEffect(() => {
     const key = sessionKeyRef.current
     const ids = keptIdsRef.current.get(key)
@@ -7813,14 +7856,14 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
     const written = updateKept(key, kept => ({
       ...kept,
       queue: [
-        ...kept.queue.filter(q => q.sent || !gone.includes(q.id)),
+        ...kept.queue.filter(q => !gone.includes(q.id) || (q.sent && q.by !== pageId)),
         ...added.filter(q => !kept.queue.some(k => k.id === q.id)).map(({ id, text, voice, asked, background, lostFiles, attachments: files }): KeptSend => ({
           id, text, voice, asked, background, files: lostFiles ?? files.map(a => a.name),
         })),
       ],
     }))
     if (written) for (const q of added) ids.add(q.id)
-  }, [queuedSends, activeTabKey, mainSessionKey, updateKept])
+  }, [queuedSends, activeTabKey, mainSessionKey, updateKept, pageId])
   // Restored messages wait for a chat the box says is busy, or that did not answer: ask again.
   useEffect(() => {
     if (!unprovenRef.current.has(sessionKeyRef.current) || (caps.hasLiveConnection && status !== 'connected')) return
@@ -7841,9 +7884,11 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
     if (!next) return
     // Nobody pressed Send on it, or not since the reload: it waits out a reconnect until the open questions are read again.
     if ((next.background || next.restored) && caps.hasLiveConnection && (status !== 'connected' || !questionsRead)) return
+    const claim = claimKeptSend(key, next.id)
+    if (claim === 'soon') return
     setQueuedSends(queuedSends.filter(q => q !== next))
-    if (!claimKeptSend(key, next.id)) {
-      // Another window is sending it, so the chat is busy: what is left waits until the box says otherwise.
+    if (claim === 'theirs') {
+      // Another window is sending it, so the chat may be busy: what is left waits until the box says otherwise.
       unprovenRef.current.add(key)
       setUnprovenMoves(n => n + 1)
       return
@@ -7851,7 +7896,8 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
     startRun(next.text, next.attachments, { voice: next.voice === true, asked: next.asked === true, background: next.background === true, id: next.id })
   }, [sending, queuedSends, questions, openQuestion, startRun, goneRole, caps.hasLiveConnection, status, questionsRead, unprovenMoves, claimKeptSend])
 
-  const sendBehind = useCallback((key: string, late = false) => {
+  /** `asked`: the message this was put off for, and no other — a later one may be behind a turn another window has started. */
+  const sendBehind = useCallback((key: string, asked?: string) => {
     // A tab's own window has no chat behind it.
     if (pinned || key === sessionKeyRef.current || busyKeysRef.current.has(key) || withdrawingKeysRef.current.has(key)) return
     const tab = tabsRef.current.find(tb => tb.key === key)
@@ -7861,19 +7907,22 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
     const stash = stashFor(key)
     const next = stash?.queuedSends.find(q => !q.lostFiles)
     if (!stash || !next) return
+    if (asked && next.id !== asked) { askBehindRef.current(); return }
     // Found in the browser, not typed here: a window that has this chat on screen goes first.
-    if (next.restored && !late) {
-      window.setTimeout(() => sendBehindRef.current(key, true), KEPT_SEND_BEHIND_MS)
+    if (next.restored && !asked) {
+      window.setTimeout(() => sendBehindRef.current(key, next.id), KEPT_SEND_BEHIND_MS)
       return
     }
     // Another window is sending the one before it.
     const { queue } = readKeptComposer(`${tabsStorageKeyRef.current}:unsent:${key}`)
     const ahead = queue.slice(0, Math.max(0, queue.findIndex(q => q.id === next.id)))
-    if (ahead.some(q => q.sent && Date.now() - q.sent < KEPT_SEND_IN_FLIGHT_MS)) return
+    if (ahead.some(q => q.sent && Date.now() - q.sent < KEPT_SEND_IN_FLIGHT_MS)) { askBehindRef.current(); return }
+    const claim = claimKeptSend(key, next.id)
+    if (claim === 'soon') return
     stash.queuedSends = stash.queuedSends.filter(q => q !== next)
     // Its chip's thumbnails are released by the sweep below.
     setDroppedStashes(n => n + 1)
-    if (!claimKeptSend(key, next.id)) return
+    if (claim === 'theirs') { askBehindRef.current(); return }
     const idempotencyKey = queuedTurnId(next)
     if (longChatRef.current.admitTurn(key, { text: next.text, attachments: next.attachments, voice: next.voice, asked: next.asked, background: next.background }, true)) {
       onCardRef.current.push({ key, turnId: idempotencyKey })
@@ -7890,6 +7939,30 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
     void dispatchTurn(next.text, next.attachments, idempotencyKey, false, { sessionKey: key, role: roleTabIdentity(key) })
   }, [pinned, installedRoles, stashFor, claimKeptSend, dispatchTurn, roleTabIdentity])
   useEffect(() => { sendBehindRef.current = sendBehind }, [sendBehind])
+  // A chat off screen whose answer ended while no page, or no connection, was
+  // there to see it: the box is asked, until it says the chat is free.
+  useEffect(() => {
+    if (pinned || !mainSessionKey || (caps.hasLiveConnection && status !== 'connected')) return
+    let over = false
+    let timer: number | undefined
+    const later = () => {
+      if (!over && timer === undefined) timer = window.setTimeout(() => { timer = undefined; void ask() }, KEPT_SEND_POLL_MS)
+    }
+    const ask = async () => {
+      const behind = [mainSessionKey, ...tabsRef.current.map(tb => tb.key)].filter(key =>
+        key !== sessionKeyRef.current && !busyKeysRef.current.has(key) && stashFor(key)?.queuedSends.some(q => !q.lostFiles))
+      if (behind.length > 0) later()
+      await Promise.all(behind.map(async key => {
+        if (await adapter.conversationFree?.(key) && !over) sendBehindRef.current(key)
+      }))
+    }
+    askBehindRef.current = later
+    void ask()
+    return () => {
+      over = true
+      window.clearTimeout(timer)
+    }
+  }, [pinned, mainSessionKey, activeTabKey, caps.hasLiveConnection, status, adapter, stashFor])
 
   const cancelQueuedSend = useCallback((id: string) => {
     setQueuedSends(prev => prev.filter(q => q.id !== id))
@@ -7898,6 +7971,7 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
   const editQueuedSend = useCallback((q: QueuedSend) => {
     cancelQueuedSend(q.id)
     setInput(prev => joinDrafts(prev, q.text))
+    setDraftLostFiles(prev => [...prev, ...(q.lostFiles ?? [])])
     setAttachmentError({ reason: 'notKept', detail: null, file: (q.lostFiles ?? []).join(', ') })
     inputRef.current?.focus()
   }, [cancelQueuedSend])
@@ -10629,7 +10703,10 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
             {attachmentError.detail ? ` ${attachmentError.detail}` : ''}
           </span>
           <button
-            onClick={() => setAttachmentError(null)}
+            onClick={() => {
+              if (attachmentError.reason === 'notKept') setDraftLostFiles([])
+              setAttachmentError(null)
+            }}
             className="chat-link-button"
           >
             {t('chat.voice.dismiss')}

@@ -1018,6 +1018,17 @@ export class HermesAdapter implements HarnessAdapter {
     return this.sessionModels.get(sessionKey) ?? null;
   }
 
+  async conversationFree(sessionKey: string): Promise<boolean> {
+    try {
+      const res = await this.fetchImpl(`${TRANSCRIPT_ROUTE}?sessionKey=${encodeURIComponent(sessionKey)}&limit=1`, { cache: "no-store", signal: AbortSignal.timeout(TRANSCRIPT_TIMEOUT_MS) });
+      if (!res.ok) return false;
+      const data = await readJsonBody(res);
+      return Array.isArray(data?.messages) && data.liveTurn !== true;
+    } catch {
+      return false;
+    }
+  }
+
   /**
    * The session's live history as `state.db` holds it, estimated in tokens by
    * the size route, with Hermes' own compression line for the local window as

@@ -37,6 +37,8 @@ let histories: Record<string, Row[]> = {};
 let running: Record<string, string> = {};
 /** `chat.send` gets no answer: the page goes before one comes. */
 let deaf = false;
+/** The gateway does not say whether a run is on. */
+let silent = false;
 /** Set for a chat on Local AI: how long its conversation is, in tokens. */
 let localTokens = 0;
 /** What the gateway took, in order. A key it has seen starts nothing. */
@@ -64,7 +66,7 @@ class FakeGatewayWs {
     if (frame.method === "connect") {
       this.respond(frame.id, { snapshot: { sessionDefaults: { mainSessionKey: mainKey } } });
     } else if (frame.method === "chat.history") {
-      this.respond(frame.id, { messages: histories[key] ?? [], sessionInfo: { hasActiveRun: key in running } });
+      this.respond(frame.id, { messages: histories[key] ?? [], sessionInfo: silent ? {} : { hasActiveRun: key in running } });
     } else if (frame.method === "chat.send") {
       const id = String(params.idempotencyKey);
       turns.push({ key, text: String(params.message), id });
@@ -122,7 +124,8 @@ function installFetch() {
 }
 
 async function settle(ms = 40) {
-  await act(async () => { await new Promise((r) => setTimeout(r, ms)); });
+  // In steps: what a timer sets is drawn only when `act` ends.
+  for (let left = ms; left > 0; left -= 40) await act(async () => { await new Promise((r) => setTimeout(r, Math.min(left, 40))); });
 }
 
 /** Open the page as this person: `null` is the owner. */
@@ -178,6 +181,7 @@ beforeEach(() => {
   histories = { [MAIN]: [assistant(SEED_TEXT)] };
   running = {};
   deaf = false;
+  silent = false;
   localTokens = 0;
   turns.length = 0;
   closed.length = 0;
@@ -224,7 +228,7 @@ describe("what was not sent yet survives a reload (TASK-4296)", () => {
 
     // Its chat is free now: it goes out, and the draft stays a draft.
     await answer(MAIN, "Here is the week.");
-    expect(turns.map(({ key, text }) => [key, text])).toEqual([[MAIN, "plan my week"], [MAIN, "and the weekend"]]);
+    await waitFor(() => expect(turns.map(({ key, text }) => [key, text])).toEqual([[MAIN, "plan my week"], [MAIN, "and the weekend"]]));
     expect(box().value).toBe("half a sent");
     expect(tab).not.toBe(MAIN);
   });
@@ -284,15 +288,104 @@ describe("what was not sent yet survives a reload (TASK-4296)", () => {
     await settle(80);
 
     await answer(MAIN, "Here is the week.");
-    await settle(80);
+    await settle(400);
     expect(sentTexts()).toEqual(["plan my week", "first"]);
     await answer(MAIN, "First done.");
-    await settle(80);
+    await settle(400);
     expect(sentTexts()).toEqual(["plan my week", "first", "second"]);
     await answer(MAIN, "Second done.");
-    await settle(80);
+    await settle(400);
     expect(sentTexts()).toEqual(["plan my week", "first", "second"]);
     expect(waiting()).toEqual([]);
+  });
+
+  it("sends it once when both pages take it at the same moment", async () => {
+    await open();
+    await say("plan my week");
+    await say("first");
+    await reload();
+    render(<ChatPopup isOpen onClose={() => {}} />);
+    await waitFor(() => expect(waiting()).toEqual(["first", "first"]));
+    await settle(80);
+
+    // Two processes: what one page writes is not there yet when the other reads.
+    const set = Storage.prototype.setItem;
+    const get = Storage.prototype.getItem;
+    let late: (() => void) | null = null;
+    let overlapped = 0;
+    const setting = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key: string, value: string) {
+      if (!overlapped && key.includes(":unsent:") && value.includes('"sent":')) {
+        overlapped += 1;
+        late = () => set.call(this, key, value);
+        return;
+      }
+      set.call(this, key, value);
+    });
+    const getting = vi.spyOn(Storage.prototype, "getItem").mockImplementation(function (this: Storage, key: string) {
+      const before = get.call(this, key);
+      if (key.includes(":unsent:")) { const publish = late; late = null; publish?.(); }
+      return before;
+    });
+    await answer(MAIN, "Here is the week.");
+    await settle(600);
+    setting.mockRestore();
+    getting.mockRestore();
+    expect(overlapped).toBe(1);
+    expect(sentTexts()).toEqual(["plan my week", "first"]);
+    await answer(MAIN, "First done.");
+    await settle(400);
+    expect(sentTexts()).toEqual(["plan my week", "first"]);
+    expect(waiting()).toEqual([]);
+  });
+
+  it("does not bring back what was called off, or sent, in the chat's own window", async () => {
+    await open();
+    const tab = await newTab();
+    await say("in the tab");
+    await say("called off there");
+    write("sent there");
+    await show(MAIN);
+    const own = render(<ChatPopup isOpen onClose={() => {}} windowSession={tab} windowTitle="Chat" />);
+    const there = within(own.container);
+    await waitFor(() => expect(there.getByTestId("chat-queued-send")).toHaveTextContent("called off there"));
+    fireEvent.click(there.getByTestId("chat-queued-send").querySelector("button:last-of-type")!);
+    await settle();
+    fireEvent.keyDown(there.getByRole("textbox"), { key: "Enter" });
+    await settle(80);
+    own.unmount();
+    await show(tab);
+    expect(waiting()).not.toContain("called off there");
+    expect(box().value).toBe("");
+    await answer(tab, "Done.");
+    await settle(400);
+    expect(sentTexts().filter((text) => text === "sent there")).toHaveLength(1);
+    expect(sentTexts()).not.toContain("called off there");
+  });
+
+  it("says a draft's file is gone after every reload, until the draft is sent", async () => {
+    await open();
+    const file = new File([new Uint8Array([1])], "plan.png", { type: "image/png" });
+    fireEvent.paste(box(), { clipboardData: { items: [{ kind: "file", type: "image/png", getAsFile: () => file }] } });
+    await waitFor(() => expect(screen.getByTestId("chat-attachments")).toBeInTheDocument());
+    write("what is in this picture");
+    await settle();
+    for (let n = 0; n < 2; n += 1) {
+      await reload();
+      expect(box().value).toBe("what is in this picture");
+      expect(screen.getByTestId("chat-attachment-error")).toHaveTextContent("plan.png is no longer attached.");
+    }
+    // Looking at another chat meanwhile does not lose it either.
+    await newTab();
+    expect(screen.queryByTestId("chat-attachment-error")).toBeNull();
+    await show(MAIN);
+    expect(screen.getByTestId("chat-attachment-error")).toHaveTextContent("plan.png is no longer attached.");
+    expect(turns).toEqual([]);
+    fireEvent.keyDown(box(), { key: "Enter" });
+    await settle();
+    expect(sentTexts()).toEqual(["what is in this picture"]);
+    await reload();
+    expect(screen.queryByTestId("chat-attachment-error")).toBeNull();
+    expect(box().value).toBe("");
   });
 
   it("does not send a message whose file is gone, and says so", async () => {
@@ -307,9 +400,9 @@ describe("what was not sent yet survives a reload (TASK-4296)", () => {
     cleanup();
     delete running[MAIN];
     await reload();
-    await settle(80);
     // The one behind it is not held up by it.
-    expect(sentTexts()).toEqual(["plan my week", "the next question"]);
+    await waitFor(() => expect(sentTexts()).toEqual(["plan my week", "the next question"]));
+    await settle(80);
     await answer(MAIN, "Answered.");
     expect(sentTexts()).toEqual(["plan my week", "the next question"]);
     const chip = screen.getByTestId("chat-queued-send");
@@ -455,6 +548,36 @@ describe("a waiting message of a chat in the background (TASK-4296)", () => {
     expect(sentTexts()).toHaveLength(3);
   });
 
+  it("goes out when that chat's answer ended while no page was open, and another chat is on screen", async () => {
+    await open();
+    await say("plan my week");
+    await say("first");
+    const tab = await newTab();
+    cleanup();
+    delete running[MAIN];
+    await reload();
+    expect(activeTab()).toBe(tab);
+    await waitFor(() => expect(turns.map(({ key, text }) => [key, text])).toEqual([[MAIN, "plan my week"], [MAIN, "first"]]));
+    expect(activeTab()).toBe(tab);
+    await settle(400);
+    expect(sentTexts()).toHaveLength(2);
+  });
+
+  it("waits for the one before it, taken by a window that is gone, no longer than that may still be on its way", async () => {
+    await open();
+    const tab = await newTab();
+    await show(MAIN);
+    running[tab] = "in-its-window";
+    window.localStorage.setItem(`clawbox-chat-tabs:unsent:${tab}`, JSON.stringify({ draft: "", files: [], queue: [{ id: "one", text: "one", sent: Date.now(), by: "gone" }, { id: "two", text: "two", asked: true }] }));
+    await answer(tab, "Answered.");
+    await settle(1_500);
+    expect(turns).toEqual([]);
+    takenAgo(60_000);
+    await waitFor(() => expect(sentTexts()).toEqual(["two"]), { timeout: 9_000 });
+    await show(tab);
+    await waitFor(() => expect(box().value).toBe("one"));
+  });
+
   it("does the same on Hermes, whose answer comes with the request", async () => {
     vi.unstubAllGlobals();
     const hermes = installHermesBox();
@@ -475,5 +598,55 @@ describe("a waiting message of a chat in the background (TASK-4296)", () => {
     await settle(80);
     expect(texts()).toHaveLength(2);
     expect(kept()).toEqual([]);
+  });
+
+  /** A Hermes box that says of the main chat whether a turn is on. */
+  function hermesBox() {
+    vi.unstubAllGlobals();
+    const hermes = installHermesBox();
+    const box = { hermes, live: true };
+    const inner = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn(async (input: unknown, init?: RequestInit) => {
+      const res = await inner(input as RequestInfo, init);
+      const url = String(input);
+      if (!url.includes("/setup-api/chat/history") || url.includes("-") && !url.includes("sessionKey=desktop&")) return res;
+      const body = await res.json() as object;
+      return { ok: true, json: async () => ({ ...body, ...(box.live ? { liveTurn: true } : {}) }) };
+    }));
+    window.localStorage.setItem("clawbox-chat-tabs:unsent:desktop", JSON.stringify({ draft: "", files: [], queue: [{ id: "waits", text: "first", asked: true }] }));
+    return box;
+  }
+
+  it("asks Hermes about a chat that is not on screen after a reload, and sends once it is free", async () => {
+    const box = hermesBox();
+    window.localStorage.setItem("clawbox-chat-tabs", JSON.stringify({ tabs: [{ key: "desktop-abcdef123456", label: "Chat 2", createdAt: 1 }], active: "desktop-abcdef123456", closed: [] }));
+    await mountHermesChat(box.hermes);
+    await settle(1_500);
+    expect(activeTab()).toBe("desktop-abcdef123456");
+    expect(box.hermes.chatPosts).toEqual([]);
+    box.live = false;
+    await waitFor(() => expect(box.hermes.chatPosts.map((post) => [post.sessionKey, post.message, post.turnId])).toEqual([["desktop", "first", "waits"]]), { timeout: 9_000 });
+  });
+
+  it("takes a Hermes chat with no turn on as free", async () => {
+    const box = hermesBox();
+    box.live = false;
+    await mountHermesChat(box.hermes);
+    await waitFor(() => expect(box.hermes.chatPosts.map((post) => post.message)).toEqual(["first"]));
+  });
+
+  it("does not take a gateway that did not say as free, and asks it again", async () => {
+    await open();
+    await say("plan my week");
+    await say("first");
+    cleanup();
+    silent = true;
+    await reload();
+    await settle(800);
+    expect(waiting()).toEqual(["first"]);
+    expect(sentTexts()).toEqual(["plan my week"]);
+    delete running[MAIN];
+    silent = false;
+    await waitFor(() => expect(sentTexts()).toEqual(["plan my week", "first"]), { timeout: 9_000 });
   });
 });
