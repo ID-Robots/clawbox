@@ -328,13 +328,11 @@ function deltaText(data: unknown): string | null {
   return typeof text === "string" ? text : null;
 }
 
-/** The turn a re-attaching page should follow: the newest running one, else the newest kept. With `turnId`, only that one. */
+/** The turn a re-attaching page should follow: the newest running one, the chat's own before a voice call's, else the newest kept. With `turnId`, only that one. */
 function latest(sessionKey: string, turnId?: string): LiveTurnState | null {
   const turns = (registry().get(sessionKey) ?? []).filter((turn) => !turnId || turn.id === turnId);
-  for (let i = turns.length - 1; i >= 0; i -= 1) {
-    if (!turns[i].ended) return turns[i];
-  }
-  return turns[turns.length - 1] ?? null;
+  const running = turns.filter((turn) => !turn.ended);
+  return running.findLast((turn) => !turn.callerSpeaks) ?? running.at(-1) ?? turns.at(-1) ?? null;
 }
 
 /**
@@ -457,8 +455,9 @@ export function holdEarlyStop(sessionKey: string, turnId: string, now: number = 
 /**
  * The owner's Stop: abort every running turn under `sessionKey` and wait —
  * boundedly — for each to finish writing its own ending down. Returns how many
- * stopped, and how many Hermes did not confirm: still running, or ended in an
- * error, the connection to Hermes lost.
+ * stopped, not counting an answer that was finished first, and how many Hermes
+ * did not confirm: still running, or ended in an error, the connection to
+ * Hermes lost.
  *
  * `turnId` names the turn the page that pressed Stop had sent; while it runs,
  * it alone is stopped. When no turn by that id has reached the registry yet,
@@ -490,7 +489,8 @@ export async function stopLiveTurns(
   ]);
   if (timer) clearTimeout(timer);
   const unconfirmed = running.filter((turn) => !turn.ended || turn.frames.at(-1)?.event === "error").length;
-  return { stopped: running.length - unconfirmed, unconfirmed };
+  const answered = running.filter((turn) => turn.ended && turn.frames.at(-1)?.event === "done").length;
+  return { stopped: running.length - unconfirmed - answered, unconfirmed };
 }
 
 /** The response headers every streamed turn is sent with. */
@@ -606,12 +606,15 @@ export function liveTurnResponse(
  * ran, or it ended long enough ago that the transcript is the only account of
  * it. A turn that ended within {@link ENDED_TURN_RETENTION_MS} is replayed to
  * its end, so a page that read the history a moment before the answer landed
- * is still handed it. With `turnId`, that turn alone.
+ * is still handed it. With `turnId`, that turn alone. `x-clawbox-turn-id` names
+ * the turn, for the Stop of the page that follows it (TASK-4293).
  */
 export function liveTurnResponseFor(sessionKey: string, options: LiveTurnListenerOptions = {}, turnId?: string): Response | null {
   const state = latest(sessionKey, turnId);
   if (!state) return null;
-  return liveTurnResponse((listener) => attach(state, listener), options);
+  const response = liveTurnResponse((listener) => attach(state, listener), options);
+  response.headers.set("x-clawbox-turn-id", state.id);
+  return response;
 }
 
 /**

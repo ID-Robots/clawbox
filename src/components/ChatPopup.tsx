@@ -513,10 +513,11 @@ export function stoppedMarker(): ChatMessage {
 
 /**
  * The line for a Stop the box did not confirm (TASK-4293): it never said that
- * the turn stopped, so the chat must not say it either.
+ * the turn stopped, so the chat must not say it either. Tagged with its run, or
+ * the next history read drops it (`keepFailureNotes`).
  */
-function stopUnconfirmedNotice(t: (key: string) => string): ChatMessage {
-  return { role: 'system', text: t('chat.stopUnconfirmed'), timestamp: Date.now(), variant: 'notice' }
+function stopUnconfirmedNotice(t: (key: string) => string, runId: string | null): ChatMessage {
+  return { role: 'system', text: t('chat.stopUnconfirmed'), timestamp: Date.now(), variant: 'notice', ...(runId ? { failedRun: runId } : {}) }
 }
 
 /**
@@ -7833,7 +7834,7 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
       endMissedRunRef.current({ runId, key })
       // A Hermes box that cannot be told may be working on.
       const confirmed = caps.hasLiveConnection || (held && !held.sent)
-      setMessages(prev => [...prev, confirmed ? stoppedMarker() : stopUnconfirmedNotice(t)])
+      setMessages(prev => [...prev, confirmed ? stoppedMarker() : stopUnconfirmedNotice(t, runId)])
       return
     }
     const key = sessionKeyRef.current
@@ -7842,7 +7843,7 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
     try {
       if (await adapter.abortTurn() !== 'unconfirmed' || sessionKeyRef.current !== key) return
       if (runIdRef.current === runId) setTurnStatus(null)
-      setMessages(prev => [...prev, stopUnconfirmedNotice(t)])
+      setMessages(prev => [...prev, stopUnconfirmedNotice(t, runId)])
     } catch (err) {
       console.warn('[chat] abort failed:', err)
     }

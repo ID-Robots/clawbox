@@ -484,7 +484,7 @@ async function settleTurn(
   streamedReasoning: string,
   served: { model?: string; provider?: string; fallback?: ChatRunFailureContext } = {},
   /** The turn itself: the files its reply names are a member's only if written since `startedAt`. */
-  live: Pick<LiveTurn, "startedAt" | "callerSpeaks">,
+  live: Pick<LiveTurn, "startedAt" | "callerSpeaks" | "signal">,
   /** An agent role's profile home (TASK-3711): the pictures it draws are in that profile's image cache. */
   roleHome?: string,
 ): Promise<TurnPayload> {
@@ -594,8 +594,9 @@ async function settleTurn(
   // question's reply itself, exactly as it does on OpenClaw.
   //
   // Nor for a turn of a voice call: the call speaks the answer itself, sentence
-  // by sentence, and would sit in silence until this clip was finished.
-  const spokenClip = !live.callerSpeaks && (await getVoiceAutoReply()) && !(await isTrialBox()) && (await hermesSpeaksReplies())
+  // by sentence, and would sit in silence until this clip was finished. Nor for
+  // an answer that was finished just as its owner pressed Stop.
+  const spokenClip = !live.callerSpeaks && !live.signal.aborted && (await getVoiceAutoReply()) && !(await isTrialBox()) && (await hermesSpeaksReplies())
     ? await speakHermesReply(splitEmailRefs(caption).text)
     : null;
   // What this turn wrote into the media tree for a ClawBox user other than the
@@ -1052,13 +1053,6 @@ async function runStreamedTurn(
     );
     if (live.cleared) {
       send("stopped", {});
-    } else if (live.signal.aborted) {
-      // Stopped in the moment between the transport's last frame and the
-      // settle — which can take a while (the record, a spoken clip). The owner
-      // has been shown the stop, so the record says so too, and nothing more
-      // is spent on an answer they stopped.
-      await recordStoppedTurn(sessionKey, streamed, stoppedOn);
-      send("stopped", { sessionId: stoppedOn });
     } else if (final.status === "error") {
       // The dashboard's `payload.error` is Python-authored text off a
       // socket, no different in kind from the CLI's stderr — so it takes

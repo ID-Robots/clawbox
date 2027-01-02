@@ -1890,11 +1890,12 @@ export async function openDashboardTurn(request: DashboardTurnRequest): Promise<
               }
               case EVENT.messageComplete: {
                 const payload = (frame.params?.payload || {}) as Record<string, unknown>;
-                // Nothing of this turn runs any more: the Stop is confirmed, a late one too.
-                if (stop.timer || (stop.asked && payload.status === "interrupted")) throw new DOMException("aborted", "AbortError");
+                const status = typeof payload.status === "string" ? payload.status : "complete";
+                // Hermes confirmed the Stop, a late one too. An answer it finished
+                // before the Stop took hold was not stopped, and is the turn's answer.
+                if (stop.asked && (status === "interrupted" || (stop.timer && status !== "complete"))) throw new DOMException("aborted", "AbortError");
                 const finalText = typeof payload.text === "string" ? payload.text : answer;
                 const finalReasoning = typeof payload.reasoning === "string" ? payload.reasoning : reasoning;
-                const status = typeof payload.status === "string" ? payload.status : "complete";
                 const error = typeof payload.error === "string" ? payload.error : "";
                 // The turn may name the model that served it; otherwise the one
                 // this session was settled on above is the answer.

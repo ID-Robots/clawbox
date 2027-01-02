@@ -429,9 +429,10 @@ export class HermesAdapter implements HarnessAdapter {
    * box, outlives the request (a reload must not stop it — TASK-2117), and is
    * stopped by `stopOnBox`, which is what Stop and closing a tab also call.
    * `turnId` is the one this page sent, so a Stop that beats the request to
-   * the box still lands on it.
+   * the box still lands on it. `followed` is one it only reads, after a reload,
+   * as the box named it: for Stop, which ends that turn alone.
    */
-  private readonly inFlight = new Map<string, { controller: AbortController; turnId?: string; stopping?: boolean }>();
+  private readonly inFlight = new Map<string, { controller: AbortController; turnId?: string; followed?: string; stopping?: boolean }>();
   /** Turns not sent yet, by conversation: the box knows none of them, so a Stop ends each of them here. */
   private readonly unsent = new Map<AbortController, string>();
   private readonly statusListeners = new Set<(s: HarnessStatus, detail?: string) => void>();
@@ -845,7 +846,8 @@ export class HermesAdapter implements HarnessAdapter {
     const key = this.context().sessionKey;
     const resumed = this.sessions.get(key);
     const controller = new AbortController();
-    this.inFlight.set(key, { controller });
+    const following: { controller: AbortController; followed?: string } = { controller };
+    this.inFlight.set(key, following);
     let cut = false;
     try {
       const res = await this.fetchImpl(`${CHAT_ROUTE}?sessionKey=${encodeURIComponent(key)}`, {
@@ -855,6 +857,8 @@ export class HermesAdapter implements HarnessAdapter {
       }).catch((err: unknown) => { cut = true; throw err; });
       if (controller.signal.aborted) throw new HarnessError("aborted", "Stopped.");
       if (!res.ok || res.status === 204 || !isEventStream(res)) return null;
+      const followed = res.headers.get("x-clawbox-turn-id") ?? "";
+      if (TURN_ID_RE.test(followed)) following.followed = followed;
       const data = await readStreamedTurn(res, onEvent, async () => { cut = await this.confirmSession(); });
       if (controller.signal.aborted) throw new HarnessError("aborted", "Stopped.");
       if (data.stopped === true) throw this.stoppedTurn(key, data);
@@ -896,7 +900,8 @@ export class HermesAdapter implements HarnessAdapter {
     if (running) running.stopping = true;
     const role = await this.roleQuery(ctx);
     // An install read only now may answer late, with a newer turn of this tab running: this one alone is stopped.
-    const told = await this.stopOnBox(key, running?.turnId, ctx.agent && ctx.install === undefined && running?.turnId ? `${role}&only=1` : role);
+    const turnId = running?.turnId ?? running?.followed;
+    const told = await this.stopOnBox(key, turnId, ctx.agent && ctx.install === undefined && turnId ? `${role}&only=1` : role);
     if (!running) return;
     running.stopping = false;
     // One that never left this page has nothing to confirm.

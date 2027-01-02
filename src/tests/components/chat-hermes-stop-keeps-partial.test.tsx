@@ -330,6 +330,10 @@ describe("Stop on a Hermes box", () => {
   it.each([
     ["the desktop chat", ChatPopup],
     ["the full-page chat", ChatApp],
+    // A known limit, decided so for TASK-4293: only the lost connection could take
+    // another interrupt, and a new one could make Hermes carry on. So the button
+    // goes away, and the chat shows the error and that the assistant may still be
+    // working, never "Stopped.".
   ])("offers no second Stop when the box lost its connection to Hermes, in %s (TASK-4293)", async (_name, Chat) => {
     stopAnswers = [{ stopped: 0, unconfirmed: 1 }];
     const textarea = await mount(Chat);

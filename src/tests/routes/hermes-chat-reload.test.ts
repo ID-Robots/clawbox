@@ -235,10 +235,10 @@ describe("the owner's Stop", () => {
     expect(hasLiveTurn(KEY)).toBe(false);
   });
 
-  it("still ends as a Stop when it lands after the last frame, before the answer is settled", async () => {
-    // The transport has finished but the route has not written the answer
-    // yet (the record, a spoken clip): the owner was shown the stop, so the
-    // record says so, and a page reading the history is not told to follow it.
+  it("does not turn an answer Hermes had finished into a Stop when it lands before the answer is settled (TASK-4293)", async () => {
+    // The transport has finished but the route has not written the answer yet.
+    // Hermes stopped nothing, and the page says "Stopped." only on the box's
+    // word. A page reading the history is not told to follow it.
     let finish: () => void = () => {};
     const finished = new Promise<void>((resolve) => {
       finish = resolve;
@@ -258,12 +258,10 @@ describe("the owner's Stop", () => {
     const stopping = DELETE(stopRequest(`sessionKey=${KEY}`));
     await vi.waitFor(() => expect(hasLiveTurn(KEY)).toBe(false));
     finish();
-    expect(await (await stopping).json()).toEqual({ stopped: 1 });
+    expect(await (await stopping).json()).toEqual({ stopped: 0 });
     await reader.cancel();
-    expect(readTurnMock).not.toHaveBeenCalled();
-    const tail = records().slice(-2);
-    expect(tail[0]).toMatchObject({ role: "assistant", text: "All of it." });
-    expect(tail[1]).toMatchObject({ role: "system", variant: "stopped" });
+    expect(records().at(-1)).toMatchObject({ role: "assistant", text: "All of it." });
+    expect(records().some((row) => row.variant === "stopped")).toBe(false);
   });
 
   it("stops nothing, and says so, when nothing is running", async () => {
