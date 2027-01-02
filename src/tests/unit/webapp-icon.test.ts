@@ -525,6 +525,246 @@ describe("ensureWebappIcon", () => {
   });
 });
 
+/** A real pause, so file work started by a fake timer is over before something is said not to have happened. */
+const realSetTimeout = globalThis.setTimeout;
+const settle = () => new Promise<void>((resolve) => { realSetTimeout(resolve, 40); });
+const MINUTE = 60 * 1000;
+
+describe("an app that got no icon is tried again by itself", () => {
+  const FAULT = new Error("Generating the picture failed (upstream 502).");
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    mocks.generate.mockImplementation(async () => generationOf(PNG));
+  });
+  afterEach(() => { vi.clearAllTimers(); });
+
+  async function pass(ms: number): Promise<void> {
+    await vi.advanceTimersByTimeAsync(ms);
+    await settle();
+  }
+
+  const waiting = (): { id: string; tries: number }[] => {
+    const config = JSON.parse(fs.readFileSync(path.join(tmpRoot, "data", "config.json"), "utf-8"));
+    return config.icons_waiting.apps.map(({ id, tries }: { id: string; tries: number }) => ({ id, tries }));
+  };
+
+  /** What a boot does: the old server's timers are gone, the module is new, and the boot hook arms it. */
+  async function restart(): Promise<void> {
+    const now = Date.now();
+    vi.clearAllTimers();
+    vi.setSystemTime(now); // clearing the timers also set the clock back
+    vi.resetModules();
+    mod = await import("@/lib/webapp-icon");
+    mod.armWaitingIcons();
+  }
+
+  const drawn = (appId: string) => vi.waitFor(() => expect(fs.existsSync(iconPath(appId))).toBe(true));
+
+  it("after the pause, and the desktop is told", async () => {
+    mocks.generate.mockRejectedValueOnce(FAULT);
+    await expect(mod.ensureWebappIcon("todo-list", { name: "Todo List", description: "A to-do list" })).resolves.toBe("skipped");
+
+    await pass(5 * MINUTE - 1000);
+    expect(mocks.generate).toHaveBeenCalledTimes(1);
+
+    await pass(1000);
+    await drawn("todo-list");
+    expect(mocks.generate).toHaveBeenCalledTimes(2);
+    expect(mocks.generate.mock.calls[1][0]).toContain("A to-do list");
+    await vi.waitFor(() => expect(desktopNotices()).toHaveLength(1));
+    expect(waiting()).toEqual([]);
+  });
+
+  it("three times in all, also over a restart and when it is built again", async () => {
+    mocks.generate.mockRejectedValue(FAULT);
+    await mod.ensureWebappIcon("todo-list", { name: "Todo List" });
+    await pass(5 * MINUTE);
+    await pass(5 * MINUTE);
+    expect(mocks.generate).toHaveBeenCalledTimes(3);
+
+    for (let i = 0; i < 6; i += 1) await pass(10 * MINUTE);
+    await restart();
+    await pass(60 * MINUTE);
+    await expect(mod.ensureWebappIcon("todo-list", { name: "Todo List" })).resolves.toBe("skipped");
+    expect(mocks.generate).toHaveBeenCalledTimes(3);
+  });
+
+  it.each([429, 503])("and nothing is asked for in the pause after a %i, also over a restart", async (status) => {
+    for (const id of ["notes", "mail"]) installApp(id);
+    mocks.generate.mockRejectedValueOnce(proxyError(status, "not now"));
+    // Queued together: the pause begins while the second one waits for the slot.
+    await Promise.all(["todo-list", "notes"].map((id) => mod.ensureWebappIcon(id, { name: id })));
+    await mod.ensureWebappIcon("mail", { name: "mail" });
+    expect(waiting()).toEqual([{ id: "todo-list", tries: 1 }, { id: "notes", tries: 0 }, { id: "mail", tries: 0 }]);
+
+    await pass(7 * MINUTE);
+    await restart();
+    await pass(8 * MINUTE - 1000);
+    expect(mocks.generate).toHaveBeenCalledTimes(1);
+
+    await pass(1000);
+    for (const id of ["todo-list", "notes", "mail"]) await drawn(id);
+    expect(mocks.generate).toHaveBeenCalledTimes(4);
+  });
+
+  it("after a restart, with the tries it has used", async () => {
+    mocks.generate.mockRejectedValueOnce(FAULT);
+    await mod.ensureWebappIcon("todo-list", { name: "Todo List" });
+    expect(waiting()).toEqual([{ id: "todo-list", tries: 1 }]);
+
+    await restart();
+    expect(mocks.generate).toHaveBeenCalledTimes(1);
+    await pass(5 * MINUTE);
+    await drawn("todo-list");
+    expect(mocks.generate).toHaveBeenCalledTimes(2);
+  });
+
+  it("also when the config store could not be read at the moment of the retry", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    mocks.generate.mockRejectedValueOnce(FAULT);
+    await mod.ensureWebappIcon("todo-list", { name: "Todo List" });
+    const config = path.join(tmpRoot, "data", "config.json");
+    const good = fs.readFileSync(config);
+    fs.writeFileSync(config, "{");
+    await pass(5 * MINUTE);
+    expect(mocks.generate).toHaveBeenCalledTimes(1);
+
+    fs.writeFileSync(config, good);
+    await pass(5 * MINUTE);
+    await drawn("todo-list");
+  });
+
+  it("once there is a ClawBox AI token, and the wait for one uses no try", async () => {
+    mocks.hasToken.mockResolvedValue(false);
+    await expect(mod.ensureWebappIcon("todo-list", { name: "Todo List" })).resolves.toBe("skipped");
+    for (let i = 0; i < 6; i += 1) await pass(10 * MINUTE);
+    await restart();
+    expect(waiting()).toEqual([{ id: "todo-list", tries: 0 }]);
+    expect(mocks.generate).not.toHaveBeenCalled();
+
+    mocks.hasToken.mockResolvedValue(true);
+    await pass(5 * MINUTE);
+    await drawn("todo-list");
+    expect(mocks.generate).toHaveBeenCalledTimes(1);
+  });
+
+  it("once the local-only AI lock is off, and the lock uses no try", async () => {
+    const { set } = await import("@/lib/config-store");
+    mocks.generate.mockRejectedValue(proxyError(409, "Local-only AI is on."));
+    await set("ai_cloud_lock", true);
+    await expect(mod.ensureWebappIcon("todo-list", { name: "Todo List" })).resolves.toBe("skipped");
+    for (let i = 0; i < 6; i += 1) await pass(10 * MINUTE);
+    expect(waiting()).toEqual([{ id: "todo-list", tries: 0 }]);
+    expect(mocks.generate).not.toHaveBeenCalled();
+
+    mocks.generate.mockImplementation(async () => generationOf(PNG));
+    await set("ai_cloud_lock", undefined);
+    await pass(5 * MINUTE);
+    await drawn("todo-list");
+    expect(mocks.generate).toHaveBeenCalledTimes(1);
+  });
+
+  it("and the three tries are not forgotten when many other apps wait", async () => {
+    mocks.generate.mockRejectedValue(FAULT);
+    await mod.ensureWebappIcon("todo-list", { name: "Todo List" });
+    await pass(5 * MINUTE);
+    await pass(5 * MINUTE);
+    expect(mocks.generate).toHaveBeenCalledTimes(3);
+
+    mocks.hasToken.mockResolvedValue(false);
+    for (let i = 0; i < 205; i += 1) {
+      installApp(`app-${i}`);
+      await mod.ensureWebappIcon(`app-${i}`, { name: `app-${i}` });
+    }
+    expect(waiting()).toHaveLength(206);
+    expect(waiting()[0]).toEqual({ id: "todo-list", tries: 3 });
+    mocks.hasToken.mockResolvedValue(true);
+    await mod.ensureWebappIcon("todo-list", { name: "Todo List" });
+    expect(mocks.generate).toHaveBeenCalledTimes(3);
+  });
+
+  it("but not when the person had one drawn while it waited for its turn", async () => {
+    installApp("notes");
+    const first = deferredGeneration();
+    mocks.generate.mockReturnValueOnce(first.promise);
+    const other = mod.ensureWebappIcon("notes", { name: "Notes" });
+    const icon = mod.ensureWebappIcon("todo-list", { name: "Todo List" });
+    await vi.waitFor(() => expect(mod.admittedGenerations()).toBe(2));
+    await (await import("@/lib/custom-icons")).saveCustomIcon("installed-todo-list", PNG);
+    first.finish(generationOf(PNG));
+    await other;
+    await expect(icon).resolves.toBe("skipped");
+    expect(mocks.generate).toHaveBeenCalledTimes(1);
+    expect(fs.existsSync(iconPath("todo-list"))).toBe(false);
+  });
+
+  it("but not when it is uninstalled during the last look at the token", async () => {
+    let answer!: (linked: boolean) => void;
+    mocks.hasToken.mockResolvedValueOnce(true).mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+    const icon = mod.ensureWebappIcon("todo-list", { name: "Todo List" });
+    await vi.waitFor(() => expect(mocks.hasToken).toHaveBeenCalledTimes(2));
+    uninstallApp("todo-list");
+    await mod.forgetWaitingIcon("todo-list");
+    answer(true);
+    await expect(icon).resolves.toBe("skipped");
+    expect(mocks.generate).not.toHaveBeenCalled();
+    expect(waiting()).toEqual([]);
+  });
+
+  it.each<[string, () => void | Promise<void>, { id: string; tries: number }[]]>([
+    ["was uninstalled", () => uninstallApp("todo-list"), []],
+    ["has an icon now", () => { fs.mkdirSync(path.dirname(iconPath("todo-list")), { recursive: true }); fs.writeFileSync(iconPath("todo-list"), PNG); }, []],
+    ["has one the person had drawn", async () => (await import("@/lib/custom-icons")).saveCustomIcon("installed-todo-list", PNG), [{ id: "todo-list", tries: 0 }]],
+    ["brought its own", async () => (await import("@/lib/config-store")).set("pref:installed_meta", { "todo-list": { iconUrl: "https://example.test/i.png" } }), [{ id: "todo-list", tries: 0 }]],
+    ["brought one this box serves", async () => (await import("@/lib/config-store")).set("pref:installed_meta", { "todo-list": { iconUrl: "/setup-api/apps/icon/calendar-art" } }), [{ id: "todo-list", tries: 0 }]],
+  ])("but not when it %s", async (_, meanwhile, left) => {
+    mocks.hasToken.mockResolvedValue(false);
+    await mod.ensureWebappIcon("todo-list", { name: "Todo List" });
+    await meanwhile();
+    mocks.hasToken.mockResolvedValue(true);
+    await pass(5 * MINUTE);
+    await pass(5 * MINUTE);
+    expect(mocks.generate).not.toHaveBeenCalled();
+    expect(waiting()).toEqual(left);
+  });
+
+  it("but not one uninstalled while its picture failed", async () => {
+    mocks.generate.mockImplementation(async () => {
+      uninstallApp("todo-list");
+      await mod.forgetWaitingIcon("todo-list");
+      throw FAULT;
+    });
+    await mod.ensureWebappIcon("todo-list", { name: "Todo List" });
+    expect(waiting()).toEqual([]);
+  });
+
+  it("without putting an app the person has hidden back on the desktop", async () => {
+    mocks.generate.mockRejectedValueOnce(FAULT);
+    await mod.ensureWebappIcon("todo-list", { name: "Todo List" });
+    await (await import("@/lib/config-store")).set("pref:hidden_installed", ["todo-list"]);
+    await pass(5 * MINUTE);
+    await drawn("todo-list");
+    await settle();
+    expect(desktopNotices()).toEqual([]);
+  });
+
+  it("and so is a Coding Agent project, in its own folder when the run's copy is gone", async () => {
+    const { ensureProjectIcon } = await import("@/lib/project-icon");
+    const [project, copy] = ["site", "site-run"].map((name) => path.join(tmpRoot, name));
+    for (const dir of [project, copy]) fs.mkdirSync(dir);
+    mocks.generate.mockRejectedValueOnce(FAULT);
+    await expect(ensureProjectIcon({ id: "site", directory: copy, projectDirectory: project, name: "site" })).resolves.toMatchObject({ icon: "skipped" });
+    fs.rmSync(copy, { recursive: true });
+
+    await restart();
+    await pass(5 * MINUTE);
+    await drawn("site");
+    await vi.waitFor(() => expect(fs.readdirSync(project).sort()).toEqual(["favicon.ico", "favicon.png"]));
+    expect(mocks.generate).toHaveBeenCalledTimes(2);
+  });
+});
+
 /** The background and the glyph each generated prompt asked for, in order. */
 const drawnColors = () => mocks.generate.mock.calls.map(([prompt]) => /one solid (#\w{6})/.exec(prompt as string)![1]);
 const savedColor = (appId: string) => JSON.parse(fs.readFileSync(path.join(webappDir(appId), "meta.json"), "utf-8")).color as string;

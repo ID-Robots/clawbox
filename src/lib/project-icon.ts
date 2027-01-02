@@ -84,6 +84,8 @@ export interface ProjectIconTarget {
   id: string;
   /** The project folder itself: where the two favicons go. */
   directory: string;
+  /** The project's own folder, when `directory` is a run's copy of it: where a later try writes, the copy being gone by then. */
+  projectDirectory?: string;
   /** What to call it in the prompt. The folder's name will do. */
   name: string;
   /** What it is, in a line: the run's task, or the project's description. */
@@ -111,6 +113,7 @@ export async function ensureProjectIcon(target: ProjectIconTarget): Promise<Proj
       { name: target.name || id, description: target.description },
       {
         stillWanted: () => isDirectory(target.directory),
+        directory: target.projectDirectory ?? target.directory,
         // The 1024 px original, before it is thrown away: the favicon is a
         // different size, and this is the one moment the full picture exists.
         onBytes: async (bytes) => {

@@ -2,13 +2,15 @@ import fs from "fs";
 import fsp from "fs/promises";
 import path from "@/lib/runtime-path";
 import { randomInt, randomUUID } from "crypto";
-import { DATA_DIR } from "@/lib/config-store";
+import { DATA_DIR, get, getKnownSync, set } from "@/lib/config-store";
 import { pushPendingAction } from "@/lib/pending-actions";
 import { appProxyPath, isProxyablePort } from "@/lib/clawbox-manifest";
 import { MAX_ICON_PROMPT_CHARS } from "@/lib/desktop-apps";
 import { glyphColorFor, ICON_COLOR_SETS, isIconColor } from "@/lib/icon-colors";
 import { kvGet, kvSet } from "@/lib/kv-store";
 import { createSerialLock } from "@/lib/serial-lock";
+import { processStore } from "@/lib/process-store";
+import { cloudAiLockOn } from "@/lib/feature-engine";
 import { hasClawaiToken } from "@/lib/harness/credentials";
 import { generateClawaiImage } from "@/lib/harness/clawai-images";
 
@@ -51,6 +53,10 @@ import { generateClawaiImage } from "@/lib/harness/clawai-images";
  *     not retried for a while — a rebuild ten seconds later would only fail
  *     the same way. A refused credential or a spent allowance is box-wide, so
  *     that pause covers every app, not just the one that hit it.
+ *   - THREE TRIES, THEN THE BUILT-IN PICTURE. What has no icon yet waits in
+ *     the config store and is asked for again by itself after the pause, also
+ *     after a restart. Waiting for a ClawBox AI token, or for the local-only
+ *     AI lock to go off, uses no try.
  *   - ONLY FOR AN APP THAT STILL EXISTS. `app_uninstall` can run inside the
  *     generation window, and it removes the app's directory, its icon and its
  *     desktop entry. An icon written after that is an orphan nothing cleans
@@ -153,6 +159,11 @@ const ICON_FILE_MODE = 0o644;
 const APP_FAILURE_COOLDOWN_MS = 5 * 60 * 1000;
 const BOX_FAILURE_COOLDOWN_MS = 15 * 60 * 1000;
 
+/** How many pictures are asked for, in all, for one app that gets none. */
+const MAX_TRIES = 3;
+/** The apps still without their icon, and the box-wide pause, in the config store (`WaitingIcons`). */
+const WAITING_ICONS_KEY = "icons_waiting";
+
 /**
  * The statuses `ClawaiImageError` carries for "the box, not the picture":
  * 503 is the credential (upstream 401/403), 429 is the allowance. Matched on
@@ -180,19 +191,41 @@ const inAskedOrder = createSerialLock();
 /** Generations in progress, by app id: a repeat caller joins, never re-posts. */
 const inFlight = new Map<string, Promise<WebappIconOutcome>>();
 
-/** Is a generation drawing right now? Handed straight from one to the next, so
- *  it is never false while anything is queued. */
-let generationRunning = false;
+/** The one drawing slot. Per process: the boot hook has its own copy of this
+ *  module, and the icons it draws after a restart queue with everybody's. */
+const slot = processStore("webapp-icon.slot", () => ({
+  /** Is a generation drawing right now? Handed straight from one to the next,
+   *  so it is never false while anything is queued. */
+  running: false,
+  /** Who waits for the slot, by class, each in arrival order. A request is
+   *  always served before any background job that is still waiting. */
+  waiting: { request: [], background: [] } as Record<GenerationPriority, Array<() => void>>,
+}));
 
-/** Who waits for the slot, by class, each in arrival order. A request is
- *  always served before any background job that is still waiting. */
-const waitingGenerations: Record<GenerationPriority, Array<() => void>> = { request: [], background: [] };
+/** An app or project whose icon is not drawn yet. */
+interface WaitingIcon {
+  id: string;
+  name: string;
+  color?: string;
+  description?: string;
+  /** The project's folder; a web app that is no project has none. */
+  directory?: string;
+  /** Pictures asked for so far. At MAX_TRIES it stays listed, so a rebuild does not ask either. */
+  tries: number;
+  /** Not before this time. */
+  retryAt: number;
+}
 
-/** App ids whose last generation failed, and until when they are left alone. */
-const appCooldownUntil = new Map<string, number>();
+/** In the store rather than in variables: it outlives a restart, and every copy of this module reads the same. */
+interface WaitingIcons {
+  /** Until when NO app is tried, after the proxy refused the box itself. */
+  pausedUntil: number;
+  apps: WaitingIcon[];
+}
 
-/** Until when NO app is tried, after the proxy refused the box itself. */
-let boxCooldownUntil = 0;
+/** The timer for the next retry, and when it is due. */
+let retryTimer: NodeJS.Timeout | undefined;
+let retryTimerAt = 0;
 
 /**
  * Where the icon for this app lives, whether or not it exists yet.
@@ -486,6 +519,8 @@ export interface IconFileHooks {
   stillWanted: () => Promise<boolean>;
   /** Ran once the icon is on disk: the desktop nudge, for a web app. */
   onPlaced?: () => Promise<void>;
+  /** The folder of a project, kept for a later try; a web app has none. */
+  directory?: string;
   /**
    * The full-size picture, handed over before the media-tree copy is removed.
    *
@@ -508,9 +543,13 @@ export async function ensureIconFile(id: string, hints: WebappIconHints, hooks: 
   const target = webappIconPath(id);
   // In an object, so the lock covers joining the queue and not the drawing.
   const queued = await inAskedOrder(async (): Promise<WebappIconOutcome | { drawing: Promise<WebappIconOutcome> }> => {
-    if (await exists(target)) return "kept";
-    if (coolingDown(id)) return "skipped";
-    if (!(await hasClawaiToken())) return "skipped";
+    if (await exists(target)) {
+      await forgetWaitingIcon(id);
+      return "kept";
+    }
+    await changeWaitingIcons((list) => { noteWaiting(list, id, hints, hooks); });
+    if (coolingDown(readWaitingIcons(), id)) return "skipped";
+    if (!(await mayAskClawai())) return "skipped";
     return { drawing: drawIconFile(id, target, hints, hooks) };
   });
   return typeof queued === "string" ? queued : queued.drawing;
@@ -521,9 +560,20 @@ function drawIconFile(id: string, target: string, hints: WebappIconHints, hooks:
   const hint = currentIconColor(id, hints.color);
   return withGenerationSlot(async () => {
     // The wait for the slot can be long (a queue of creates, each 5–15 s);
-    // what was true before it may not be now. Both checks are one stat.
-    if (await exists(target)) return "kept";
-    if (!(await hooks.stillWanted())) return "skipped";
+    // what was true before it may not be now. What is true of the box first,
+    // what can happen to the app last, right before the request.
+    const mayAsk = await mayAskClawai();
+    const otherIcon = await hasOtherIcon(id);
+    if (await exists(target)) {
+      await forgetWaitingIcon(id);
+      return "kept";
+    }
+    if (!(await hooks.stillWanted())) {
+      await forgetGoneIcon(id, hooks);
+      return "skipped";
+    }
+    if (!mayAsk || otherIcon) return "skipped";
+    if (!(await takeTry(id, hints, hooks))) return "skipped";
 
     let generatedPath: string | null = null;
     let placed = false;
@@ -536,24 +586,31 @@ function drawIconFile(id: string, target: string, hints: WebappIconHints, hooks:
       const bytes = await fsp.readFile(/* turbopackIgnore: true */ generatedPath);
       if (!isPng(bytes)) {
         warn(id, "the picture was not a PNG");
-        rememberFailure(id);
+        await rememberFailure(id);
         return "skipped";
       }
       // The app may have been uninstalled while the picture was drawn.
-      if (!(await hooks.stillWanted())) return "skipped";
+      if (!(await hooks.stillWanted())) {
+        await forgetGoneIcon(id, hooks);
+        return "skipped";
+      }
       const outcome = await placeIcon(target, await shrinkIcon(bytes));
-      if (outcome === "exists") return "kept";
+      if (outcome === "exists") {
+        await forgetWaitingIcon(id);
+        return "kept";
+      }
       placed = true;
       fullSize = bytes;
     } catch (err) {
       warn(id, err instanceof Error ? err.message : String(err));
-      rememberFailure(id, err);
+      await rememberFailure(id, err);
       return "skipped";
     } finally {
       // Whatever happened, the media-tree copy is not a chat picture and must
       // not linger where the transcript reader could serve it.
       if (generatedPath) await fsp.unlink(generatedPath).catch(() => {});
     }
+    await forgetWaitingIcon(id);
 
     // Outside the try on purpose: a favicon that could not be written is not a
     // failed icon, and must not put this id into the failure cooldown.
@@ -659,33 +716,33 @@ export async function withGenerationSlot<T>(
 /** How many generations a new caller of this class would wait for: the one
  *  drawing, and the waiting ones it would not jump. */
 function generationsAhead(priority: GenerationPriority): number {
-  const running = generationRunning ? 1 : 0;
-  const requests = waitingGenerations.request.length;
-  return priority === "request" ? running + requests : running + requests + waitingGenerations.background.length;
+  const running = slot.running ? 1 : 0;
+  const requests = slot.waiting.request.length;
+  return priority === "request" ? running + requests : running + requests + slot.waiting.background.length;
 }
 
 /** Take the slot now if it is free and nobody is queued, or queue for it. */
 function takeGenerationSlot(priority: GenerationPriority): Promise<void> {
-  if (!generationRunning) {
-    generationRunning = true;
+  if (!slot.running) {
+    slot.running = true;
     return Promise.resolve();
   }
   return new Promise<void>((resolve) => {
-    waitingGenerations[priority].push(resolve);
+    slot.waiting[priority].push(resolve);
   });
 }
 
 /**
  * Hand the slot to the next waiter, requests first, or free it.
  *
- * Handed over rather than freed and re-taken: `generationRunning` stays true
+ * Handed over rather than freed and re-taken: `slot.running` stays true
  * across the hand-off, so a caller arriving before the next waiter resumes
  * queues behind it instead of slipping in.
  */
 function releaseGenerationSlot(): void {
-  const next = waitingGenerations.request.shift() ?? waitingGenerations.background.shift();
+  const next = slot.waiting.request.shift() ?? slot.waiting.background.shift();
   if (next) next();
-  else generationRunning = false;
+  else slot.running = false;
 }
 
 /** For tests: how many generations hold or wait for the slot right now. */
@@ -693,33 +750,164 @@ export function admittedGenerations(): number {
   return generationsAhead("background");
 }
 
-/** Is this app, or the whole box, inside a failure pause? */
-function coolingDown(appId: string): boolean {
+/** Lenient about what the list holds; throws when the store cannot be read, and then nothing is drawn. */
+function readWaitingIcons(): WaitingIcons {
+  const { value, known } = getKnownSync(WAITING_ICONS_KEY);
+  if (!known) throw new Error("the list of waiting icons could not be read");
+  const saved = value as Partial<WaitingIcons> | null | undefined;
+  const apps = Array.isArray(saved?.apps) ? saved.apps : [];
+  return {
+    pausedUntil: typeof saved?.pausedUntil === "number" ? saved.pausedUntil : 0,
+    apps: apps.filter((app) => safeAppId(app?.id) && typeof app.name === "string" && typeof app.tries === "number" && typeof app.retryAt === "number"),
+  };
+}
+
+/** Read, changed and written in one synchronous step (`set` writes before it answers), so no other change is lost. */
+async function changeWaitingIcons(change: (list: WaitingIcons) => void): Promise<void> {
+  const list = readWaitingIcons();
+  const before = JSON.stringify(list);
+  change(list);
+  if (JSON.stringify(list) !== before) await set(WAITING_ICONS_KEY, list);
+  armWaitingIcons();
+}
+
+/** Put an app on the list, or bring what it says up to date: its tries and its pause stay. */
+function noteWaiting(list: WaitingIcons, id: string, hints: WebappIconHints, hooks: IconFileHooks): WaitingIcon {
+  const at = list.apps.findIndex((app) => app.id === id);
+  const old = at < 0 ? undefined : list.apps[at];
+  const app: WaitingIcon = {
+    id,
+    name: oneLine(hints.name, MAX_NAME_CHARS),
+    color: hints.color ?? old?.color,
+    description: oneLine(hints.description ?? "", MAX_DESCRIPTION_CHARS) || old?.description,
+    directory: hooks.directory ?? old?.directory,
+    tries: old?.tries ?? 0,
+    retryAt: old?.retryAt ?? 0,
+  };
+  if (old) list.apps[at] = app;
+  else list.apps.push(app);
+  return app;
+}
+
+/** An app that has its icon, or is gone, waits no more. Never throws: what stays listed by mistake goes at its next turn. */
+export async function forgetWaitingIcon(appId: string): Promise<void> {
+  try {
+    await changeWaitingIcons((list) => { list.apps = list.apps.filter((app) => app.id !== appId); });
+  } catch {
+    // The next turn finds the icon, or the app gone.
+  }
+}
+
+/** What the icon was for is gone. A project whose run worked in a copy is still there when the copy is not, and keeps its tries. */
+async function forgetGoneIcon(appId: string, hooks: IconFileHooks): Promise<void> {
+  if (hooks.directory === undefined || !(await exists(hooks.directory))) await forgetWaitingIcon(appId);
+}
+
+/** Is there a ClawBox AI token, and is the local-only AI lock off? Otherwise icons wait, and use no try. */
+async function mayAskClawai(): Promise<boolean> {
+  return !(await cloudAiLockOn()) && (await hasClawaiToken());
+}
+
+/** Is this app, or the whole box, inside a failure pause, or has the app had all its tries? */
+function coolingDown(list: WaitingIcons, appId: string): boolean {
   const now = Date.now();
-  if (now < boxCooldownUntil) return true;
-  const until = appCooldownUntil.get(appId);
-  if (until === undefined) return false;
-  if (now < until) return true;
-  appCooldownUntil.delete(appId);
-  return false;
+  if (now < list.pausedUntil) return true;
+  const app = list.apps.find((entry) => entry.id === appId);
+  return app !== undefined && (app.tries >= MAX_TRIES || now < app.retryAt);
 }
 
 /**
- * Note a failure so the next rebuild does not repeat it.
- *
- * Expired entries are dropped on the way in, so the map is bounded by the
- * number of apps that failed in the last few minutes rather than ever.
+ * Count one try, right before its request: a restart in the middle of a
+ * drawing has used it too. False when the app may not be tried now, such as in
+ * a pause that began while it was queued.
  */
-function rememberFailure(appId: string, err?: unknown): void {
+async function takeTry(id: string, hints: WebappIconHints, hooks: IconFileHooks): Promise<boolean> {
+  let taken = false;
+  await changeWaitingIcons((list) => {
+    if (coolingDown(list, id)) return;
+    const app = noteWaiting(list, id, hints, hooks);
+    app.tries += 1;
+    app.retryAt = Date.now() + APP_FAILURE_COOLDOWN_MS;
+    taken = true;
+  });
+  return taken;
+}
+
+/** Start the pause after a failure. An app uninstalled meanwhile is not put back on the list. */
+async function rememberFailure(appId: string, err?: unknown): Promise<void> {
   const now = Date.now();
-  for (const [id, until] of appCooldownUntil) {
-    if (until <= now) appCooldownUntil.delete(id);
-  }
-  appCooldownUntil.set(appId, now + APP_FAILURE_COOLDOWN_MS);
   const status = typeof err === "object" && err !== null ? (err as { status?: unknown }).status : undefined;
-  if (typeof status === "number" && BOX_WIDE_STATUSES.has(status)) {
-    boxCooldownUntil = now + BOX_FAILURE_COOLDOWN_MS;
+  await changeWaitingIcons((list) => {
+    const app = list.apps.find((entry) => entry.id === appId);
+    if (app) app.retryAt = now + APP_FAILURE_COOLDOWN_MS;
+    if (typeof status === "number" && BOX_WIDE_STATUSES.has(status)) list.pausedUntil = now + BOX_FAILURE_COOLDOWN_MS;
+  });
+}
+
+/**
+ * Set the timer for the next waiting icon: when its pause ends, and a slow one
+ * for an app that waits for a ClawBox AI token or for the lock. None while nothing waits.
+ * Called at start (src/instrumentation.ts) and after every change of the list.
+ */
+export function armWaitingIcons(): void {
+  const now = Date.now();
+  let due: number[];
+  try {
+    const { pausedUntil, apps } = readWaitingIcons();
+    due = apps.filter((app) => app.tries < MAX_TRIES).map((app) => {
+      const at = Math.max(app.retryAt, pausedUntil);
+      return at > now ? at : now + APP_FAILURE_COOLDOWN_MS;
+    });
+  } catch {
+    // Unreadable right now: look again later rather than never.
+    due = [now + APP_FAILURE_COOLDOWN_MS];
   }
+  if (due.length === 0) return;
+  const next = Math.min(...due);
+  if (retryTimer && retryTimerAt <= next) return;
+  clearTimeout(retryTimer);
+  retryTimerAt = next;
+  // Bounded: a clock that was set back must not put the next look off for long.
+  retryTimer = setTimeout(() => {
+    retryTimer = undefined;
+    void retryWaitingIcons()
+      .catch((err: unknown) => console.warn("[webapp-icon] could not try the waiting icons again:", err instanceof Error ? err.message : err))
+      .then(armWaitingIcons);
+  }, Math.min(next - now, BOX_FAILURE_COOLDOWN_MS));
+  retryTimer.unref?.();
+}
+
+/** Ask again for every icon whose pause is over, through the same doors as the first time. */
+async function retryWaitingIcons(): Promise<void> {
+  const list = readWaitingIcons();
+  for (const app of list.apps) {
+    const isApp = await appExists(app.id);
+    const isProject = app.directory !== undefined && (await exists(app.directory));
+    if (!isApp && !isProject) {
+      await forgetWaitingIcon(app.id);
+      continue;
+    }
+    if (coolingDown(list, app.id)) continue;
+    // The app first: an open desktop has to be told. Its project then finds the
+    // icon and only writes its favicons, or finds the pause.
+    if (isApp) await ensureWebappIcon(app.id, app);
+    if (isProject && app.directory) {
+      const { ensureProjectIcon } = await import("@/lib/project-icon");
+      await ensureProjectIcon({ id: app.id, directory: app.directory, name: app.name, description: app.description });
+    }
+  }
+}
+
+/**
+ * Has the app a picture that is not in data/icons: one the person had drawn
+ * ("Change icon"), or one it brought itself? Then none is drawn for it. It
+ * stays listed with its tries, for when that picture is taken away again.
+ */
+async function hasOtherIcon(appId: string): Promise<boolean> {
+  const { customIconPath } = await import("@/lib/custom-icons");
+  if (await exists(customIconPath(`installed-${appId}`))) return true;
+  const meta = (await get("pref:installed_meta")) as Record<string, { iconUrl?: unknown } | undefined> | undefined;
+  return Boolean(meta && Object.hasOwn(meta, appId) && meta[appId]?.iconUrl);
 }
 
 /** The desktop draws an icon at 48 CSS px at most; 256 is crisp on a 4× display. */
@@ -799,6 +987,9 @@ export async function placeIcon(target: string, bytes: Buffer): Promise<"placed"
  */
 async function nudgeDesktop(appId: string, hints: WebappIconHints): Promise<void> {
   try {
+    // The notice shows a hidden app again, and after a later try the person may have hidden it.
+    const hidden = await get("pref:hidden_installed");
+    if (Array.isArray(hidden) && hidden.includes(appId)) return;
     await pushPendingAction({
       type: "register_webapp",
       appId,
