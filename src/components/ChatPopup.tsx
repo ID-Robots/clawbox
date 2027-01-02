@@ -902,9 +902,10 @@ function writeStoredTabs(storageKey: string, stored: StoredTabs): void {
  * back nothing that was called off, and overwrites no newer words.
  *
  * `sent` is when a page took the message for sending, `by` which one; it goes
- * once the box has it. `shared`: a second page has read it, and may take it too.
+ * once the box has it. `shared`: a second page has read it, and may take it too;
+ * `taken` is then the page that did send it.
  */
-interface KeptSend { id: string; text: string; voice?: boolean; asked?: boolean; background?: boolean; files?: string[]; at?: number; sent?: number; by?: string; shared?: boolean }
+interface KeptSend { id: string; text: string; voice?: boolean; asked?: boolean; background?: boolean; files?: string[]; at?: number; sent?: number; by?: string; shared?: boolean; taken?: string }
 interface KeptDraft { draft: string; files: string[] }
 
 /** A message taken for sending this recently may still be on its way from another window. */
@@ -912,9 +913,9 @@ const KEPT_SEND_IN_FLIGHT_MS = 10_000
 /**
  * How long a page's claim on a shared message must stand: two windows write
  * without seeing each other at once, and the last one has it. Known limit: a
- * page that is paused exactly between this check and its send can still send a
- * message another window has sent; both carry the message's own id, and the box
- * runs one turn per id (`queuedTurnId`).
+ * page that is paused between its last look and the request itself can still
+ * send a message another window has sent; both carry the message's own id, and
+ * the box runs one turn per id (`queuedTurnId`).
  */
 const KEPT_SEND_CLAIM_MS = 200
 /** How often a chat with restored messages asks whether it is free. */
@@ -943,7 +944,7 @@ function keptSendKeys(chat: string): string[] {
 function readKeptSends(chat: string): KeptSend[] {
   return keptSendKeys(chat)
     .filter(k => !k.slice(chat.length + 1).includes('/'))
-    .map(k => ({ ...readKept<KeptSend>(k), ...readKept<Pick<KeptSend, 'sent' | 'by'>>(`${k}/claim`), shared: keptSendKeys(k).includes(`${k}/shared`) }))
+    .map(k => ({ ...readKept<KeptSend>(k), ...readKept<Pick<KeptSend, 'sent' | 'by'>>(`${k}/claim`), ...readKept<Pick<KeptSend, 'taken'>>(`${k}/shared`), shared: keptSendKeys(k).includes(`${k}/shared`) }))
     .filter((q): q is KeptSend & { shared: boolean } => typeof q.id === 'string' && typeof q.text === 'string')
     .sort((a, b) => (a.at ?? 0) - (b.at ?? 0))
 }
@@ -2471,16 +2472,19 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
   const claimKeptSend = useCallback((key: string, id: string): 'mine' | 'theirs' | 'soon' => {
     const ids = keptIdsRef.current.get(key)
     if (!ids?.has(id)) return 'mine'
-    const held = readKeptSends(keptKey(key)).find(q => q.id === id)
-    if (!held || (held.sent && held.by !== pageId)) {
+    const look = () => readKeptSends(keptKey(key)).find(q => q.id === id)
+    const free = (q?: KeptSend): q is KeptSend => Boolean(q && (!q.sent || q.by === pageId) && (!q.taken || q.taken === pageId))
+    let held = look()
+    const fresh = free(held) && !held.sent && writeKept(`${keptKey(key)}/${id}/claim`, { sent: Date.now(), by: pageId })
+    // Looked at again: this page may have been paused before it wrote.
+    if (fresh) held = look()
+    if (!free(held)) {
       ids.delete(id)
       if (!held) dropKeptSend(keptKey(key), id)
       return 'theirs'
     }
-    const sent = held.sent ?? Date.now()
-    const written = Boolean(held.sent) || writeKept(`${keptKey(key)}/${id}/claim`, { sent, by: pageId })
-    const left = sent + KEPT_SEND_CLAIM_MS - Date.now()
-    if (written && held.shared && left > 0) {
+    const left = fresh ? KEPT_SEND_CLAIM_MS : (held.sent ?? 0) + KEPT_SEND_CLAIM_MS - Date.now()
+    if (held.shared && left > 0) {
       window.setTimeout(() => {
         setUnprovenMoves(n => n + 1)
         // The owner may have left the chat meanwhile.
@@ -2488,6 +2492,8 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
       }, left)
       return 'soon'
     }
+    // For a page whose late claim has just covered this one.
+    if (held.shared) writeKept(`${keptKey(key)}/${id}/shared`, { taken: pageId })
     ids.delete(id)
     return 'mine'
   }, [keptKey, pageId])
@@ -2505,7 +2511,8 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
     const still = new Set(queue.filter(q => !q.sent || q.by === pageId).map(q => q.id))
     const ours = (held?.queuedSends ?? []).filter(q => !ids?.has(q.id) || still.has(q.id))
     keptIdsRef.current.set(key, new Set([...[...(ids ?? [])].filter(id => still.has(id)), ...waiting.map(q => q.id)]))
-    for (const q of waiting) writeKept(`${keptKey(key)}/${q.id}/shared`, {})
+    // Once: a later write could cover `taken`.
+    for (const q of waiting) if (!q.shared) writeKept(`${keptKey(key)}/${q.id}/shared`, {})
     if (waiting.length > 0 || (!ids && queue.length > 0)) {
       unprovenRef.current.add(key)
       setUnprovenMoves(n => n + 1)
@@ -2544,7 +2551,13 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
       if (unclear.some(q => Date.now() - (q.sent ?? 0) < KEPT_SEND_IN_FLIGHT_MS)) return
       for (const q of taken) dropKeptSend(keptKey(key), q.id)
       const words = unclear.filter(q => !q.files?.length).map(q => q.text)
-      if (words.length > 0) setInput(prev => joinDrafts(...words, prev))
+      // Another window may have kept a newer draft than the one shown here.
+      const { draft, files } = readKeptDraft(keptKey(key))
+      const newer = (keptDraftsRef.current.get(key) ?? draft) !== draft
+      if (words.length > 0) {
+        setInput(prev => joinDrafts(...words, newer ? draft : prev))
+        if (newer) setDraftLostFiles(files)
+      }
       const withFiles = unclear.filter(q => q.files?.length).map((q): QueuedSend => ({ id: q.id, text: q.text, attachments: [], asked: q.asked, lostFiles: q.files }))
       if (withFiles.length > 0) setQueuedSends(prev => [...withFiles, ...prev])
     }

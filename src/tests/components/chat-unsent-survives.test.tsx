@@ -401,7 +401,11 @@ describe("what was not sent yet survives a reload (TASK-4296)", () => {
     expect(sentTexts()).toHaveLength(3);
   });
 
-  it("a page paused between its check and its send: the same id goes out again, and nothing else is lost or brought back", async () => {
+  // The second cannot be prevented: both requests carry one id, and the box runs one turn per id.
+  it.each([
+    ["before its claim is written: one request", false, 1],
+    ["between the last look and the request: the same id twice", true, 2],
+  ])("a page paused %s, and nothing else is lost or brought back", async (_, atLastLook, requests) => {
     await open();
     await say("plan my week");
     await say("first");
@@ -418,7 +422,7 @@ describe("what was not sent yet survives a reload (TASK-4296)", () => {
     let goOn: (() => void) | undefined;
     const setting = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key: string, value: string) {
       if (!claim && key.endsWith("/claim")) claim = () => set.call(this, key, value);
-      else set.call(this, key, value);
+      else if (!atLastLook || !value.includes("taken")) set.call(this, key, value);
     });
     const timing = vi.spyOn(window, "setTimeout").mockImplementation(((fn: () => void, delay?: number) => {
       if (claim && !goOn && delay && delay > 100 && delay <= 200) { goOn = fn; return 0; }
@@ -426,8 +430,8 @@ describe("what was not sent yet survives a reload (TASK-4296)", () => {
     }) as typeof window.setTimeout);
     await answer(MAIN, "Here is the week.");
     timing.mockRestore();
-    setting.mockRestore();
     await settle(400);
+    setting.mockRestore();
     expect(sentTexts()).toEqual(["plan my week", "first"]);
     const composer = there.getByRole("textbox");
     fireEvent.click(there.getByTestId("chat-queued-send").querySelector("button:last-of-type")!);
@@ -439,9 +443,8 @@ describe("what was not sent yet survives a reload (TASK-4296)", () => {
     claim!();
     await act(async () => goOn!());
     await settle(400);
-    // The box runs one turn per id.
-    expect(new Set(turns.slice(1).map(({ text, id }) => `${text} ${id}`)).size).toBe(1);
-    expect(turns[1].text).toBe("first");
+    expect(sentTexts()).toEqual(["plan my week", ...Array(requests).fill("first")]);
+    expect(new Set(turns.slice(1).map((turn) => turn.id)).size).toBe(1);
     histories[MAIN].push({ role: "user", content: [{ type: "text", text: "first" }], timestamp: Date.now(), idempotencyKey: `${turns[1].id}:user` });
     running[MAIN] = turns[1].id;
     await reload();
@@ -450,6 +453,78 @@ describe("what was not sent yet survives a reload (TASK-4296)", () => {
     await answer(MAIN, "First done.");
     await waitFor(() => expect(sentTexts().at(-1)).toBe("new one"), { timeout: 9_000 });
     expect(sentTexts()).not.toContain("called off");
+  });
+
+  it.each([
+    ["called off", true, {}],
+    ["called off, read there only meanwhile", false, {}],
+    ["sent without an answer yet, read there only meanwhile", false, { "": "", "/shared": '{"taken":"other"}', "/claim": '{"sent":1,"by":"other"}' }],
+  ])("does not send what another window has %s while this one was paused before its claim", async (_, shared, left: Record<string, string>) => {
+    await open();
+    await say("plan my week");
+    await say("first");
+    if (shared) await reload();
+    const set = Storage.prototype.setItem;
+    let paused = 0;
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key: string, value: string) {
+      if (!paused && key.endsWith("/claim")) {
+        paused = 425;
+        const message = key.slice(0, -"/claim".length);
+        for (const entry of ["", "/claim", "/shared"]) {
+          if (left[entry] === undefined) this.removeItem(message + entry);
+          else if (left[entry]) set.call(this, message + entry, left[entry]);
+        }
+        const now = Date.now;
+        vi.spyOn(Date, "now").mockImplementation(() => now() + paused);
+      }
+      set.call(this, key, value);
+    });
+    await answer(MAIN, "Here is the week.");
+    await settle(600);
+    vi.restoreAllMocks();
+    expect(paused).toBe(425);
+    expect(sentTexts()).toEqual(["plan my week"]);
+    expect(waiting()).toEqual([]);
+    if (!left["/claim"]) expect(kept()).toEqual([]);
+  });
+
+  it("opening a window leaves the mark of the one that sent the message", async () => {
+    await open();
+    await say("plan my week");
+    await say("first");
+    await reload();
+    const mark = kept().find((key) => key.endsWith("/shared"))!;
+    // Sent right after the new window read the queue.
+    const get = Storage.prototype.getItem;
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(function (this: Storage, key: string) {
+      const before = get.call(this, key);
+      if (key === mark) this.setItem(mark, '{"taken":"other"}');
+      return before;
+    });
+    const second = render(<ChatPopup isOpen onClose={() => {}} />);
+    await waitFor(() => expect(within(second.container).getByTestId("chat-queued-send")).toBeInTheDocument());
+    vi.restoreAllMocks();
+    expect(window.localStorage.getItem(mark)).toBe('{"taken":"other"}');
+  });
+
+  it("puts a message nobody can vouch for before the newest draft, not before this page's old one", async () => {
+    await open();
+    write("original draft");
+    await settle();
+    leave(MAIN, { id: "one", text: "unknown delivery" });
+    window.localStorage.setItem(`clawbox-chat-tabs:unsent:${MAIN}/one/claim`, JSON.stringify({ sent: Date.now(), by: "gone" }));
+    await reload();
+    expect(box().value).toBe("original draft");
+    const there = within(render(<ChatPopup isOpen onClose={() => {}} />).container);
+    await settle(80);
+    fireEvent.change(there.getByRole("textbox"), { target: { value: "newer draft here" } });
+    await settle();
+    takenAgo(60_000);
+    await waitFor(() => expect(kept()).toHaveLength(1), { timeout: 9_000 });
+    await settle(80);
+    await reload();
+    expect(box().value).toBe("unknown delivery\n\nnewer draft here");
+    expect(turns).toEqual([]);
   });
 
   it("sending from one page leaves the newer draft of the other", async () => {
