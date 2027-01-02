@@ -1,6 +1,9 @@
 import { NextResponse } from "next/server";
 import { mayUseChatKey } from "@/lib/chat-scope";
 import { callPrincipalOf } from "@/lib/chat-scope-server";
+import { get as getConfig } from "@/lib/config-store";
+import { personaOwnerName } from "@/lib/language-persona";
+import { PREFERENCE_KEY_PREFIX } from "@/lib/preference-schema";
 import { isSameOriginRequest } from "@/lib/same-origin";
 import { withoutOthersCall } from "@/lib/call/clawbox-ai-live";
 import { CALL_LIVE_MISSING } from "@/lib/call/pick";
@@ -41,8 +44,13 @@ export async function GET(request: Request) {
   try {
     const asked = await readCallReadiness(sessionKey, { fresh: query.get("fresh") === "1" });
     const readiness = asked.clawboxAi ? { ...asked, clawboxAi: withoutOthersCall(asked.clawboxAi, principal.username) } : asked;
+    const callerName = principal.isOwner ? await getConfig(`${PREFERENCE_KEY_PREFIX}ui_user_name`).then(personaOwnerName, () => null) : null;
     const verdict = principal.isOwner ? null : admitChatRequest(principal.username, await readUserLimits(), Date.now(), true);
-    return NextResponse.json(verdict && !verdict.ok ? { ...readiness, limit: chatLimitSentence(verdict) } : readiness, { headers: NO_STORE });
+    return NextResponse.json({
+      ...readiness,
+      ...(callerName ? { callerName } : {}),
+      ...(verdict && !verdict.ok ? { limit: chatLimitSentence(verdict) } : {}),
+    }, { headers: NO_STORE });
   } catch (err) {
     console.warn("[setup-api/call] could not read the call readiness:", err instanceof Error ? err.name : "unknown");
     return NextResponse.json({ error: "Could not check whether calls work here.", code: "failed" }, { status: 500, headers: NO_STORE });

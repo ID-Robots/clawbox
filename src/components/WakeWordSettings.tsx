@@ -1,13 +1,14 @@
 "use client";
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { Button, Buttons, Note, Pad, Row, Status, Switch } from "@/components/kit";
+import { Button, Buttons, Note, Pad, Row, Select, Status, Switch } from "@/components/kit";
 import { CALL_ERROR_TEXTS } from "@/components/CallParts";
 import { useWakeTrouble } from "@/components/WakeWord";
 import { claimCallLine, isCallLineTaken, watchCallLine } from "@/lib/call/call-state";
 import { toPcm, WAKE_CHUNK, WAKE_RATE } from "@/lib/call/wake-detector";
-import { micTrouble, PRESSES, readWakeWord, setWakePage, startWakeWorker, switchWakeWord, useWakePage, WAKE_ANSWER_MS, type WakeSaid } from "@/lib/call/wake-listen";
+import { chooseWakePhrase, micTrouble, phraseQuery, PRESSES, readWakeWord, retryWakeWord, sendWakeWord, setWakePage, startWakeWorker, switchWakeWord, useWakePage, type WakeSaid } from "@/lib/call/wake-listen";
 import { openWakeMic } from "@/lib/call/wake-mic";
+import { WAKE_PHRASES, type WakePhrase } from "@/lib/call/wake-phrases";
 import type { WakeCheck } from "@/lib/call/wake-check";
 import type { WakeSampleKind, WakeStatus } from "@/lib/call/wake-store";
 import type { WakeWorkerAnswer, WakeWorkerRequest } from "@/lib/call/wake-worker";
@@ -27,13 +28,7 @@ const TRAIN_MS = 5 * 60_000;
 const setSaid = (said: WakeSaid | null) => setWakePage({ said });
 
 /** `voice`: which recordings the box held when this one began. Deleted since, it is not taken. */
-const addSample = (kind: WakeSampleKind, pcm: ArrayBuffer, voice: string) => send(`?kind=${kind}&voice=${encodeURIComponent(voice)}`, "POST", pcm);
-
-async function send(query: string, method: string, body?: BodyInit): Promise<WakeStatus> {
-  const res = await fetch(`${ROUTE}${query}`, { method, body, signal: AbortSignal.timeout(WAKE_ANSWER_MS) });
-  if (!res.ok) throw new Error(String(res.status));
-  return (await res.json()) as WakeStatus;
-}
+const addSample = (kind: WakeSampleKind, pcm: ArrayBuffer, voice: string) => sendWakeWord(`?kind=${kind}&voice=${encodeURIComponent(voice)}`, "POST", pcm);
 
 /** Record `count` pieces one after the other, so that each has the two seconds before it. Aborted, it keeps what is whole. `onPress`: whether the browser wants a press on the page first. */
 async function record(count: number, chunks: number, signal: AbortSignal, onPress: (wanted: boolean) => void, onPiece: (index: number) => void): Promise<ArrayBuffer[]> {
@@ -84,10 +79,12 @@ async function record(count: number, chunks: number, signal: AbortSignal, onPres
 
 /** The recordings, back from the box, through the worker, and the result back to it. False when too few of them hold the phrase. */
 async function train(status: WakeStatus): Promise<boolean> {
+  const { phrase: said, version } = status;
+  if (!version) throw new Error("no model");
   const late = AbortSignal.timeout(TRAIN_MS);
   const load = async (kind: WakeSampleKind) =>
     Promise.all(status.samples.filter((one) => one.kind === kind).map(async ({ id }) => {
-      const res = await fetch(`${ROUTE}?sample=${id}`, { cache: "no-store", signal: late });
+      const res = await fetch(`${ROUTE}${phraseQuery(status.phrase)}&sample=${id}`, { cache: "no-store", signal: late });
       if (!res.ok) throw new Error(String(res.status));
       return res.arrayBuffer();
     }));
@@ -101,12 +98,12 @@ async function train(status: WakeStatus): Promise<boolean> {
       worker.onmessage = ({ data }: MessageEvent<WakeWorkerAnswer>) => {
         if (data.t === "loaded") tell({ t: "train", phrase, other });
         if (data.t === "trained") resolve(data.check);
-        if (data.t === "failed") reject(new Error("worker"));
+        if (data.t === "failed" || data.t === "no_model") reject(new Error(data.t));
       };
-      tell({ t: "load", version: status.version });
+      tell({ t: "load", phrase: said, version });
     });
     if (!check) return false;
-    await send("", "PUT", JSON.stringify({ ...check, samples: status.samples.map(({ id }) => id) }));
+    await sendWakeWord(phraseQuery(said), "PUT", JSON.stringify({ ...check, samples: status.samples.map(({ id }) => id) }));
     return true;
   } finally {
     worker.terminate();
@@ -116,34 +113,58 @@ async function train(status: WakeStatus): Promise<boolean> {
 type Doing = { t: "ready" } | { t: "press" } | { t: "phrase"; at: number; of: number } | { t: "talk"; at: number } | null;
 
 /**
- * Settings → Voice → Calls: the wake phrase, in this browser, and the owner's
- * voice for it. Nothing at all where the models are not on the box.
+ * Settings → Voice → Calls: the wake phrase, in this browser, which one it is,
+ * in all of the owner's, and their voice for it. The choice stands in both
+ * places and is one.
  */
 export default function WakeWordSettings({ insecure }: { /** No microphone on this page: the section says why. */ insecure: boolean }) {
   const tr = useTr();
-  const { on, heard, training, said } = useWakePage();
+  const { on, heard, training, said, round } = useWakePage();
   const trouble = useWakeTrouble();
   const taken = useSyncExternalStore(watchCallLine, isCallLineTaken, () => false);
   const [status, setStatus] = useState<WakeStatus | null>(null);
+  const [unread, setUnread] = useState(false);
+  /** The choice while it is tried, and the last one that came to nothing. */
+  const [picked, setPicked] = useState<{ phrase: WakePhrase; failed: boolean } | null>(null);
   const [doing, setDoing] = useState<Doing>(null);
-  const [sure, setSure] = useState(false);
+  /** The phrase whose recordings "Delete all of them?" asks about. */
+  const [sure, setSure] = useState<WakePhrase | null>(null);
   const abort = useRef<AbortController | null>(null);
   const changes = useRef(0);
+  const changing = useRef(false);
+  const [over, setOver] = useState(0);
 
-  // Again when a training ends: the panel may have been opened in the middle of it.
+  // Again when a training ends: the panel may have been opened in the middle of it. And when it was out of sight: another browser may have chosen.
+  // Not in the middle of a recording: the words asked for stay those of the phrase it is saved for, and a choice made meanwhile shows when it is over.
   useEffect(() => {
     let gone = false;
-    const before = changes.current;
-    // An answer from before a delete would show the recordings again.
-    readWakeWord().then((answer) => { if (!gone && changes.current === before) setStatus(answer); }, () => {});
-    return () => { gone = true; };
-  }, [training]);
+    const read = () => {
+      if (document.visibilityState !== "visible" || changing.current) return;
+      const before = changes.current;
+      // An answer from before a delete would show the recordings again.
+      readWakeWord().then((answer) => { if (!gone && changes.current === before) { setStatus(answer); setUnread(false); } }, () => { if (!gone) setUnread(true); });
+    };
+    read();
+    document.addEventListener("visibilitychange", read);
+    return () => { gone = true; document.removeEventListener("visibilitychange", read); };
+  }, [training, round, over]);
   // Closed, a recording stops as with Stop. What is whole is still saved and learned from.
   // A message that was on screen has been read; one that comes later waits for the next panel.
   useEffect(() => () => { abort.current?.abort(); setSaid(null); }, []);
 
-  if (!status?.phrase) return null;
+  const title = tr("call.wake.title", "Wake phrase");
+  const again = <Button small testId="wake-word-again" onClick={retryWakeWord}>{tr("call.wake.again", "Try again")}</Button>;
+  if (!status) {
+    return unread && (
+      <>
+        <Row label={title} />
+        <Note tone="warn" testId="wake-word-trouble" action={again}>{tr("codingAgent.loadFailed", "The settings could not be read.")}</Note>
+      </>
+    );
+  }
   const { phrase, samples } = status;
+  // Chosen elsewhere meanwhile: the question was about the other one's.
+  if (sure && sure !== phrase) setSure(null);
   const count = (kind: WakeSampleKind) => samples.filter((one) => one.kind === kind).length;
 
   /**
@@ -155,22 +176,25 @@ export default function WakeWordSettings({ insecure }: { /** No microphone on th
     const line = claimCallLine();
     if (!line) return;
     changes.current += 1;
+    changing.current = true;
     abort.current = new AbortController();
     setSaid(null);
-    setSure(false);
+    setSure(null);
     try {
       const changed = await work(abort.current.signal);
       if (!changed) return;
       setStatus(changed);
       if (!changed.samples.some((one) => one.kind === "phrase") || !changed.samples.some((one) => one.kind === "other")) return;
       setWakePage({ training: true });
-      if (!(await train(changed))) setSaid(["call.wake.tooFew", "Too few recordings had the phrase in them. Record it again, close to the microphone."]);
+      if (!(await train(changed))) setSaid(["call.wake.tooFew", "Too few recordings had “{phrase}” in them. Record it again, close to the microphone.", { phrase: changed.phrase }]);
       setStatus(await readWakeWord());
     } catch (err) {
       const mic = micTrouble(err);
       setSaid(mic === "denied" ? CALL_ERROR_TEXTS.mic_denied : mic === "no_mic" ? ["call.wake.noMic", "No microphone was found. A ClawBox has none of its own: connect a USB microphone."] : ["call.settings.saveFailed", "That could not be saved. Try again."]);
     } finally {
       line.release();
+      changing.current = false;
+      setOver((times) => times + 1);
       setDoing(null);
       setWakePage({ training: false });
     }
@@ -185,7 +209,7 @@ export default function WakeWordSettings({ insecure }: { /** No microphone on th
     if (!held || signal.aborted) return null;
     // What is asked for and how often goes by this answer: another browser may have changed it since the panel opened.
     setStatus(held);
-    if (!held.phrase) return null;
+    if (!held.version) return null;
     const missing = PHRASES - held.samples.filter((one) => one.kind === "phrase").length;
     const pieces = kind === "other" ? TALKS : missing > 0 ? missing : 1;
     const chunks = kind === "phrase" ? PHRASE_CHUNKS : TALK_CHUNKS;
@@ -198,34 +222,60 @@ export default function WakeWordSettings({ insecure }: { /** No microphone on th
     return latest;
   });
 
+  const choose = async (next: WakePhrase) => {
+    setPicked({ phrase: next, failed: false });
+    setSaid(null);
+    setSure(null);
+    try {
+      setStatus(await chooseWakePhrase(next));
+      setPicked(null);
+    } catch {
+      setPicked({ phrase: next, failed: true });
+    }
+  };
+  const trying = picked !== null && !picked.failed;
+
   // Deleting needs no microphone.
-  const held = doing !== null || training || taken;
+  const held = trying || doing !== null || training || taken;
   const busy = insecure || held;
   const doingText = training || !doing ? tr("call.wake.training", "Learning your voice…") : (
     doing.t === "ready" ? tr("call.wake.ready", "Get ready…")
       : doing.t === "press" ? tr("call.wake.pressRecord", "Click anywhere to start the recording")
       : doing.t === "phrase" ? tr("call.wake.say", "Say “{phrase}” now ({at} of {of})", { phrase, at: doing.at, of: doing.of })
-        : tr("call.wake.talk", "Talk about anything, without the phrase ({at} of {of})", { at: doing.at, of: TALKS }));
+        : tr("call.wake.talk", "Talk about anything, without “{phrase}” ({at} of {of})", { phrase, at: doing.at, of: TALKS }));
   const phrases = count("phrase");
+  const choice = (id: string) => (
+    <Select id={id} testId={id} aria-label={tr("call.wake.choose", "Phrase to say")} value={trying ? picked.phrase : phrase} disabled={trying || doing !== null || training} onChange={(e) => void choose(e.target.value as WakePhrase)}>
+      {WAKE_PHRASES.map((one) => <option key={one} value={one}>{one}</option>)}
+    </Select>
+  );
+  const reason = trouble ?? (status.version ? null : tr("call.wake.noModel", "The files of this wake phrase are missing on this ClawBox, or damaged."));
   return (
     <>
       <Row
-        label={tr("call.wake.title", "Wake phrase")}
+        label={title}
         help={tr("call.wake.about", "While this ClawBox desktop is open here, say “{phrase}” and a call opens by itself. Only this browser listens, and nothing it hears is sent anywhere before that.", { phrase })}
       >
-        <Switch on={on} disabled={insecure} onChange={switchWakeWord} label={tr("call.wake.title", "Wake phrase")} testId="wake-word-switch" />
+        <Switch on={on} disabled={insecure} onChange={switchWakeWord} label={title} testId="wake-word-switch" />
       </Row>
-      {trouble && !insecure && <Note tone="warn" testId="wake-word-trouble">{trouble}</Note>}
+      {reason && !insecure && <Note tone="warn" testId="wake-word-trouble" action={again}>{reason}</Note>}
+      <Row stack label={<label htmlFor="wake-word-phrase">{tr("call.wake.choose", "Phrase to say")}</label>}>{choice("wake-word-phrase")}</Row>
+      {picked && (picked.failed
+        ? picked.phrase !== phrase && <Note tone="bad" testId="wake-word-switch-failed">{tr("call.wake.switchFailed", "“{phrase}” could not be loaded. The wake phrase is still “{kept}”.", { phrase: picked.phrase, kept: phrase })}</Note>
+        : <Pad><Status tone="busy" live testId="wake-word-switching">{tr("call.wake.switching", "Loading “{phrase}”…", { phrase: picked.phrase })}</Status></Pad>)}
+      <Row
+        stack
+        label={tr("call.wake.voice", "Your voice")}
+        help={tr("call.wake.voiceAbout", "Record “{phrase}” ten times and some ordinary talk, and it answers you better and other people less. The recordings stay on this ClawBox.", { phrase })}
+      >
+        {choice("wake-word-voice-phrase")}
+      </Row>
       <Pad testId="wake-word-voice">
-        <p>
-          <span className="k-row-label">{tr("call.wake.voice", "Your voice")}</span>
-          <span className="k-row-help">{tr("call.wake.voiceAbout", "Record the phrase ten times and some ordinary talk, and it answers you better and other people less. The recordings stay on this ClawBox.")}</span>
-        </p>
         {samples.length > 0 && !doing && !training && (
           <p><Status tone={status.check ? "good" : "warn"} testId="wake-word-samples">
             {status.check
-              ? tr("call.wake.trained", "Trained: {phrases} recordings of the phrase, {others} of other talk.", { phrases, others: count("other") })
-              : tr("call.wake.untrained", "Not trained yet: {phrases} recordings of the phrase, {others} of other talk.", { phrases, others: count("other") })}
+              ? tr("call.wake.trained", "Trained: {phrases} recordings of “{phrase}”, {others} of other talk.", { phrases, phrase, others: count("other") })
+              : tr("call.wake.untrained", "Not trained yet: {phrases} recordings of “{phrase}”, {others} of other talk.", { phrases, phrase, others: count("other") })}
           </Status></p>
         )}
         {doing || training ? (
@@ -236,7 +286,7 @@ export default function WakeWordSettings({ insecure }: { /** No microphone on th
         ) : (
           <Buttons>
             <Button small icon="mic" disabled={busy} testId="wake-word-record" onClick={() => void add("phrase")}>
-              {phrases < PHRASES ? tr("call.wake.recordPhrase", "Record the phrase") : tr("call.wake.missed", "It missed me: record once more")}
+              {phrases < PHRASES ? tr("call.wake.recordPhrase", "Record “{phrase}”", { phrase }) : tr("call.wake.missed", "It missed me: record once more")}
             </Button>
             <Button small icon="mic" disabled={busy} testId="wake-word-record-talk" onClick={() => void add("other")}>{tr("call.wake.recordTalk", "Record ordinary talk")}</Button>
             {heard && (
@@ -247,9 +297,9 @@ export default function WakeWordSettings({ insecure }: { /** No microphone on th
             )}
             {samples.length > 0 && (
               <Button small tone="bad" icon="delete" disabled={held} testId="wake-word-delete" onClick={() => {
-                if (!sure) { setSure(true); return; }
-                void change(async () => { setStatus(await send("", "DELETE")); return null; });
-              }}>{sure ? tr("call.wake.deleteSure", "Delete all of them?") : tr("call.wake.delete", "Delete my recordings")}</Button>
+                if (!sure) { setSure(phrase); return; }
+                void change(async () => { setStatus(await sendWakeWord(phraseQuery(phrase), "DELETE")); return null; });
+              }}>{sure ? tr("call.wake.deleteSure", "Delete all of them?") : tr("call.wake.delete", "Delete my recordings of “{phrase}”", { phrase })}</Button>
             )}
           </Buttons>
         )}

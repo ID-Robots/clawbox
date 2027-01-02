@@ -94,6 +94,14 @@ beforeEach(() => {
 });
 
 describe("readiness", () => {
+  it("tells the owner's page what they are called, as the box may say it, and a user's page nothing (TASK-4243)", async () => {
+    expect(await (await ask()).json()).not.toHaveProperty("callerName");
+    store.set("pref:ui_user_name", " Ivan <b>");
+    expect(await (await ask()).json()).toMatchObject({ callerName: "Ivan b" });
+    person.mockReturnValue(ALICE);
+    expect(await (await ask("sessionKey=agent%3Amain%3Auser%3Aalice")).json()).not.toHaveProperty("callerName");
+  });
+
   /** What a refused question answers; the gateway is never asked for one. */
   const refused = async (query: string, code: string, headers?: Record<string, string>) => {
     gateway.mockClear();

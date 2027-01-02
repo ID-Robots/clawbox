@@ -126,6 +126,8 @@ export interface CallReadiness {
   liveMissing?: CallLiveMissing;
   /** The assistant's own name, or null when it has none. */
   assistantName: string | null;
+  /** What the owner is called, when the box was told (the `ui_user_name` preference) and it is the owner who asks. */
+  callerName?: string;
   /** Hermes: how often the conversation has been cleared (`transcriptClears`), for the turns of a call placed now. */
   clears?: number;
   /** The caller has used up the owner's chat limit for them: the sentence a new call is refused with. */

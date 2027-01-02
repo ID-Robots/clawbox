@@ -38,6 +38,8 @@ export const SPEECH_TIMEOUT_MS = 120_000;
 const MIN_SPOKEN_CHARS = 60;
 /** Exchanges in a row that broke — not transcribed, not answered, not spoken — before the call gives up. */
 const MAX_FAILURES = 3;
+/** No first line is longer: a clip that hangs must not keep the owner unheard. */
+const GREET_SOUNDS_MS = 5_000;
 
 export interface CallRecording {
   /** The finished recording; null when nothing was caught. */
@@ -290,6 +292,10 @@ export function createSimpleCallEngine(options: SimpleCallOptions): CallEngine {
   let unheard: { text: string; shown: boolean } | null = null;
   /** An answer that is on the screen already, until the first of it is heard. */
   let owing: string | null = null;
+  /** The first line (`CallStartOptions.greeting`) until it is said, or the owner has said something first. */
+  let greeting: { words: string; clip: Blob | null; signal: AbortController } | null = null;
+  /** It is being played. The browser has not learnt yet to take the first sound of a call out of the microphone: nothing heard meanwhile counts. */
+  let greets = false;
 
   const emit = (event: CallEvent) => { if (!stopped) call?.on(event); };
 
@@ -336,6 +342,34 @@ export function createSimpleCallEngine(options: SimpleCallOptions): CallEngine {
     }
   };
 
+  const dropGreeting = () => { greeting?.signal.abort(); greeting = null; };
+
+  /** The owner is listened to while the first line is made into sound: a box whose voice sleeps needs a while for it. */
+  const greet = async (words: string) => {
+    const mine = greeting = { words, clip: null as Blob | null, signal: new AbortController() };
+    mine.clip = await fetchSpeech(words, mine.signal.signal).catch(() => null);
+    if (greeting !== mine) return;
+    // No voice for it: the owner has the first word after all.
+    if (!mine.clip) { greeting = null; emit({ t: "greeting", spoken: false }); }
+    sayUntold();
+  };
+
+  const sayGreeting = async ({ words, clip, signal: mine }: NonNullable<typeof greeting>) => {
+    greeting = null;
+    exchange = mine;
+    emit({ t: "transcript", role: "assistant", text: words, final: true });
+    greets = true;
+    const longest = setTimeout(() => { greets = false; }, GREET_SOUNDS_MS);
+    try {
+      await play(clip!, mine.signal);
+    } catch { /* not heard, but on the screen */ }
+    clearTimeout(longest);
+    greets = false;
+    if (exchange !== mine) return;
+    exchange = null;
+    if (!mine.signal.aborted) listen();
+  };
+
   const fetchSpeech = async (text: string, signal: AbortSignal): Promise<Blob | null> => {
     const limit = withDeadline(signal, SPEECH_TIMEOUT_MS);
     try {
@@ -351,10 +385,20 @@ export function createSimpleCallEngine(options: SimpleCallOptions): CallEngine {
     }
   };
 
+  /** The owner may talk over it, but not over the first line. */
+  const play = async (clip: Blob, signal: AbortSignal): Promise<void> => {
+    if (ears !== "speaking") {
+      ears = "speaking";
+      vad.reset();
+      vad.setStartMs(VAD_BARGE_IN_MS);
+      emit({ t: "state", s: "speaking" });
+    }
+    await media.play(call!.output, clip, signal, (level) => { loudness = level; }, begun);
+  };
+
   /** Sentence by sentence, the next one fetched while this one plays. */
   const speak = async (text: string, signal: AbortSignal): Promise<void> => {
     if (!call) return;
-    const { output } = call;
     const sentences = spokenSentences(text);
     let next = sentences.length ? fetchSpeech(sentences[0], signal) : null;
     for (let i = 0; next; i++) {
@@ -364,13 +408,7 @@ export function createSimpleCallEngine(options: SimpleCallOptions): CallEngine {
       // Awaited a sentence later: a refusal meanwhile must not go unhandled.
       next?.catch(() => {});
       if (!clip) throw new Error("speak");
-      if (ears !== "speaking") {
-        ears = "speaking";
-        vad.reset();
-        vad.setStartMs(VAD_BARGE_IN_MS);
-        emit({ t: "state", s: "speaking" });
-      }
-      await media.play(output, clip, signal, (level) => { loudness = level; }, begun);
+      await play(clip, signal);
       if (signal.aborted) return;
       begun();
     }
@@ -389,6 +427,7 @@ export function createSimpleCallEngine(options: SimpleCallOptions): CallEngine {
       if (signal.aborted) return;
       // A noise that was written down ("[Music]") is no question either.
       if (hasWords(said)) {
+        dropGreeting();
         emit({ t: "transcript", role: "user", text: said, final: true });
         // Those words ended the call (`goodbye`, below): they are no question for the assistant.
         if (signal.aborted) return;
@@ -427,7 +466,10 @@ export function createSimpleCallEngine(options: SimpleCallOptions): CallEngine {
 
   /** One answer at a time, in its first two sentences: the whole of it is in the chat. Not while the owner has begun to speak. */
   const sayUntold = () => {
-    if (stopped || ears !== "listening" || recording || !untold.length) return;
+    if (stopped || ears !== "listening" || recording) return;
+    // The first line comes first.
+    if (greeting) { if (greeting.clip) void sayGreeting(greeting); return; }
+    if (!untold.length) return;
     unheard = untold.shift()!;
     void sayOpening(firstSentences(unheard.text));
   };
@@ -448,7 +490,7 @@ export function createSimpleCallEngine(options: SimpleCallOptions): CallEngine {
   };
 
   const onLevel = (rms: number, at: number) => {
-    if (stopped || muted || ears === "busy" || !call) return;
+    if (stopped || muted || greets || ears === "busy" || !call) return;
     const heard = vad.push(rms, at);
     if (!heard) return;
     switch (heard.t) {
@@ -490,13 +532,16 @@ export function createSimpleCallEngine(options: SimpleCallOptions): CallEngine {
         throw new CallError("mic_lost", err instanceof Error ? err.message : undefined);
       }
       listen();
-      emit({ t: "greeting", spoken: Boolean(startOptions.opening) });
+      emit({ t: "greeting", spoken: Boolean(startOptions.opening || startOptions.greeting) });
       if (startOptions.opening) void sayOpening(startOptions.opening);
+      else if (startOptions.greeting) void greet(startOptions.greeting);
     },
     setMuted(on) {
       muted = on;
       // Nothing said before or during a mute may be sent once it is over.
       vad.reset();
+      // They had begun to speak: the first line is not owed any more.
+      if (recording) dropGreeting();
       dropRecording();
     },
     interrupt() {
@@ -511,6 +556,7 @@ export function createSimpleCallEngine(options: SimpleCallOptions): CallEngine {
     async goodbye(words) {
       if (stopped || !call) return;
       deaf = true;
+      dropGreeting();
       // As an interruption: what was asked for goes on in the chat, and nobody hears it now.
       if (exchange !== asked) exchange?.abort();
       const mine = new AbortController();
@@ -529,6 +575,7 @@ export function createSimpleCallEngine(options: SimpleCallOptions): CallEngine {
     async stop(reason) {
       if (stopped) return;
       stopped = true;
+      dropGreeting();
       offLevel?.();
       offLevel = null;
       dropRecording();

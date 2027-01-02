@@ -1,24 +1,43 @@
-import { randomUUID } from "crypto";
+import { createHash, randomUUID } from "crypto";
 import fs from "fs/promises";
 import path, { untraced } from "@/lib/runtime-path";
-import { DATA_DIR } from "@/lib/config-store";
+import { CONFIG_ROOT, DATA_DIR, get, set } from "@/lib/config-store";
 import { parseWakeCheck, type WakeCheck } from "./wake-check";
 import { WAKE_FEATURES, WAKE_RATE } from "./wake-detector";
+import { isWakePhrase, WAKE_PHRASES, type WakePhrase } from "./wake-phrases";
 
 /**
- * The wake phrase's files on the box, all under `data/wake-word`, which git and
- * the Files app leave alone and a factory reset empties.
+ * The wake phrase's files on the box. The models come with ClawBox, in
+ * `config/wake-word` (its CREDITS.md says what they were made from):
  *
- *   melspectrogram.onnx, embedding_model.onnx   what every phrase needs
- *   word/<phrase>.onnx                          the phrase: put another file there for another one
- *   voice/<phrase>/<kind>-<time>.pcm            the owner's recordings, 16-bit mono at 16 kHz
- *   voice/<phrase>/check.json                   what was trained from them
+ *   melspectrogram.onnx, speech_embedding.onnx   what every phrase needs
+ *   <phrase>.onnx                                one for each phrase
  *
- * NONE OF THE MODELS COMES WITH CLAWBOX. openWakeWord's own are for
- * non-commercial use; `scripts/wake-word-trial.sh` puts them on a test box.
- * Without them there is no wake phrase, and Settings does not mention one.
+ * The owner's recordings are in `data/wake-word`, which git and the Files app
+ * leave alone and a factory reset empties:
+ *
+ *   voice/<phrase>/<kind>-<time>.pcm             16-bit mono at 16 kHz
+ *   voice/<phrase>/check.json                    what was trained from them
+ *
+ * A box that was set up by hand, before the models came with ClawBox, has
+ * openWakeWord's in `data/wake-word` and its recordings in
+ * `voice/hey_mycroft_v0.1`. The recordings are used where they are, with what
+ * was trained from them: measured, it fits the models here. Of its models only
+ * the name counts, which is the phrase it had.
  */
 
+/** The owner's choice, in the box's own store. */
+export const WAKE_PHRASE_KEY = "call_wake_phrase";
+
+const MODELS = path.join(CONFIG_ROOT, "config", "wake-word");
+/** The files as they are shipped. A damaged one may still load, run and answer nonsense. */
+export const WAKE_MODEL_SHA256: Record<string, string> = {
+  "hey_jarvis.onnx": "0e025e969884bee57f1ad355dd0d1858803f147b890f0d2472489fec4a00fabf",
+  "hey_mycroft.onnx": "0411e72f52914400deb23d1816f3ca567f54ef7ef2d82b31cad8872866816ecd",
+  "hey_rhasspy.onnx": "1327d76deff084b6abb94b3d3e7c65d665b82c82e6c148a9bf251f0a89b76387",
+  "melspectrogram.onnx": "e67e26ab4af7b0b87381a6a780ed64740ab7a390aa8e200499494cdc2bab5f7c",
+  "speech_embedding.onnx": "2eccd562a5c4b291f7245071f67b9a4adfec2969551ce55337b902c023b4d1c6",
+};
 const ROOT = path.join(DATA_DIR, "wake-word");
 const VOICE = path.join(ROOT, "voice");
 
@@ -33,44 +52,64 @@ export const WAKE_MODEL_FILES = ["mel", "embedding", "word"] as const;
 export type WakeModelFile = (typeof WAKE_MODEL_FILES)[number];
 
 export interface WakeStatus {
-  /** What to say, from the word model's file name; null when the models are not on this box. */
-  phrase: string | null;
-  /** Changes with the files, so a browser may keep them until then. */
-  version: string;
-  /** Another one after every delete and for every phrase: a recording made before that is not taken after it. */
+  /** What to say: the owner's choice, or the phrase that was asked about. */
+  phrase: WakePhrase;
+  /** Changes with the phrase's model files, so a browser may keep them until then; null when one of them is missing or damaged. */
+  version: string | null;
+  /** Each phrase has its own, and another one after every delete of its recordings: a recording made before that is not taken after it. */
   voice: string;
   samples: { id: string; kind: WakeSampleKind }[];
   check: WakeCheck | null;
 }
 
-/** `hey_mycroft_v0.1.onnx` → `Hey Mycroft`. */
-export function wakePhraseOf(file: string): string {
+/** `hey_mycroft` or `hey_mycroft_v0.1` → `Hey Mycroft`. */
+function wakePhraseOf(file: string): string {
   const words = file.replace(/\.onnx$/i, "").replace(/[-_]v\d[\d.]*$/i, "").split(/[-_\s]+/).filter(Boolean);
   return words.map((word) => word[0].toUpperCase() + word.slice(1)).join(" ");
 }
+/** `Hey Mycroft` → `hey_mycroft`. */
+const fileOf = (phrase: WakePhrase) => phrase.toLowerCase().replaceAll(" ", "_");
 
-async function wordFile(): Promise<string | null> {
-  const names = await fs.readdir(path.join(ROOT, "word")).catch(() => [] as string[]);
-  return names.filter((name) => /^\w[\w. -]*\.onnx$/i.test(name) && wakePhraseOf(name)).sort()[0] ?? null;
+export async function readWakePhrase(): Promise<WakePhrase> {
+  const saved = await get(WAKE_PHRASE_KEY);
+  if (isWakePhrase(saved)) return saved;
+  const byHand = await fs.readdir(path.join(ROOT, "word")).catch(() => [] as string[]);
+  return byHand.sort().map(wakePhraseOf).find(isWakePhrase) ?? WAKE_PHRASES[0];
 }
 
-async function modelPath(which: WakeModelFile): Promise<string | null> {
-  if (which === "mel") return path.join(ROOT, "melspectrogram.onnx");
-  if (which === "embedding") return path.join(ROOT, "embedding_model.onnx");
-  const word = await wordFile();
-  return word && path.join(ROOT, "word", word);
+export async function writeWakePhrase(phrase: WakePhrase): Promise<void> {
+  await set(WAKE_PHRASE_KEY, phrase);
 }
 
-export async function readWakeModel(which: WakeModelFile): Promise<Buffer | null> {
-  const file = await modelPath(which);
-  return file ? fs.readFile(untraced(file)).catch(() => null) : null;
+const modelFile = (phrase: WakePhrase, which: WakeModelFile) =>
+  `${which === "mel" ? "melspectrogram" : which === "embedding" ? "speech_embedding" : fileOf(phrase)}.onnx`;
+
+/** Null for a file that is missing, and for one that is not as it was shipped. */
+export async function readWakeModel(phrase: WakePhrase, which: WakeModelFile): Promise<Buffer | null> {
+  const file = modelFile(phrase, which);
+  const bytes = await fs.readFile(path.join(MODELS, file)).catch(() => null);
+  return bytes && createHash("sha256").update(bytes).digest("hex") === WAKE_MODEL_SHA256[file] ? bytes : null;
 }
 
-/** Recordings of one phrase are no use to another, so each has its own folder. */
-async function voiceDir(): Promise<string | null> {
-  const word = await wordFile();
-  return word && path.join(VOICE, word.replace(/\.onnx$/i, ""));
+/** The size and time each file had when it was last found whole: a page that listens asks every minute, and only a changed file is read again for it. */
+const whole = new Map<string, string>();
+async function modelVersion(phrase: WakePhrase, which: WakeModelFile, afresh: boolean): Promise<string | null> {
+  const file = modelFile(phrase, which);
+  const stat = await fs.stat(path.join(MODELS, file)).catch(() => null);
+  if (!stat) return null;
+  const version = `${stat.size}-${Math.round(stat.mtimeMs)}`;
+  if (!afresh && whole.get(file) === version) return version;
+  if (!(await readWakeModel(phrase, which))) return null;
+  whole.set(file, version);
+  return version;
 }
+
+/** Recordings of one phrase are no use to another, so each has its own folder, and keeps the one it had. */
+async function voiceDirs(phrase: WakePhrase): Promise<string[]> {
+  const names = await fs.readdir(VOICE).catch(() => [] as string[]);
+  return names.filter((name) => wakePhraseOf(name) === phrase).sort().map((name) => path.join(VOICE, name));
+}
+const voiceDir = async (phrase: WakePhrase) => (await voiceDirs(phrase)).at(-1) ?? path.join(VOICE, fileOf(phrase));
 
 /** An id is rebuilt from its parts, never used as it came. */
 function sampleFile(id: string): string | null {
@@ -87,23 +126,19 @@ async function listSamples(dir: string): Promise<WakeStatus["samples"]> {
     .map((id) => ({ id, kind: id.startsWith("phrase") ? "phrase" : "other" }));
 }
 
-/** A restart of the box counts as a delete, too: that recording is made again. */
-let deletion = randomUUID();
-const voiceOf = (word: string | null) => `${deletion}.${word ?? ""}`;
+/** The last delete of each phrase. A restart of the box counts as one, too: that recording is made again. */
+const deletions = new Map<WakePhrase, string>(WAKE_PHRASES.map((phrase) => [phrase, randomUUID()]));
+const voiceOf = (phrase: WakePhrase) => `${deletions.get(phrase)}.${phrase}`;
 
-export async function readWakeStatus(): Promise<WakeStatus> {
-  const word = await wordFile();
-  const stats = await Promise.all(WAKE_MODEL_FILES.map(async (which) => {
-    const file = await modelPath(which);
-    return file ? fs.stat(untraced(file)).catch(() => null) : null;
-  }));
-  const dir = await voiceDir();
-  if (!word || !dir || stats.some((stat) => !stat?.isFile())) return { phrase: null, version: "", voice: voiceOf(word), samples: [], check: null };
+/** `afresh`: the models are read and hashed again, whatever their size and time say. */
+export async function readWakeStatus(phrase: WakePhrase, afresh = false): Promise<WakeStatus> {
+  const versions = await Promise.all(WAKE_MODEL_FILES.map((which) => modelVersion(phrase, which, afresh)));
+  const dir = await voiceDir(phrase);
   const check = await fs.readFile(path.join(dir, "check.json"), "utf8").then((text) => parseWakeCheck(JSON.parse(text), WAKE_FEATURES)).catch(() => null);
   return {
-    phrase: wakePhraseOf(word),
-    version: stats.map((stat) => `${stat!.size}-${Math.round(stat!.mtimeMs)}`).join("."),
-    voice: voiceOf(word),
+    phrase,
+    version: versions.includes(null) ? null : versions.join("."),
+    voice: voiceOf(phrase),
     samples: await listSamples(dir),
     check,
   };
@@ -125,39 +160,39 @@ async function writePrivate(dir: string, name: string, data: Uint8Array | string
   await fs.rename(half, path.join(dir, name));
 }
 
-export const addWakeSample = (kind: WakeSampleKind, pcm: Uint8Array, madeFor: string | null) => inTurn(async (): Promise<"added" | "bad_sample" | "deleted" | "not_installed"> => {
-  if (madeFor !== voiceOf(await wordFile())) return "deleted";
+/** `voice`: of the status the recording began with. It names the phrase, too. */
+export const addWakeSample = (kind: WakeSampleKind, pcm: Uint8Array, voice: string | null) => inTurn(async (): Promise<WakePhrase | "bad_sample" | "deleted"> => {
+  const phrase = WAKE_PHRASES.find((one) => voiceOf(one) === voice);
+  if (!phrase) return "deleted";
   if (pcm.byteLength < WAKE_SAMPLE_MIN_BYTES || pcm.byteLength > WAKE_SAMPLE_MAX_BYTES || pcm.byteLength % 2) return "bad_sample";
-  const dir = await voiceDir();
-  if (!dir) return "not_installed";
+  const dir = await voiceDir(phrase);
   const mine = (await listSamples(dir)).filter((one) => one.kind === kind);
   const last = Number(mine.at(-1)?.id.split("-")[1] ?? 0);
   await writePrivate(dir, `${kind}-${Math.max(Date.now(), last + 1)}.pcm`, pcm);
   for (const { id } of mine.slice(0, Math.max(0, mine.length + 1 - WAKE_SAMPLES_MAX))) await fs.rm(path.join(dir, sampleFile(id)!), { force: true });
-  return "added";
+  return phrase;
 });
 
-export async function readWakeSample(id: string): Promise<Buffer | null> {
-  const [dir, file] = [await voiceDir(), sampleFile(id)];
-  return dir && file ? fs.readFile(path.join(dir, file)).catch(() => null) : null;
+export async function readWakeSample(phrase: WakePhrase, id: string): Promise<Buffer | null> {
+  const file = sampleFile(id);
+  return file ? fs.readFile(path.join(await voiceDir(phrase), file)).catch(() => null) : null;
 }
 
 /** `value.samples`: the ids of the recordings it was trained from. */
-export const writeWakeCheck = (value: unknown) => inTurn(async (): Promise<"saved" | "bad_check" | "not_installed"> => {
+export const writeWakeCheck = (phrase: WakePhrase, value: unknown) => inTurn(async (): Promise<boolean> => {
   const check = parseWakeCheck(value, WAKE_FEATURES);
-  if (!check) return "bad_check";
-  const dir = await voiceDir();
-  if (!dir) return "not_installed";
+  if (!check) return false;
+  const dir = await voiceDir(phrase);
   // Deleted while this browser was learning from them: nothing of them comes back, new recordings or not.
   const { samples } = value as { samples?: unknown };
   const kept = new Set<unknown>((await listSamples(dir)).map(({ id }) => id));
-  if (!Array.isArray(samples) || !samples.length || !samples.every((id) => kept.has(id))) return "bad_check";
+  if (!Array.isArray(samples) || !samples.length || !samples.every((id) => kept.has(id))) return false;
   await writePrivate(dir, "check.json", JSON.stringify(check));
-  return "saved";
+  return true;
 });
 
-/** Every recording and everything learned from them, of every phrase there ever was. */
-export const deleteWakeVoice = () => inTurn(async () => {
-  deletion = randomUUID();
-  await fs.rm(VOICE, { recursive: true, force: true });
+/** Every recording of this phrase and everything learned from them. Those of the other phrases stay. */
+export const deleteWakeVoice = (phrase: WakePhrase) => inTurn(async () => {
+  deletions.set(phrase, randomUUID());
+  for (const dir of await voiceDirs(phrase)) await fs.rm(untraced(dir), { recursive: true, force: true });
 });

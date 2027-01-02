@@ -3,6 +3,7 @@ import { readCaptureAvailability } from "@/lib/chat-voice-input";
 import { CALL_REQUEST_MS } from "@/lib/ui-events";
 import { CALL_LOCK, forgetCall, hadCall, isCallPaused, WAKE_LOCK } from "./call-state";
 import { openWakeMic, type WakeMic } from "./wake-mic";
+import type { WakePhrase } from "./wake-phrases";
 import type { WakeStatus } from "./wake-store";
 import type { WakeWorkerAnswer, WakeWorkerRequest } from "./wake-worker";
 
@@ -16,9 +17,10 @@ import type { WakeWorkerAnswer, WakeWorkerRequest } from "./wake-worker";
  * `off`: this page holds no microphone. `listening`: its sound reaches the
  * detector. `press`: the browser wants a press on the page first. The rest is
  * why it cannot listen; `mic_busy`: the microphone could not be opened;
- * `silent`: it is open and brings no sound.
+ * `silent`: it is open and brings no sound; `no_model`: the phrase's files are
+ * missing on the box, or damaged.
  */
-export type WakeListening = "off" | "starting" | "listening" | "press" | "insecure" | "denied" | "no_mic" | "mic_busy" | "silent" | "failed";
+export type WakeListening = "off" | "starting" | "listening" | "press" | "insecure" | "denied" | "no_mic" | "mic_busy" | "silent" | "no_model" | "failed";
 
 export interface WakePage {
   /** The owner's choice, kept in THIS browser: another one of theirs, or the box's own screen, has its own. */
@@ -31,9 +33,11 @@ export interface WakePage {
   training: boolean;
   /** Why the last recording or training came to nothing, for whichever Settings panel is open then. */
   said: WakeSaid | null;
+  /** One more: whoever listens starts anew, and Settings asks the box again. */
+  round: number;
 }
 
-export type WakeSaid = readonly [key: string, english: string];
+export type WakeSaid = readonly [key: string, english: string, params?: Record<string, string>];
 
 /** With the `voice` of the box when the listening began: recordings deleted since take it with them. */
 export interface WakeHeard { pcm: ArrayBuffer; voice: string }
@@ -44,7 +48,10 @@ export const WAKE_COOLDOWN_MS = CALL_REQUEST_MS + 1_000;
 const ON_KEY = "clawbox-wake-word";
 const readOn = () => { try { return window.localStorage.getItem(ON_KEY) === "on"; } catch { return false; } };
 
-const OFF: WakePage = Object.freeze({ on: false, listening: "off", phrase: "", heard: null, training: false, said: null });
+/** Written at every choice of a phrase, for the other tabs. Which one it is, the box knows. */
+const PHRASE_KEY = "clawbox-wake-phrase";
+
+const OFF: WakePage = Object.freeze({ on: false, listening: "off", phrase: "", heard: null, training: false, said: null, round: 0 });
 let page: WakePage | null = null;
 const watchers = new Set<() => void>();
 
@@ -53,9 +60,18 @@ export function setWakePage(change: Partial<WakePage>): void {
   page = { ...readPage(), ...change };
   for (const watcher of [...watchers]) watcher();
 }
+export const retryWakeWord = () => setWakePage({ round: readPage().round + 1 });
+/** What was heard last was the phrase before. */
+const phraseChanged = () => { setWakePage({ heard: null }); retryWakeWord(); };
+/** The choice of another tab that was followed last: every watcher hears of it. */
+let followed: string | null = null;
 function watchPage(watcher: () => void): () => void {
-  // Turned off in another tab: off in this one too.
-  const onStorage = (event: StorageEvent) => { if (event.key === ON_KEY || event.key === null) setWakePage({ on: readOn() }); };
+  const onStorage = (event: StorageEvent) => {
+    // Turned off in another tab: off in this one too.
+    if (event.key === ON_KEY || event.key === null) setWakePage({ on: readOn() });
+    // And the phrase chosen there is this one's.
+    if (event.key === PHRASE_KEY && event.newValue !== followed) { followed = event.newValue; phraseChanged(); }
+  };
   watchers.add(watcher);
   window.addEventListener("storage", onStorage);
   return () => { watchers.delete(watcher); window.removeEventListener("storage", onStorage); };
@@ -70,14 +86,55 @@ export function switchWakeWord(on: boolean): void {
 /** The page's one line, or the microphone's lock, is held meanwhile: a box that never answers must not keep it. */
 export const WAKE_ANSWER_MS = 30_000;
 
-export async function readWakeWord(signal?: AbortSignal): Promise<WakeStatus> {
+const ROUTE = "/setup-api/call/wake-word";
+export const phraseQuery = (phrase: WakePhrase) => `?phrase=${encodeURIComponent(phrase)}`;
+
+/** What the box has for the owner's phrase, or for another one. */
+export async function readWakeWord(signal?: AbortSignal, phrase?: WakePhrase): Promise<WakeStatus> {
   const late = AbortSignal.timeout(WAKE_ANSWER_MS);
-  const res = await fetch("/setup-api/call/wake-word", { cache: "no-store", signal: signal ? AbortSignal.any([signal, late]) : late });
+  const res = await fetch(`${ROUTE}${phrase ? phraseQuery(phrase) : ""}`, { cache: "no-store", signal: signal ? AbortSignal.any([signal, late]) : late });
+  if (!res.ok) throw new Error(String(res.status));
+  return (await res.json()) as WakeStatus;
+}
+
+export async function sendWakeWord(query: string, method: string, body?: BodyInit): Promise<WakeStatus> {
+  const res = await fetch(`${ROUTE}${query}`, { method, body, signal: AbortSignal.timeout(WAKE_ANSWER_MS) });
   if (!res.ok) throw new Error(String(res.status));
   return (await res.json()) as WakeStatus;
 }
 
 export const startWakeWorker = () => new Worker(new URL("./wake-worker.ts", import.meta.url), { type: "module" });
+
+/**
+ * The owner's choice, for every browser of theirs. This one loads the phrase's
+ * models first: one that cannot be listened for is refused, and the last one
+ * goes on. Whether anybody listens is not touched by it.
+ */
+export async function chooseWakePhrase(phrase: WakePhrase): Promise<WakeStatus> {
+  const late = AbortSignal.timeout(LOAD_MS);
+  const { version } = await readWakeWord(late, phrase);
+  if (!version) throw new Error("no model");
+  const worker = startWakeWorker();
+  try {
+    await new Promise<void>((loaded, refuse) => {
+      late.addEventListener("abort", () => refuse(late.reason), { once: true });
+      worker.onerror = () => refuse(new Error("worker"));
+      worker.onmessage = ({ data }: MessageEvent<WakeWorkerAnswer>) => { if (data.t === "loaded") loaded(); else refuse(new Error(data.t)); };
+      worker.postMessage({ t: "load", phrase, version } satisfies WakeWorkerRequest);
+    });
+  } finally {
+    worker.terminate();
+  }
+  const status = await sendWakeWord(phraseQuery(phrase), "PATCH").catch(async (err) => {
+    // The answer may be all that was lost.
+    const now = await readWakeWord();
+    if (now.phrase !== phrase) throw err;
+    return now;
+  });
+  try { window.localStorage.setItem(PHRASE_KEY, `${phrase} ${Date.now()}`); } catch { /* the other tabs find out when they listen anew */ }
+  phraseChanged();
+  return status;
+}
 
 export function micTrouble(err: unknown): Extract<WakeListening, "denied" | "no_mic" | "failed"> {
   const name = err instanceof Error || err instanceof DOMException ? err.name : "";
@@ -85,7 +142,7 @@ export function micTrouble(err: unknown): Extract<WakeListening, "denied" | "no_
   return name === "NotAllowedError" || name === "NotReadableError" || name === "SecurityError" ? "denied" : "failed";
 }
 
-/** The models and what runs them, some 15 MB the first time, over a slow connection too. */
+/** The models and what runs them, some 20 MB the first time, over a slow connection too. */
 const LOAD_MS = 3 * 60_000;
 
 /** The call that has just ended may hold the microphone for a moment longer, where the system gives it to one at a time: it is asked for again until then. */
@@ -93,6 +150,8 @@ const MIC_FREE_MS = 10_000;
 const MIC_AGAIN_MS = 500;
 /** An open microphone without a sound by then is muted, or none at all. */
 const SOUND_MS = 5_000;
+/** How often a page that listens asks whether another browser has chosen another phrase. */
+const PHRASE_MS = 60_000;
 
 /** Held by another program is no refusal: it is free again later. */
 function wakeTrouble(err: unknown): Extract<WakeListening, "denied" | "no_mic" | "mic_busy" | "failed"> {
@@ -121,8 +180,9 @@ async function listenOnce(signal: AbortSignal, heard: (sound: WakeHeard) => void
   // Given up with the listening: the wait for it would keep the lock from the next one.
   const status = await readWakeWord(signal);
   if (signal.aborted) return;
-  if (!status.phrase) { setWakePage({ listening: "off" }); return; }
-  setWakePage({ phrase: status.phrase });
+  const { phrase, version } = status;
+  setWakePage(version ? { phrase } : { phrase, listening: "no_model" });
+  if (!version) return;
   const worker = startWakeWorker();
   const send = (request: WakeWorkerRequest, transfer: Transferable[] = []) => worker.postMessage(request, transfer);
   let mic: WakeMic | null = null;
@@ -136,6 +196,7 @@ async function listenOnce(signal: AbortSignal, heard: (sound: WakeHeard) => void
       over = true;
       clearTimeout(late);
       clearTimeout(silent);
+      clearInterval(asks);
       // Before there is a `mic` too: it may be on already while it is opening.
       shut.abort();
       mic?.stop();
@@ -149,11 +210,12 @@ async function listenOnce(signal: AbortSignal, heard: (sound: WakeHeard) => void
     const onPress = () => { void mic?.resume().then(awaitSound, () => {}); };
     // Files that never arrive must not keep the lock: it is tried again like any other failure.
     const late = setTimeout(() => end("failed"), LOAD_MS);
+    const asks = setInterval(() => void readWakeWord(shut.signal).then((now) => { if (!over && now.phrase !== phrase) phraseChanged(); }, () => {}), PHRASE_MS);
     signal.addEventListener("abort", () => end("off"), { once: true });
     worker.onerror = () => end("failed");
     worker.onmessage = async ({ data }: MessageEvent<WakeWorkerAnswer>) => {
       if (over) return;
-      if (data.t === "failed") end("failed");
+      if (data.t === "failed" || data.t === "no_model") end(data.t);
       if (data.t === "hearing") {
         hearing = true;
         forgetCall();
@@ -177,7 +239,7 @@ async function listenOnce(signal: AbortSignal, heard: (sound: WakeHeard) => void
         end(wakeTrouble(err));
       }
     };
-    send({ t: "load", version: status.version });
+    send({ t: "load", phrase, version });
   });
 }
 
