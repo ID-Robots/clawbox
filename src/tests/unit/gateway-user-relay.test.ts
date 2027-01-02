@@ -283,6 +283,48 @@ describe("what the gateway sends to a user's chat", () => {
     expect(relay.filterGatewayFrame(state, ours)).toEqual({ toClient: ours });
   });
 
+  // The gateway itself lets an admin's socket, and a typed /approve, answer any
+  // request on the box (TASK-4322): whose it is, is held here.
+  describe("answering an approval", () => {
+    const resolve = (id: unknown) => ({ type: "req", id: "a1", method: "approval.resolve", params: { id, kind: "plugin", decision: "allow-once" } });
+    const typed = (message: string) => ({ type: "req", id: "a2", method: "chat.send", params: { sessionKey: ALICE_MAIN, message, idempotencyKey: "k" } });
+    const event = (sessionKey: string, id: string) => ({ type: "event", event: "session.approval", payload: { sessionKey, phase: "pending", approval: { id, status: "pending" } } });
+
+    it("refuses the owner's pending question, pressed or typed", () => {
+      const state = connected();
+      relay.filterGatewayFrame(state, event("agent:main:main", "plugin:owner"));
+      for (const frame of [
+        resolve("plugin:owner"),
+        resolve(undefined),
+        resolve(null),
+        typed("/approve plugin:owner allow-once"),
+        typed("approve plugin:owner allow"),
+        typed("  /Approve: plugin:owner once"),
+        typed("/approve allow-once plugin:owner"),
+        typed("/approve plugin: allow-once"),
+      ]) {
+        const out = relay.filterClientFrame(state, frame);
+        expect(out.toGateway, JSON.stringify(frame.params)).toBeUndefined();
+        expect(out.toClient).toMatchObject({ ok: false, error: { code: "FORBIDDEN" } });
+      }
+    });
+
+    it("passes the answer to one the user was shown, live or on a reconnect", () => {
+      const state = connected();
+      relay.filterGatewayFrame(state, event(ALICE_MAIN, "plugin:live"));
+      relay.filterClientFrame(state, { type: "req", id: "s1", method: "sessions.messages.subscribe", params: { key: ALICE_MAIN, includeApprovals: true } });
+      relay.filterGatewayFrame(state, { type: "res", id: "s1", ok: true, payload: { subscribed: true, approvalReplay: { approvals: [{ id: "plugin:replayed" }] } } });
+      for (const frame of [resolve("plugin:live"), resolve("plugin:replayed"), typed("/approve plugin:live deny")]) {
+        expect(relay.filterClientFrame(state, frame)).toEqual({ toGateway: frame });
+      }
+    });
+
+    it("leaves a message that only begins with the word alone", () => {
+      const frame = typed("Approve the plan and go on");
+      expect(relay.filterClientFrame(connected(), frame)).toEqual({ toGateway: frame });
+    });
+  });
+
   it("answers a question's resolution only for a question the user was shown", () => {
     const state = connected();
     expect(relay.filterGatewayFrame(state, { type: "event", event: "question.resolved", payload: { id: "q-owner", answers: ["yes"] } })).toEqual({});

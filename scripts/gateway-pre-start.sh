@@ -10018,6 +10018,38 @@ if [ "$CLAWBOX_HOOK_PLUGIN_READY" = "1" ] && [ -n "$CLAWBOX_STAFF_GUARD_NODE" ];
   fi
 fi
 
+# ── The question before a risky command (TASK-4322) ─────────────────────────
+#
+# OpenClaw's shell runs with full permission. This hook makes a risky command
+# wait for the owner's "allow once" and refuses it in anybody else's chat; an
+# ordinary one runs without a question. It runs after the two guards above,
+# whose refusals win, and it helps against accidents: it is not a wall.
+CLAWBOX_RISKY_COMMANDS_ID="clawbox-risky-commands"
+CLAWBOX_RISKY_COMMANDS_SRC="$CLAWBOX_ROOT/scripts/openclaw-plugins/$CLAWBOX_RISKY_COMMANDS_ID"
+CLAWBOX_RISKY_COMMANDS_DST="$OPENCLAW_HOME_DIR/extensions/$CLAWBOX_RISKY_COMMANDS_ID"
+install_clawbox_hook_plugin "$CLAWBOX_RISKY_COMMANDS_ID" "$CLAWBOX_RISKY_COMMANDS_DST" \
+  "the assistant runs risky commands without asking the owner" \
+  "$CLAWBOX_RISKY_COMMANDS_SRC/openclaw.plugin.json" \
+  "$CLAWBOX_RISKY_COMMANDS_SRC/package.json" \
+  "$CLAWBOX_RISKY_COMMANDS_SRC/index.mjs" \
+  "$CLAWBOX_RISKY_COMMANDS_SRC/risky-commands.mjs" \
+  "$CLAWBOX_RISKY_COMMANDS_SRC/texts.mjs"
+# The same cheap proof as the guards': the INSTALLED copy loads, asks about a
+# risky command and leaves an ordinary one alone.
+CLAWBOX_RISKY_COMMANDS_NODE="$(command -v node 2>/dev/null || true)"
+if [ "$CLAWBOX_HOOK_PLUGIN_READY" = "1" ] && [ -n "$CLAWBOX_RISKY_COMMANDS_NODE" ]; then
+  if ! CLAWBOX_RISKY_COMMANDS_DST="$CLAWBOX_RISKY_COMMANDS_DST" "$CLAWBOX_RISKY_COMMANDS_NODE" --input-type=module -e '
+    const plugin = (await import(`${process.env.CLAWBOX_RISKY_COMMANDS_DST}/index.mjs`)).default;
+    const hooks = {};
+    plugin.register({ on: (name, run) => { hooks[name] = run; } });
+    const answer = (command) => hooks.before_tool_call({ toolName: "exec", params: { command } }, { agentId: "main", sessionKey: "agent:main:main" });
+    if (!answer("rm -rf probe")?.requireApproval) throw new Error("a risky command was not asked about");
+    if (answer("ls")) throw new Error("an ordinary command was asked about");
+  ' 2>&1; then
+    echo "  WARNING: the installed $CLAWBOX_RISKY_COMMANDS_ID plugin did not load or did not ask about a risky command — the assistant runs risky commands without asking the owner" >&2
+  fi
+fi
+
 # ── Field cleanup: retired ClawBox plugins ──────────────────────────────────
 #
 # Hook plugins ClawBox once shipped and no longer does. An earlier boot copied

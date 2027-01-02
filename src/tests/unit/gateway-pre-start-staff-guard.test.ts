@@ -36,7 +36,7 @@ function slice(from: string, to: string): string {
 function block(): string {
   return [
     slice("# ── Installing a ClawBox hook plugin into ~/.openclaw/extensions ", "# ── The protected-path deny hook "),
-    slice("# ── The staff guard (TASK-2444, TASK-2445) ", "# ── Field cleanup: retired ClawBox plugins "),
+    slice("# ── The staff guard (TASK-2444, TASK-2445) ", "# ── The question before a risky command "),
   ].join("\n");
 }
 
