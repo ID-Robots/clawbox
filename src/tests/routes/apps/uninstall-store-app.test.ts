@@ -87,13 +87,29 @@ function expectUntouched(dir: string): void {
   expect(setPreferences).not.toHaveBeenCalled();
 }
 
-/** A skill folder and a deployed page of the same id, and a trash the box cannot move anything into. */
-function blockTheTrash(): void {
+/** A skill folder and a deployed page of the same id. */
+function theRestOfTheApp(): void {
   fs.mkdirSync(path.join(SKILLS_ROOT, "hello-app"), { recursive: true });
   fs.writeFileSync(path.join(SKILLS_ROOT, "hello-app", "SKILL.md"), "# hello");
   fs.mkdirSync(path.join(ROOT, "data", "webapps", "hello-app"), { recursive: true });
   fs.writeFileSync(path.join(ROOT, "data", "webapps", "hello-app", "index.html"), "<p>hi</p>");
-  fs.writeFileSync(path.join(PROJECTS, ".deleted-projects"), "");
+}
+
+/** What can be in the way: each blocks the move and answers how to unblock it. */
+const OBSTACLES: Array<[string, (dir: string) => () => void]> = [
+  ["the trash cannot be made", () => {
+    fs.writeFileSync(path.join(PROJECTS, ".deleted-projects"), "");
+    return () => undefined;
+  }],
+  ...(process.getuid?.() === 0 ? [] : [
+    ["the project folder cannot be opened", () => lock(PROJECTS)],
+    ["the app's folder cannot be opened", (dir: string) => lock(dir)],
+  ] as Array<[string, (dir: string) => () => void]>),
+];
+
+function lock(folder: string): () => void {
+  fs.chmodSync(folder, 0o600);
+  return () => fs.chmodSync(folder, 0o755);
 }
 
 function askTheAssistant() {
@@ -159,10 +175,11 @@ describe("uninstalling a ClawBox app from the Store", () => {
     expect(fs.existsSync(path.join(dir, "clawbox.json"))).toBe(true);
   });
 
-  it("deletes nothing at all, and answers an error, when the folder cannot be moved", async () => {
+  it.each(OBSTACLES)("deletes nothing at all, and answers an error, when %s", async (_what, block) => {
     const dir = storeFolder("hello-app", true);
-    blockTheTrash();
-    const res = await POST(post("hello-app"));
+    theRestOfTheApp();
+    const unblock = block(dir);
+    const res = await POST(post("hello-app")).finally(unblock);
     expect(res.status).toBe(503);
     const body = await res.json();
     expect(body).toMatchObject({ ok: false, code: "project_keep_failed", retryable: true, appId: "hello-app" });
@@ -170,10 +187,11 @@ describe("uninstalling a ClawBox app from the Store", () => {
     expectUntouched(dir);
   });
 
-  it("has the assistant say so too", async () => {
+  it.each(OBSTACLES)("has the assistant say so too, when %s", async (_what, block) => {
     const dir = storeFolder("hello-app", true);
-    blockTheTrash();
-    const out = await askTheAssistant();
+    theRestOfTheApp();
+    const unblock = block(dir);
+    const out = await askTheAssistant().finally(unblock);
     if (!out.isError) throw new Error(out.text);
     expect(out.error.message).toMatch(/nothing was deleted and the app is still installed/);
     expectUntouched(dir);

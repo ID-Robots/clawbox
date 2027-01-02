@@ -95,6 +95,7 @@ export type StoreInstallFailureCode =
   | "exists"
   | "kept_data"
   | "kept_data_gone"
+  | "kept_data_unreadable"
   | "download_failed"
   | "package_too_large"
   | "sha256_mismatch"
@@ -423,7 +424,12 @@ export async function installClawboxApp(app: ClawboxStoreApp, keptData?: KeptDat
     return failure("exists", `There is already an app called "${appId}" on this desktop. Uninstall it first, then install this one.`, 409);
   }
 
-  const kept = keptData === "fresh" ? null : await keptStoreFolder(appId, root);
+  let kept: Awaited<ReturnType<typeof keptStoreFolder>>;
+  try {
+    kept = keptData === "fresh" ? null : await keptStoreFolder(appId, root);
+  } catch (err) {
+    return failure("kept_data_unreadable", `Nothing was installed: the box could not check whether data of ${app.name} is still kept from before: ${err instanceof Error ? err.message : String(err)}`.slice(0, 300), 503, true);
+  }
   if (keptData === "restore") {
     if (!kept || !(await readClawboxManifest(kept.directory))) {
       return failure("kept_data_gone", `The uninstalled copy of ${app.name} can no longer be brought back. Install it again to start fresh.`, 410);

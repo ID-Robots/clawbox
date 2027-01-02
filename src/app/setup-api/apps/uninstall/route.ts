@@ -360,7 +360,7 @@ export async function POST(req: Request) {
       console.warn("[uninstall] Failed to put the app's project folder away:", err instanceof Error ? err.message : err);
       return NextResponse.json({
         ok: false,
-        error: `The app's folder with its saved data could not be put away for safe keeping, so ${pluginRef ? `nothing but the plugin ${pluginRef} was removed` : "nothing was deleted"} and the app is still installed.${serverStopped ? " Its server was stopped and starts again when the box restarts." : ""} Check that the disk is not full, then try again.`,
+        error: `The app's folder with its saved data could not be put away for safe keeping, so ${pluginRef ? `nothing but the plugin ${pluginRef} was removed` : "nothing was deleted"} and the app is still installed.${serverStopped ? " Its server was stopped and starts again when the box restarts." : ""} Check the disk's free space and the project folder, then try again.`,
         code: "project_keep_failed",
         retryable: true,
         appId,

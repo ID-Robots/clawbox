@@ -35,6 +35,8 @@ vi.mock("@/lib/kv-store", () => ({
 // was the root of FOUR suites that run in parallel, each wiping it in its own
 // `beforeEach`. The same suffix `vitest.config.ts` already gives
 // `CLAWBOX_ROOT` and `OPENCLAW_HOME`, for the same reason.
+// No Store app on this box: these uninstalls never look in a real project folder.
+vi.mock("@/lib/coding-agent", () => ({ getDefaultDirectory: vi.fn(async () => null) }));
 vi.mock("@/lib/config-store", () => ({
   DATA_DIR: `/tmp/test-data-${process.pid}`,
   getAll: vi.fn().mockResolvedValue({}),

@@ -417,6 +417,32 @@ describe("the Store's receipt and the uninstall", () => {
     expect(await installClawboxApp(app, "restore")).toMatchObject({ ok: true, alreadyInstalled: true });
   });
 
+  it("brings back the newest data when the app was uninstalled twice within one second", async () => {
+    const { app, dir } = await installedWithData();
+    const at = Math.floor(Date.now() / 1000) * 1000;
+    await keepStoreInstalledFolder("hello-app", at);
+    await installClawboxApp(app, "fresh");
+    fs.writeFileSync(path.join(dir, "notes.db"), "what I saved later");
+    await keepStoreInstalledFolder("hello-app", at + 400);
+    expect(await installClawboxApp(app, "restore")).toMatchObject({ ok: true });
+    expect(fs.readFileSync(path.join(dir, "notes.db"), "utf-8")).toBe("what I saved later");
+  });
+
+  it.skipIf(process.getuid?.() === 0)("installs nothing over kept data it cannot read, and says so", async () => {
+    const { app, dir } = await installedWithData();
+    await keepStoreInstalledFolder("hello-app");
+    const shelf = path.join(projectsRoot, ".deleted-projects", "apps");
+    for (const locked of [shelf, path.join(shelf, fs.readdirSync(shelf)[0])]) {
+      fs.chmodSync(locked, 0o000);
+      try {
+        expect(await installClawboxApp(app)).toMatchObject({ ok: false, code: "kept_data_unreadable", retryable: true });
+      } finally {
+        fs.chmodSync(locked, 0o755);
+      }
+      expect(fs.existsSync(dir)).toBe(false);
+    }
+  });
+
   it("starts fresh when the owner says so, and leaves the kept data where it is", async () => {
     const { app, dir } = await installedWithData();
     await keepStoreInstalledFolder("hello-app");
