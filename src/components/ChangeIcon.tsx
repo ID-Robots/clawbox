@@ -148,7 +148,7 @@ export function ChangeIconDialog({ appId, appName, color, icon, onClose }: {
         aria-modal="true"
         aria-labelledby={titleId}
         data-testid="change-icon-dialog"
-        className="bg-[var(--bg-elevated)] border border-white/10 rounded-2xl shadow-2xl p-6 max-w-sm w-full mx-4 max-h-[calc(100dvh-2rem)] overflow-y-auto"
+        className="bg-[var(--bg-elevated)] border border-white/10 rounded-2xl shadow-2xl p-6 max-w-sm w-full mx-4 max-h-[calc(100%-2rem)] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center gap-4 mb-5">
