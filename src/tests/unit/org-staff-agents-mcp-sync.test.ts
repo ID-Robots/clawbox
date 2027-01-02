@@ -151,6 +151,8 @@ describe("the people of a home box", () => {
     expect(JSON.parse(String(entries()[1][1]))).toMatchObject({ workspace: person("maria") });
     expect(fs.readFileSync(path.join(person("maria"), "USER.md"), "utf-8")).toContain("maria");
     expect(fs.readFileSync(path.join(person("maria"), "USER.md"), "utf-8")).not.toMatch(/staff|organisation/);
+    // The core calls every chat's requester `gateway-owner`: the file says that is not somebody else.
+    expect(fs.readFileSync(path.join(person("maria"), "USER.md"), "utf-8")).toMatch(/`gateway-owner`.*the person named above/);
     expect(fs.existsSync(path.join(person("maria"), "MEMORY.md"))).toBe(false);
   });
 

@@ -417,6 +417,9 @@ const STAFF_USER_MD = [
 /** The same for a person on a home box. */
 const PERSON_USER_MD = [
   "- **Role:** one of the people who use this ClawBox. They are not its owner.",
+  // The core names the login every chat of the box comes through as the
+  // requester; read as a person, it had the assistant keep their own memory from them.
+  "- OpenClaw names the requester of every chat on this box `gateway-owner`. That is the box's own connection, not a person: whoever writes to you here is the person named above, and this workspace and its memory are theirs to hear.",
   "- This assistant is theirs alone: what they ask you to remember stays in this workspace, and the owner's memory and chats are not yours to look for.",
   "- Files you write for them belong in this folder, or in a shared folder they name.",
 ];
