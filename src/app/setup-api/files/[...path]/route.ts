@@ -9,7 +9,7 @@ import { summarizeFolderForZip, zipFolderStream } from "@/lib/zip-stream";
 import { contentDisposition } from "@/lib/content-disposition";
 import { memberHomeChanged, noteLanded, uploadWritingUnder } from "@/lib/user-upload-guard";
 import { isSameOriginRequest } from "@/lib/same-origin";
-import { contentVersion } from "@/lib/upload-temp";
+import { VERSIONED_MAX_BYTES, contentVersion } from "@/lib/upload-temp";
 
 export const dynamic = "force-dynamic";
 
@@ -76,9 +76,6 @@ function safePath(fence: FilesFence, segments: string[]): string | null {
   const abs = fence.resolve(segments.join("/"));
   return abs && fence.allows(abs) ? abs : null;
 }
-
-/** Twice what the Files editor opens: a longer file is streamed, and has no version. */
-const VERSIONED_MAX_BYTES = 4 * 1024 * 1024;
 
 type Params = { params: Promise<{ path: string[] }> };
 
@@ -165,8 +162,13 @@ export async function GET(req: NextRequest, { params }: Params) {
         try { bytes = fs.readFileSync(fd); } finally { fs.closeSync(fd); }
       } else nodeStream = fs.createReadStream(/* turbopackIgnore: true */ abs, { fd });
     } else {
-      if (stat.isFile() && stat.size <= VERSIONED_MAX_BYTES) bytes = await fs.promises.readFile(/* turbopackIgnore: true */ abs);
-      else nodeStream = fs.createReadStream(/* turbopackIgnore: true */ abs);
+      const small = stat.isFile() && stat.size <= VERSIONED_MAX_BYTES ? await fs.promises.open(/* turbopackIgnore: true */ abs) : null;
+      try {
+        // Asked again of the file that was opened: another may have taken the name since.
+        if (small) stat = await small.stat();
+        if (small && stat.size <= VERSIONED_MAX_BYTES) bytes = await small.readFile();
+      } finally { await small?.close(); }
+      if (!bytes) nodeStream = fs.createReadStream(/* turbopackIgnore: true */ abs);
     }
   } catch (err) {
     return fsErrorResponse(err, "Failed to read file");

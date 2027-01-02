@@ -62,7 +62,14 @@ export function Viewer({ relPath, entry, narrow, screenshotReady, onClose, onSav
   const unsaved = dirty || kept.length > 0;
   /** What Discard does: closes the file, or the window somebody is closing over it. */
   const discardRef = useRef(onClose);
-  useUnsavedGuard(rootRef, () => (unsaved ? "text" : null), (discard) => { discardRef.current = discard; setQuestion("discard"); });
+  const askDiscard = useCallback((discard: () => void) => {
+    // A new version still on its way is not put under this question.
+    askedRef.current++;
+    setReloading(false);
+    discardRef.current = discard;
+    setQuestion("discard");
+  }, []);
+  useUnsavedGuard(rootRef, () => (unsaved ? "text" : null), askDiscard);
 
   // Fetch text content; a binary sniff downgrades to the non-editable view.
   useEffect(() => {
@@ -163,9 +170,9 @@ export function Viewer({ relPath, entry, narrow, screenshotReady, onClose, onSav
   }, [put]);
 
   const attemptClose = useCallback(() => {
-    if (unsaved) { discardRef.current = onClose; setQuestion("discard"); }
+    if (unsaved) askDiscard(onClose);
     else onClose();
-  }, [unsaved, onClose]);
+  }, [unsaved, onClose, askDiscard]);
   // The question gives the keyboard back to the text it was asked over.
   const stay = useCallback(() => {
     askedRef.current++;

@@ -866,7 +866,7 @@ function FoldedBody({ text, lang, width, open, onOpen, tr }: { text: string; lan
   );
 }
 
-function Stage({ item, view, feature, active, behind, next, video, sound, paused, onPaused, loop, tr, reduced, onFailed, onRefused, onShown, onStarted, onEnded }: {
+function Stage({ item, view, feature, active, behind, next, video, sound, paused, offScreen, onPaused, loop, tr, reduced, onFailed, onRefused, onShown, onStarted, onEnded }: {
   item: ShowcaseItem;
   view: StageView;
   feature: Feature;
@@ -879,6 +879,8 @@ function Stage({ item, view, feature, active, behind, next, video, sound, paused
   sound: ClipSound;
   /** The owner paused the clips: they wait, on every feature, until play is pressed. */
   paused: boolean;
+  /** Its window is out of sight: no clip plays on, one started by hand with less motion asked for included. */
+  offScreen: boolean;
   onPaused: (paused: boolean) => void;
   loop: boolean;
   tr: Floor;
@@ -958,7 +960,7 @@ function Stage({ item, view, feature, active, behind, next, video, sound, paused
             captions={video.captions}
             active={active && !behind}
             playing={playing}
-            paused={paused && !reduced}
+            paused={offScreen || (paused && !reduced)}
             sound={sound.sound}
             loop={loop}
             onFailed={() => onFailed(video.src)}
@@ -1324,7 +1326,8 @@ export default function UpdateWhatsNewShowcase({
                   next={at === (current + 1) % count}
                   video={videoOf(entry, failed)}
                   sound={sound}
-                  paused={clipPaused || offScreen}
+                  paused={clipPaused}
+                  offScreen={offScreen}
                   onPaused={setClipPaused}
                   loop={at === current && !sound.sound && (paused || count < 2)}
                   tr={tr}

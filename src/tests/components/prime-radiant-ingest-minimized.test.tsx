@@ -45,13 +45,57 @@ describe("a running ingest while the window is minimized (TASK-4061)", () => {
     return { hook, onChanged, setMinimized };
   }
 
-  it("closes the stream, and keeps the files already listed when it is back", async () => {
+  it("closes the stream, and lists each file once when it is back", async () => {
     const { hook, setMinimized } = await start();
     setMinimized(true);
     expect(Stream.open[0].closed).toBe(true);
     setMinimized(false);
     await waitFor(() => expect(Stream.open).toHaveLength(2));
-    expect(hook.result.current.lines.map((l) => l.label)).toEqual(["minutes.txt"]);
+    // The server tells again what it told before, then what came meanwhile.
+    act(() => {
+      Stream.open[1].say("file", { seq: 1, label: "minutes.txt", status: "done" });
+      Stream.open[1].say("file", { seq: 2, label: "plan.txt", status: "done" });
+    });
+    expect(hook.result.current.lines.map((l) => l.label)).toEqual(["plan.txt", "minutes.txt"]);
+  });
+
+  it("goes on following the job when the first read after it is back fails", async () => {
+    const { hook, onChanged, setMinimized } = await start();
+    setMinimized(true);
+    const works = fetch;
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("offline"); }));
+    setMinimized(false);
+    await waitFor(() => expect(hook.result.current.error).not.toBeNull());
+    expect(hook.result.current.running).not.toBeNull();
+    answer = { running: null, jobs: [job("done")], job: job("done") } as typeof answer;
+    vi.stubGlobal("fetch", works);
+    await waitFor(() => expect(hook.result.current.running).toBeNull(), { timeout: 4000 });
+    expect(onChanged).toHaveBeenCalled();
+  });
+
+  it("is not told by an answer from before it was minimized that an ended job runs", async () => {
+    const { hook, setMinimized } = await start();
+    let arrive = () => {};
+    const late = new Promise<void>((go) => { arrive = go; });
+    const old = { job: job("running") };
+    const asked = vi.fn();
+    const works = fetch;
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      if (!url.endsWith("/job-1")) throw new TypeError("offline");
+      asked();
+      await late;
+      return { ok: true, status: 200, headers: new Headers(), json: async () => old } as Response;
+    }));
+    setMinimized(true);
+    setMinimized(false);
+    await waitFor(() => expect(asked).toHaveBeenCalled(), { timeout: 4000 });
+    setMinimized(true);
+    answer = { running: null, jobs: [job("done")] };
+    vi.stubGlobal("fetch", works);
+    setMinimized(false);
+    await waitFor(() => expect(hook.result.current.running).toBeNull());
+    await act(async () => { arrive(); await new Promise((go) => setTimeout(go, 20)); });
+    expect(hook.result.current.running).toBeNull();
   });
 
   it("shows a job that ended meanwhile as ended", async () => {

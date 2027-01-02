@@ -835,10 +835,16 @@ export async function PUT(req: NextRequest) {
   const destPath = fence.resolve(path.join(dir, name));
   if (!destPath) return NextResponse.json({ error: "Invalid destination" }, { status: 400 });
   const opened = req.nextUrl.searchParams.get("version");
-  const placing = uploadPlacing(req, fence, dir);
+  // Beside the file itself: `name` may carry folders of its own.
+  const placing = uploadPlacing(req, fence, path.join(dir, path.dirname(name)));
   // Said before the bytes are taken in; the commit asks again.
   if (placing?.conflict === "fail" && nameTaken(destPath)) {
     const { status, body } = refusal(new UploadClash(path.basename(destPath)));
+    return NextResponse.json(body, { status });
+  }
+  // The same for an opened file that is gone: its folder may be too, and is not made again for a save that is refused.
+  if (opened !== null && opened !== "*" && !fs.existsSync(/* turbopackIgnore: true */ destPath)) {
+    const { status, body } = refusal(new UploadClash(path.basename(destPath), "changed"));
     return NextResponse.json(body, { status });
   }
 

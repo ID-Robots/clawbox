@@ -427,7 +427,9 @@ export default function RemoteControlPanel() {
     setBootWarning(typeof data?.warning === "string" && data.warning.trim() ? data.warning : null);
   }, []);
 
+  const offScreen = useOffScreen();
   useEffect(() => {
+    if (offScreen) return;
     let alive = true;
     let timer: ReturnType<typeof setTimeout> | null = null;
 
@@ -450,7 +452,7 @@ export default function RemoteControlPanel() {
     };
     loop();
     return () => { alive = false; if (timer) clearTimeout(timer); };
-  }, [fetchStatus]);
+  }, [fetchStatus, offScreen]);
 
   const handleStart = async () => {
     setAction("starting");

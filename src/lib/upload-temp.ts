@@ -50,13 +50,17 @@ export function contentVersion(bytes: Buffer): string {
   return crypto.createHash("sha256").update(bytes).digest("hex");
 }
 
-/** The `contentVersion` of the file there now; null when there is no regular file to read. */
+/** Twice what the Files editor opens. A longer file has no version: it is streamed, and reading it whole would hold up the server. */
+export const VERSIONED_MAX_BYTES = 4 * 1024 * 1024;
+
+/** The `contentVersion` of the file there now; null when there is no regular file to read, or one too long for a version. */
 function fileVersion(target: string): string | null {
   let fd: number | null = null;
   try {
     // Without O_NONBLOCK the open would wait on a pipe.
     fd = fs.openSync(/* turbopackIgnore: true */ target, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
-    if (!fs.fstatSync(fd).isFile()) return null;
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile() || stat.size > VERSIONED_MAX_BYTES) return null;
     const hash = crypto.createHash("sha256");
     const chunk = Buffer.allocUnsafe(64 * 1024);
     for (let got = 0; (got = fs.readSync(fd, chunk)) > 0;) hash.update(chunk.subarray(0, got));

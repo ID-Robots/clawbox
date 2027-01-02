@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
 import userEvent from "@testing-library/user-event";
 import { translations } from "@/lib/translations";
+import { askUnsaved } from "@/lib/unsaved-work";
 import FilesApp from "@/components/FilesApp";
 
 const t = (key: string, params?: Record<string, string | number>) => {
@@ -521,6 +522,25 @@ describe("FilesApp — when the box does not play along", () => {
       press("files.save");
       await waitFor(() => expect(onDisk?.text).toBe("mine"));
       expect(screen.queryByRole("alertdialog")).toBeNull();
+    });
+
+    it("puts no new version under the question whether to close", async () => {
+      await openFile();
+      onDisk = { text: "newer line", version: "v2" };
+      write("mine");
+      await screen.findByRole("alertdialog");
+      const real = fetch;
+      let arrive = () => {};
+      const late = new Promise<void>((go) => { arrive = go; });
+      vi.stubGlobal("fetch", vi.fn(async (...args: Parameters<typeof fetch>) => { const said = await real(...args); await late; return said; }));
+      press("files.loadNewVersion");
+      let closed = false;
+      act(() => { askUnsaved(document.body, () => { closed = true; }); });
+      await act(async () => { arrive(); await new Promise((go) => setTimeout(go, 20)); });
+      expect(screen.getByRole("alertdialog")).toHaveTextContent(t("files.unsavedAbout", { name: "notes.txt" }));
+      expect(editor()).toHaveValue("mine");
+      press("files.discard");
+      expect(closed).toBe(true);
     });
 
     it("keeps what was typed through a second new version as well", async () => {

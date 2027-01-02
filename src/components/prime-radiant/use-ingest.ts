@@ -101,9 +101,11 @@ export function useIngest(onChanged: () => void) {
 
   const startPolling = useCallback((id: string) => {
     if (pollRef.current) return;
-    pollRef.current = setInterval(() => {
+    const timer = setInterval(() => {
       prJson<{ job: IngestJob }>(`${API}/ingest/${encodeURIComponent(id)}`)
         .then(({ job }) => {
+          // Asked before following stopped: the answer is old by now.
+          if (pollRef.current !== timer) return;
           if (job.status === "running") setRunning(job);
           else finished(job);
         })
@@ -111,20 +113,22 @@ export function useIngest(onChanged: () => void) {
           // The box no longer has the job (its state was wiped): nothing will
           // ever settle it, so stop asking and show the list as it is. Any
           // other failure is a box still coming back — keep polling.
-          if (err instanceof PrimeRadiantError && err.status === 404) {
+          if (pollRef.current === timer && err instanceof PrimeRadiantError && err.status === 404) {
             detach();
             setRunning(null);
             void loadJobs();
           }
         });
     }, 2000);
+    pollRef.current = timer;
   }, [finished, detach, loadJobs]);
 
   /** Follow a job: SSE where the browser has it, a 2 s read of the job otherwise. */
   const follow = useCallback((job: IngestJob) => {
     detach();
     setRunning(job);
-    if (followedRef.current !== job.id) setLines([]);
+    // The stream tells again what it told before: kept, each line would be there twice.
+    setLines([]);
     followedRef.current = job.id;
     if (job.status !== "running") {
       finished(job);
@@ -177,12 +181,17 @@ export function useIngest(onChanged: () => void) {
           setRunning(null);
         }
       })
-      .catch((err) => { if (alive) setError(errorText(err, stableT)); });
+      .catch((err) => {
+        if (!alive) return;
+        setError(errorText(err, stableT));
+        // The job is still shown as running: ask for it until the box answers.
+        if (before) startPolling(before);
+      });
     return () => {
       alive = false;
       detach();
     };
-  }, [follow, detach, stableT, offScreen]);
+  }, [follow, detach, startPolling, stableT, offScreen]);
 
   // Count what the chosen folders would read, again whenever the list changes.
   const folderKey = JSON.stringify(folders);

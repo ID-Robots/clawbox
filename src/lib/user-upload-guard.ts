@@ -227,6 +227,8 @@ export async function userUploadGuard(opts: {
         const committed = await commitUploadTemp(tempReal, destPath, admit, placing, opened);
         if (!committed) return null;
         finish(committed.landedBytes, committed.replacedBytes);
+        // Kept beside a file of its name, it landed under another one than `finish` noted.
+        if (committed.target !== destPath) noteLanded(committed.target);
         return committed;
       };
       if (!home || !quota) return land();

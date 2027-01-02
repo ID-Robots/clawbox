@@ -298,6 +298,18 @@ describe("an upload that may not replace", () => {
     });
   }
 
+  it("numbers a name beside the file itself, also when the name carries its folder", async () => {
+    who.current = { username: "ivan", isOwner: false };
+    fs.mkdirSync(path.join(IVAN, "docs"), { recursive: true });
+    fs.writeFileSync(path.join(IVAN, "docs", "doc.txt"), OLD);
+    // The same number one folder up leads out of his view: no business of this upload.
+    fs.symlinkSync(path.join(OWNER, "doc.txt"), path.join(IVAN, "doc (2).txt"));
+    const res = await putStream("Home", "docs/doc.txt", body(KB), "&conflict=rename");
+    expect(res.status).toBe(200);
+    expect(fs.statSync(path.join(IVAN, "docs", "doc (2).txt")).size).toBe(KB);
+    expect(fs.readFileSync(path.join(IVAN, "docs", "doc.txt"), "utf-8")).toBe(OLD);
+  });
+
   it("does not replace a file that took the name while the upload was running", async () => {
     for (const [answer, status] of [["fail", 409], ["rename", 200]] as const) {
       fs.rmSync(path.join(IVAN, "late.txt"), { force: true });
@@ -401,6 +413,10 @@ describe("a save of a file that was opened", () => {
       expect(fs.readFileSync(file, "utf-8"), as.username).toBe(newer);
       fs.rmSync(file);
       expect((await save(dir, "mine", version)).status, as.username).toBe(409);
+      // Its folder is gone with it: not made again either.
+      const gone = await save(path.join(dir, "moved-away"), "mine", version);
+      expect([gone.status, (await gone.json()).code], as.username).toEqual([409, "changed"]);
+      expect(fs.existsSync(path.join(folder, "moved-away")), as.username).toBe(false);
       expect(filesIn(folder), as.username).toEqual([]);
     }
   });
@@ -427,6 +443,22 @@ describe("a save of a file that was opened", () => {
       fs.writeFileSync(path.join(folder, "doc.txt"), OLD.toUpperCase());
       const sent = Buffer.from(await res.arrayBuffer());
       expect(res.headers.get("X-File-Version"), as.username).toBe(createHash("sha256").update(sent).digest("hex"));
+    }
+  });
+
+  it("is refused over a file that grew too long for a version, without reading it", async () => {
+    for (const [as, dir, folder] of VIEWS) {
+      who.current = as;
+      const file = path.join(folder, "doc.txt");
+      const version = await open(dir);
+      fs.truncateSync(file, 4 * MB + 1);
+      const reads = vi.spyOn(fs, "readSync");
+      const res = await save(dir, "mine", version);
+      // One short read for the text that was sent, and its end.
+      expect(reads.mock.calls.length, as.username).toBeLessThanOrEqual(2);
+      reads.mockRestore();
+      expect([res.status, (await res.json()).code], as.username).toEqual([409, "changed"]);
+      expect(fs.statSync(file).size, as.username).toBe(4 * MB + 1);
     }
   });
 
