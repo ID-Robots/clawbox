@@ -16,6 +16,8 @@ beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn((input: unknown, init?: RequestInit) => {
     const body = init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : undefined;
     sent.push({ to: String(input), body });
+    // A Stop waits for the box to say that it stopped (TASK-4293).
+    if (init?.method === "DELETE") return Promise.resolve(Response.json({ stopped: 0 }));
     // The desktop's own line stays open.
     return body?.spoke || body?.message !== undefined ? Promise.resolve(Response.json({ reply: "Done." })) : new Promise((_, reject) => { init?.signal?.addEventListener("abort", () => reject(new Error("aborted"))); });
   }));
