@@ -371,6 +371,8 @@ STAFF_GUARD_INSTALLED=0
 # after the file is in place; file times are not used: an earlier ClawBox copied the same
 # files anew at every boot, and a box without a clock battery steps its wall clock. The
 # record is empty until then; one that a cut-off copy left so gets the time of this run.
+# A dashboard started between the replacement and that reading is restarted once although
+# it has the new guard, on purpose: read before, the clock could keep an old guard running.
 install_staff_guard() {
   python3 -c '
 import hashlib, os, sys, time
