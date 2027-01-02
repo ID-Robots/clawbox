@@ -38,6 +38,7 @@ import { BLINK_EVERY_MS, eyesClip, petLayout, widestFreeSpan, PET_BODY_PX, MASCO
 import { pickSpinnerVerb } from '@/lib/spinner-verbs'
 import { MASCOT_MOVE_EVENT, type MascotMove, type MascotMoveDetail } from '@/lib/mascot-move'
 import DeskGlyph, { useDeskMenu } from '@/components/DeskGlyph'
+import { useWakePage } from '@/lib/call/wake-listen'
 
 // ── ClawBox Mascot — lazy, sarcastic, scandalous ──
 //
@@ -60,6 +61,17 @@ const MASCOT_ACTIONS: { state: 'waddle' | 'idle'; dur: [number, number]; weight:
   { state: 'waddle', dur: [6000, 12000],  weight: 1 },
   { state: 'idle',   dur: [30000, 60000], weight: 4 },
 ]
+
+/**
+ * How often the mascot repeats that this page listens for the wake phrase. The
+ * microphone sign says it all the time; this only reminds, so it comes no more
+ * often than the mascot's own small talk does (a stroll every few minutes, a
+ * line on every other one).
+ */
+export const WAKE_REMINDER_MS = 10 * 60_000
+/** The first one: soon after the listening starts, and not in the same blink as the sign. */
+const WAKE_FIRST_MS = 2000
+const WAKE_BUBBLE_MS = 5000
 
 /** How long the eyes stay shut in a blink. */
 const BLINK_MS = 180
@@ -281,6 +293,8 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
   const localeRef = useRef(gateLocale)
   localeRef.current = gateLocale
   const frozenRef = useRef(false)
+  const chatOpenRef = useRef(frozen)
+  chatOpenRef.current = frozen
   const onPositionChangeRef = useRef(onPositionChange)
   onPositionChangeRef.current = onPositionChange
   // ─── All mutable state in refs to avoid stale closures ───
@@ -295,6 +309,9 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
   // Speech
   const [speech, setSpeech] = useState('')
   const speechTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  /** What the bubble says, also between `say` and the render that shows it. */
+  const speechRef = useRef(speech)
+  speechRef.current = speech
   const say = useCallback((line: string | MascotLine | null | undefined, ms = 3000) => {
     // Call sites index phrase-category arrays; an empty category yields
     // `undefined`, and the destructuring below would throw from inside a timer
@@ -312,6 +329,7 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
     // timeout fires and blanks a newer bubble early (visible flicker during
     // frenzy / rapid taps), and a late fire can setState after unmount.
     if (speechTimerRef.current) clearTimeout(speechTimerRef.current)
+    speechRef.current = text
     setSpeech(text)
     speechTimerRef.current = setTimeout(() => setSpeech(''), ms)
   }, [])
@@ -1989,6 +2007,36 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
     window.addEventListener(MASCOT_MOVE_EVENT, onMove)
     return () => window.removeEventListener(MASCOT_MOVE_EVENT, onMove)
   }, [stopFrenzy, updateCrabPos])
+
+  // ─── The wake phrase: now and then, that this page listens for it ───
+  // Skipped, not put off, while the mascot says something else, celebrates,
+  // sleeps, has its menu open, is not on screen, or keeps quiet beside the open
+  // chat, which covers the place of its bubble. Any change of the listening, the
+  // phrase or the language ends it, bubble and timer.
+  const { listening, phrase } = useWakePage()
+  const listens = listening === 'listening'
+  const wakeText = tr('call.wake.listening', 'Listening for “{phrase}”', { phrase })
+  // For the language gate: the phrase is English in every language.
+  const wakeTemplate = tr('call.wake.listening', 'Listening for “{phrase}”', { phrase: '' })
+  useEffect(() => {
+    if (!listens || !gateLocale) return
+    let mine: typeof speechTimerRef.current = null
+    let next: ReturnType<typeof setTimeout>
+    const remind = () => {
+      next = setTimeout(remind, WAKE_REMINDER_MS)
+      if (speechRef.current || frenzyRef.current || isSleepingRef.current || ctxMenuRef.current || chatOpenRef.current || !crabElRef.current) return
+      say({ template: wakeTemplate, text: wakeText }, WAKE_BUBBLE_MS)
+      mine = speechTimerRef.current
+    }
+    next = setTimeout(remind, WAKE_FIRST_MS)
+    return () => {
+      clearTimeout(next)
+      // A newer message has a timer of its own, and stays.
+      if (!mine || speechTimerRef.current !== mine) return
+      clearTimeout(mine)
+      setSpeech('')
+    }
+  }, [listens, gateLocale, wakeText, wakeTemplate, say, ctxMenuRef])
 
   // ─── Keep the crab clear of a docked chat panel ───
   // When the chat opens as a vertical side panel (rightInset = its width in px),

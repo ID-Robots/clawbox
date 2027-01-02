@@ -1,6 +1,7 @@
 import * as ort from "onnxruntime-web/wasm";
 import type { WakeCheck } from "./wake-check";
-import { createWakeDetector, toPcm, trainFromRecordings, type WakeModels } from "./wake-detector";
+import { createWakeDetector, toPcm, trainFromRecordings, WAKE_FEATURES, type WakeModels } from "./wake-detector";
+import type { WakePhrase } from "./wake-phrases";
 
 /**
  * The models, away from the page's own thread (`onnxruntime-web`, on the CPU,
@@ -13,11 +14,14 @@ import { createWakeDetector, toPcm, trainFromRecordings, type WakeModels } from 
  */
 
 export type WakeWorkerRequest =
-  | { t: "load"; version: string }
+  | { t: "load"; phrase: WakePhrase; version: string }
   | { t: "listen"; chunks: MessagePort; check: WakeCheck | null }
   | { t: "train"; phrase: ArrayBuffer[]; other: ArrayBuffer[] };
 export type WakeWorkerAnswer =
+  /** All three have answered once. */
   | { t: "loaded" }
+  /** One of them is missing on the box, or is not a model that runs. */
+  | { t: "no_model" }
   /** Sound arrives. Said once. */
   | { t: "hearing" }
   | { t: "heard"; pcm: ArrayBuffer }
@@ -31,23 +35,37 @@ const BACKLOG_CHUNKS = 50;
 
 const worker = self as unknown as { onmessage: ((event: MessageEvent<WakeWorkerRequest>) => Promise<void>) | null; postMessage(answer: WakeWorkerAnswer, transfer?: Transferable[]): void };
 
-async function loadModels(version: string): Promise<WakeModels> {
-  ort.env.wasm.numThreads = 1;
-  const load = async (which: string) => {
-    const res = await fetch(`/setup-api/call/wake-word?model=${which}&v=${encodeURIComponent(version)}`);
+/** Null where one is missing. A box that does not answer throws: that is over by itself. */
+async function fetchModels(phrase: WakePhrase, version: string): Promise<Uint8Array[] | null> {
+  const files: Uint8Array[] = [];
+  for (const which of ["mel", "embedding", "word"]) {
+    const res = await fetch(`/setup-api/call/wake-word?${new URLSearchParams({ model: which, phrase, v: version })}`);
+    if (res.status === 404) return null;
     if (!res.ok) throw new Error(`model ${res.status}`);
-    const session = await ort.InferenceSession.create(new Uint8Array(await res.arrayBuffer()), { executionProviders: ["wasm"] });
+    files.push(new Uint8Array(await res.arrayBuffer()));
+  }
+  return files;
+}
+
+async function startModels(files: Uint8Array[]): Promise<WakeModels> {
+  ort.env.wasm.numThreads = 1;
+  const start = async (file: Uint8Array) => {
+    const session = await ort.InferenceSession.create(file, { executionProviders: ["wasm"] });
     return async (data: Float32Array, dims: number[]) => {
       const out = await session.run({ [session.inputNames[0]]: new ort.Tensor("float32", data, dims) });
       return out[session.outputNames[0]].data as Float32Array;
     };
   };
-  const [mel, embed, word] = [await load("mel"), await load("embedding"), await load("word")];
-  return {
+  const [mel, embed, word] = [await start(files[0]), await start(files[1]), await start(files[2])];
+  const models: WakeModels = {
     mel: (samples) => mel(samples, [1, samples.length]),
     embed: (frames) => embed(frames, [1, 76, 32, 1]),
     word: async (features) => (await word(features, [1, 16, 96]))[0],
   };
+  // A damaged one may load and fail at the first sound, when the page already says that it listens: it throws, or what it answers is no number.
+  const first = [...await models.mel(new Float32Array(1_760)), ...await models.embed(new Float32Array(76 * 32)), await models.word(new Float32Array(WAKE_FEATURES))];
+  if (!first.every(Number.isFinite)) throw new Error("not a number");
+  return models;
 }
 
 function listen(models: WakeModels, { chunks, check }: Extract<WakeWorkerRequest, { t: "listen" }>) {
@@ -99,8 +117,9 @@ let models: WakeModels | null = null;
 worker.onmessage = async ({ data }) => {
   try {
     if (data.t === "load") {
-      models = await loadModels(data.version);
-      worker.postMessage({ t: "loaded" });
+      const files = await fetchModels(data.phrase, data.version);
+      models = files && await startModels(files).catch(() => null);
+      worker.postMessage({ t: models ? "loaded" : "no_model" });
     } else if (models && data.t === "listen") {
       listen(models, data);
     } else if (models && data.t === "train") {

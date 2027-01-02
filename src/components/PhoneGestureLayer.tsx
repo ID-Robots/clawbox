@@ -19,6 +19,7 @@
  * nor zooms under a swipe and a mouse drags the same way a finger does.
  */
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import WakeStop from "@/components/WakeStop";
 import { useT } from "@/lib/i18n";
 import { DESKTOP_LAYERS } from "@/lib/window-snap";
 import {
@@ -353,12 +354,16 @@ export function PhoneNavHandle({ compact = false, recentsOpen = false, onHome, o
         // The two sides are equal whatever they hold, which is what keeps the
         // handle in the middle; every button in the row is at least 44px. On a
         // 280px cover screen the handle gives way to them, on a 320px phone to
-        // the repair's spinner, and with both to its own 44px.
-        ? "grid w-full grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center px-1 select-none [&_button]:h-11 [&_button]:min-w-11 @max-[18.5rem]:[&>button]:w-18 @max-[21rem]:has-[[role=status]]:[&>button]:w-16 @max-[18.5rem]:has-[[role=status]]:[&>button]:w-11"
+        // the repair's spinner, and with both to its own 44px. So it does where
+        // the microphone of the wake phrase stands beside the user's badge.
+        ? "grid w-full grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center px-1 select-none [&_button]:h-11 [&_button]:min-w-11 @max-[18.5rem]:[&>button]:w-18 @max-[21rem]:has-[[role=status]]:[&>button]:w-16 @max-[18.5rem]:has-[[role=status]]:[&>button]:w-11 @max-[36rem]:has-[[data-testid=wake-word-sign]~[data-testid=shelf-user-badge]]:[&>button]:w-11"
         : compact
-        ? "flex w-full min-w-0 items-center justify-between select-none"
+        // As much room beside Back as the microphone takes: the handle stays in the middle.
+        ? "flex w-full min-w-0 items-center justify-between select-none has-[[data-testid=wake-word-sign]]:[&>button:first-child]:mr-11"
         : "flex-1 min-w-0 flex items-center justify-center gap-2 self-stretch select-none"}
       style={{ touchAction: "none", ...(compact ? { height: PHONE_HANDLE_PX } : {}) }}
+      // A key press is never a drag's click, which may not have come.
+      onKeyDownCapture={() => { swallowClick.current = false; }}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
@@ -371,7 +376,7 @@ export function PhoneNavHandle({ compact = false, recentsOpen = false, onHome, o
             <div className="contents" onClickCapture={swallowDragClick}>{row.start}</div>
           </div>
           {homeButton}
-          <div className="flex min-w-0 items-center justify-end" onClickCapture={swallowDragClick}>{row.end}</div>
+          <div className="flex min-w-0 items-center justify-end" onClickCapture={swallowDragClick}><WakeStop size={20} className={iconButton} />{row.end}</div>
         </>
       ) : (
         <>
@@ -390,7 +395,12 @@ export function PhoneNavHandle({ compact = false, recentsOpen = false, onHome, o
             </button>
           )}
           {homeButton}
-          {recentsButton}
+          <div className="flex shrink-0 items-center">
+            <div className="contents" onClickCapture={swallowDragClick}>
+              <WakeStop size={compact ? 15 : 20} className={`${iconButton} ${compact ? "h-5 w-11" : "h-10 w-10"}`} />
+            </div>
+            {recentsButton}
+          </div>
         </>
       )}
     </div>

@@ -73,6 +73,7 @@ export interface EngineNow {
   missing?: CallLiveMissing;
   left?: number;
   silenceMinutes?: number;
+  callerName?: string;
 }
 
 /** What the chat lends a call. Every function reads the chat's live state when it is called. */
@@ -92,6 +93,7 @@ export interface CallHost {
    * name: a live call that does not connect may then become a simple one, where
    * there is one. `missing`: why Automatic had no live call to offer. `left`: the
    * live seconds the plan has. `silenceMinutes`: as in `UseCallOptions`.
+   * `callerName`: what the owner is called, if the box was told.
    */
   engineNow?(sessionKey: string, going: { engine: CallEngineId; signal: AbortSignal }): Promise<EngineNow | { refused: CallErrorCode; detail?: string } | null>;
   /** Automatic goes out on the simple engine instead of the live one. */
@@ -132,6 +134,8 @@ export interface UseCallOptions {
   /** What `reason` names beside itself: the day the live minutes come back. */
   reasonDetail?: string | null;
   voice: CallVoice;
+  /** The assistant's first line, other words each time: in a new call, or in one that goes on after a pause. */
+  greeting?: (resumed: boolean, name?: string) => string;
   /** What an engine that speaks given words says when the owner asked for the end. */
   goodbye?: string;
   /** And when they asked for a pause. */
@@ -717,6 +721,9 @@ export function useCall(options: UseCallOptions): CallControls {
         setEngine(now.engine);
       }
       if (call.engineId === "simple" && now?.missing) host.simpleInstead?.(now.missing);
+      const opening = resumed ? undefined : rangAbout;
+      // Once for all the tries below. A call the assistant rang for opens with its reason.
+      const greeting = opening ? undefined : optionsRef.current.greeting?.(resumed, now?.callerName);
 
       /**
        * One try at the engine. Null once it listens, or once the call is over;
@@ -823,7 +830,8 @@ export function useCall(options: UseCallOptions): CallControls {
             mic,
             output,
             signal: line.signal,
-            opening: resumed ? undefined : rangAbout,
+            opening,
+            greeting,
             openingInChat: host.isMain?.(call.sessionKey),
             before: call.before,
             onLateAnswer: (answer, run, shown) => {

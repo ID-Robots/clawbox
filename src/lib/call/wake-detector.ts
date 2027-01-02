@@ -37,7 +37,7 @@ const FLOOR_CHUNKS = 38;
 /** The score peaks up to half a second after the last syllable. */
 const GATE_HOLD_CHUNKS = 10;
 
-/** openWakeWord's own default. */
+/** What the phrases' models were made for. */
 export const WAKE_THRESHOLD = 0.5;
 /** With a personal check a weak score is enough to ask it: an accent, or a loud room. Below this the word model heard nothing. */
 const WAKE_THRESHOLD_CHECKED = 0.02;

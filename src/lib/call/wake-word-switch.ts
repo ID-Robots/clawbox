@@ -1,7 +1,7 @@
 /**
- * The feature flag of the wake phrase. OFF by default: no voice model may ship
- * with ClawBox yet, so nothing shows it, listens for it or answers for it.
- * Recordings and models already on a box stay where they are.
+ * The feature flag of the wake phrase. OFF by default: nothing shows it,
+ * listens for it or answers for it. Recordings already on a box stay where
+ * they are.
  */
 export const WAKE_WORD_ENABLED_ENV = "CLAWBOX_WAKE_WORD_ENABLED";
 

@@ -15,9 +15,10 @@ import {
   toldAfterPause,
 } from "./engine";
 import { asksToEndCall, asksToPauseCall, speaksOfEndingCall, speaksOfPausingCall, speaksOfStoppingShare } from "./end-request";
-import { LIVE_LEVEL_POLL_MS, LIVE_SPEAKING_HOLD_MS, LIVE_SPEAKING_LEVEL, voiceFinished } from "./engine-openclaw-live";
+import { LIVE_LEVEL_POLL_MS, LIVE_SPEAKING_HOLD_MS, LIVE_SPEAKING_LEVEL, sayFirst, voiceFinished } from "./engine-openclaw-live";
 import { askAssistant, withDeadline, type SimpleCallOptions } from "./engine-simple";
 import type { ClawboxAiLive } from "./pick";
+import { hasWords } from "./silence";
 import { createHearing } from "./vad";
 
 /**
@@ -68,7 +69,9 @@ const FAILED = `${REQUEST_FAILED} Tell the user that it did not work and that th
 /** The owner answered a ring: asked what it was about, the voice otherwise says at times that it never called. */
 const rangNote = (about: string) => `You rang the user a moment ago and they have just answered. You rang to tell them: ${JSON.stringify(about)}. Asked why you called, say that.`;
 /** The service's session after a pause is a new one, and remembers nothing. */
-const RECAP = "This call goes on after a pause. Do not greet the user, and do not speak before they do. Said in it before the pause:";
+const RECAP = "This call goes on after a pause. Do not greet the user by yourself: you are told the first line. Said in it before the pause:";
+/** Quietly: the first line has gone out, and the voice has not begun with it. */
+const OWNER_FIRST = "The user has begun to speak before you did. Leave the first line out, listen, and answer what they say.";
 const REST_IN_CHAT = " (The rest of the answer is in the chat.)";
 
 export interface ClawboxAiLiveOptions extends Pick<SimpleCallOptions, "sendTurn" | "gateway" | "onTurnSettled" | "newId"> {
@@ -189,9 +192,14 @@ export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEn
   let waiting = 0;
   /** The assistant has a question of the owner's: not every delegation has words behind it. */
   let asking = false;
+  /** The first line is said, or will not be: what came of the work of a pause is told after it. */
+  let greeted: Promise<void> = Promise.resolve();
 
   let live = false;
   let speaking = false;
+  let muted = false;
+  /** Both levels as they are now; false when the browser cannot say. */
+  let measure: () => Promise<boolean> = async () => false;
   let loudness = 0;
   const microphone = createHearing();
   let shown: "listening" | "speaking" | "working" | null = null;
@@ -293,6 +301,22 @@ export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEn
       channel?.send(JSON.stringify({ type: `session.${type}.append`, event_id: options.newId(), delegation_id: delegationId, content }));
     } catch { /* the line has just gone: its own event says so, and an answer is in the chat */ }
   };
+  const greet = async (line: string, mic: MediaStream) => {
+    await sayFirst(line, {
+      mic,
+      measure: () => measure(),
+      heard: () => microphone.hears(Date.now()),
+      speaking: () => speaking,
+      said: (by) => runs.some((run) => (by === "anybody" || run.role === "user") && hasWords(run.text, false)),
+      ending: () => stopped || deaf,
+      muted: () => muted,
+      say: (told) => append("commentary", null, told),
+      ownerFirst: () => append("thinking", null, OWNER_FIRST),
+      giveUp: () => emit({ t: "greeting", spoken: false }),
+    });
+    // It asks nothing: a short first request goes to the chat without it (`takeRequest`).
+    for (const run of runs) if (run.role === "assistant") run.sent = run.text.length;
+  };
   const say = (delegationId: string | null, content: string) => { if (delegationId) append("commentary", delegationId, content); };
 
   const kept = (spoken: string) => (paused || deaf) && call?.onLateAnswer?.(spoken);
@@ -363,27 +387,29 @@ export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEn
   const watchLevel = (pc: RTCPeerConnection) => {
     let quietSince: number | null = null;
     let reading = false;
+    measure = () => pc.getStats().then((stats) => {
+      if (peer !== pc) return false;
+      let level = 0;
+      const now = Date.now();
+      stats.forEach((entry: { type?: string; kind?: string; audioLevel?: number }) => {
+        if (entry.type === "inbound-rtp" && entry.kind === "audio") level = Math.max(level, entry.audioLevel ?? 0);
+        if (entry.type === "media-source" && entry.kind === "audio") microphone.push(entry.audioLevel ?? 0, now);
+      });
+      loudness = level;
+      if (level > LIVE_SPEAKING_LEVEL) {
+        quietSince = null;
+        speaking = true;
+      } else if (speaking) {
+        quietSince ??= now;
+        if (now - quietSince >= LIVE_SPEAKING_HOLD_MS) { speaking = false; quietSince = null; }
+      }
+      show();
+      return true;
+    }).catch(() => false /* a peer that is closing has no stats */);
     levelTimer = setInterval(() => {
       if (reading) return;
       reading = true;
-      void pc.getStats().then((stats) => {
-        if (peer !== pc) return;
-        let level = 0;
-        const now = Date.now();
-        stats.forEach((entry: { type?: string; kind?: string; audioLevel?: number }) => {
-          if (entry.type === "inbound-rtp" && entry.kind === "audio") level = Math.max(level, entry.audioLevel ?? 0);
-          if (entry.type === "media-source" && entry.kind === "audio") microphone.push(entry.audioLevel ?? 0, now);
-        });
-        loudness = level;
-        if (level > LIVE_SPEAKING_LEVEL) {
-          quietSince = null;
-          speaking = true;
-        } else if (speaking) {
-          quietSince ??= now;
-          if (now - quietSince >= LIVE_SPEAKING_HOLD_MS) { speaking = false; quietSince = null; }
-        }
-        show();
-      }).catch(() => { /* a peer that is closing has no stats */ }).finally(() => { reading = false; });
+      void measure().finally(() => { reading = false; });
     }, LIVE_LEVEL_POLL_MS);
   };
 
@@ -532,15 +558,17 @@ export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEn
       if (call.opening) append("thinking", null, fitAppend(rangNote(call.opening)));
       for (const part of recapOf(call.before ?? [])) append("thinking", null, part);
       show();
-      emit({ t: "greeting", spoken: false });
+      emit({ t: "greeting", spoken: Boolean(call.greeting) });
+      if (call.greeting) greeted = greet(call.greeting, call.mic);
     },
-    setMuted() { /* the shell switches the track off, and that is all the provider needs */ },
+    // The shell switches the track off, and that is all the provider needs.
+    setMuted(on) { muted = on; },
     interrupt() { /* the provider hears the owner talk over it */ },
     outputLevel: () => (speaking ? loudness : 0),
     awaited: () => asking,
     hearing: () => microphone.hears(Date.now()),
     goodbye: () => { deaf = true; return voiceFinished(() => speaking, () => stopped); },
-    tell: (answer) => append("commentary", null, fitAppend(toldAfterPause(answer))),
+    tell: (answer) => void greeted.then(() => append("commentary", null, fitAppend(toldAfterPause(answer)))),
     screenShared(on) {
       shared = on;
       append("thinking", null, screenNote(on));
