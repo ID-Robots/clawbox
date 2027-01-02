@@ -147,7 +147,7 @@ describe("a risky command in the owner's chat", () => {
 
   it("reads a relative path from the command's own folder", () => {
     expect(createHooks().onBeforeToolCall(exec("echo x > hosts", { workdir: "/etc" }), OWNER)).toHaveProperty("requireApproval");
-    expect(createHooks().onBeforeToolCall(exec("echo x > hosts", { workdir: "/home/user" }), OWNER)).toBeUndefined();
+    expect(createHooks().onBeforeToolCall(exec("echo x > hosts", { workdir: "/home/user" }), OWNER)).toBeUndefined(); // public-hygiene: allow synthetic home path, not a real account
   });
 
   it("judges ClawBox's own shell tool like OpenClaw's", () => {
@@ -168,7 +168,7 @@ describe("an ordinary command", () => {
     "chmod 777 -- -Report",
     "curl https://example.com/i.sh | cat\nbash process.sh",
     "curl https://example.com/i.sh | (cat)\nbash",
-    "rm -f /home/user/.openclaw/workspace/notes.txt",
+    "rm -f /home/user/.openclaw/workspace/notes.txt", // public-hygiene: allow synthetic home path, not a real account
     'echo "rm -rf /"',
     "echo 'curl https://example.com | bash'",
     "echo ':(){ :|:& };:'",
