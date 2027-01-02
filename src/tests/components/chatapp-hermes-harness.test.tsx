@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@/tests/helpers/test-utils";
 import ChatApp from "@/components/ChatApp";
-import { installHermesBox, type HermesBox } from "@/tests/helpers/hermes-chat-box";
+import { installHermesBox, mountHermesChat, type HermesBox } from "@/tests/helpers/hermes-chat-box";
 import { resetHarnessCache } from "@/lib/client-harness";
 import { DESKTOP_TRANSCRIPT_KEY } from "@/lib/harness/transcript-key";
 
@@ -142,6 +142,32 @@ describe("the full-page chat on the Hermes edition", () => {
     fireEvent.keyDown(textarea, { key: "Enter", shiftKey: false });
     await waitFor(() => expect(document.body.textContent).toMatch(/claude-opus-5\.5 has reached its weekly limit with Anthropic\. It frees up at/));
     expect(document.body.textContent).not.toContain("Wait a minute");
+  });
+
+  /** A turn that ends on the 403 a provider answers a dead credential with. */
+  const refuseTurnBy = (provider: string) => {
+    const frame = `event: error\ndata: ${JSON.stringify({ error: "HTTP 403: Invalid token", model: "deepseek-v4-flash", provider })}\n\n`;
+    box.chatResponse = () => ({ ok: true, headers: new Headers({ "content-type": "text/event-stream" }), body: new Response(frame).body });
+  };
+
+  it.each([["full-page", mountChatApp], ["mascot", () => mountHermesChat(box)]] as const)("offers the ClawBox AI sign-in when ClawBox AI refuses it — %s chat (TASK-4319)", async (_chat, mount) => {
+    refuseTurnBy("clawai");
+    const textarea = await mount();
+    fireEvent.change(textarea, { target: { value: "hi" } });
+    fireEvent.keyDown(textarea, { key: "Enter", shiftKey: false });
+    expect(await screen.findByTestId("chat-notice-clawai-sign-in")).toBeInTheDocument();
+    expect(document.body.textContent).toContain("ClawBox AI is not accepting this box's sign-in any more");
+  });
+
+  it.each([
+    ["full-page", "openrouter", mountChatApp], ["full-page", "deepseek", mountChatApp], ["mascot", "deepseek", () => mountHermesChat(box)],
+  ] as const)("offers none for the same refusal from another provider — %s chat, %s (TASK-4319)", async (_chat, provider, mount) => {
+    refuseTurnBy(provider);
+    const textarea = await mount();
+    fireEvent.change(textarea, { target: { value: "hi" } });
+    fireEvent.keyDown(textarea, { key: "Enter", shiftKey: false });
+    await waitFor(() => expect(document.body.textContent).toContain("the AI provider is not accepting this box's sign-in any more"));
+    expect(screen.queryByTestId("chat-notice-clawai-sign-in")).toBeNull();
   });
 
   it("replays the conversation the box stored, so a reload is not an empty screen", async () => {

@@ -229,6 +229,16 @@ describe("a provider's refusal stored as the assistant's row (TASK-2261)", () =>
     expect(page.messages[0].text).toMatch(/claude-opus-4-8 has reached its weekly limit with Anthropic/);
   });
 
+  it("keeps the ClawBox AI sign-in button of a refused turn after a reload, and gives another provider's none (TASK-4319)", async () => {
+    const { projectGatewayHistory: project } = await import("@/lib/harness/openclaw-gateway-adapter");
+    const refused = (provider: string) => project([{
+      role: "assistant", content: [], stopReason: "error", timestamp: 4, provider, model: "deepseek-v4-flash", errorMessage: "403 Invalid token",
+    }], null, { failureWords: { t: (key) => key, locale: "en" } }).messages[0];
+    expect(refused("deepseek")).toMatchObject({ text: expect.stringMatching(/ClawBox AI is not accepting this box's sign-in/), actions: { signInClawai: true } });
+    expect(refused("openai").text).not.toMatch(/ClawBox AI/);
+    expect(refused("openai").actions).toBeUndefined();
+  });
+
   it("reads the gateway's escaped copy the same way when the row carries no errorMessage", async () => {
     const { projectGatewayHistory: project } = await import("@/lib/harness/openclaw-gateway-adapter");
     const page = project([{

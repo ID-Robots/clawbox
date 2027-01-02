@@ -1788,6 +1788,7 @@ export const sv: Record<string, string> = {
   "chat.modelUnavailableAccountNoQuota": "Ditt {provider}-konto har ingen API-kvot just nu ({provider} sätter den efter hur mycket du har spenderat). Lägg till kredit på {console} eller byt leverantör.",
   "chat.modelUnavailableOpenProviders": "Inställningar → AI",
   "chat.modelUnavailableClawaiSignIn": "Logga in på ClawBox AI igen",
+  "chat.modelUnavailableClawaiRefused": "Meddelandet gick inte fram — ClawBox AI godtar inte längre den här boxens inloggning. Logga in på ClawBox AI igen i Inställningar, under AI, och skicka det sedan igen.",
   "chat.modelUnavailableSwitchTo": "Byt till {provider}",
   "chat.modelUnavailableSwitchedTo": "Chatten bytte till {provider} — skicka ditt meddelande igen.",
   "chat.modelUnavailableSwitchFailed": "Det gick inte att byta chatten till {provider} — försök igen eller välj den under Inställningar → AI.",

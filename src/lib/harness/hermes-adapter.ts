@@ -2,10 +2,10 @@ import { boundedFiles, splitAssistantMedia } from "@/lib/chat-media";
 import { userTabKeyFor } from "@/lib/chat-scope";
 import { uuid, type ChatToolSummary } from "@/lib/chat-history-cache";
 import { isSlashCommand, typedResetCommand, type SlashCommand } from "@/lib/chat-slash-commands";
-import { planLimitSentence, type ChatRunFailureContext } from "@/lib/chat-error-text";
+import { chatFailureNote, clawaiSignInFailure, planLimitSentence, type ChatFailureWords, type ChatRunFailureContext } from "@/lib/chat-error-text";
 import type { ConversationSize } from "@/lib/chat-local-fit";
 import { TRIAL_AI_CAP_TEXT, trialAiCapText } from "@/lib/clawai-allowance";
-import { HERMES_AUTO_PROVIDER, hermesProviderLabel } from "@/lib/hermes-providers";
+import { CLAWAI_PROVIDER, HERMES_AUTO_PROVIDER, hermesProviderLabel } from "@/lib/hermes-providers";
 import { confirmSessionStillValid, SESSION_PROBE_TIMEOUT_MS, SESSION_PROBE_URL } from "@/lib/session-expiry";
 import { CUT_OFF_REPLY, reconnectDelayMs, watchForReturn } from "@/lib/chat-reconnect";
 import { saySpokenHere } from "@/lib/this-desktop";
@@ -217,6 +217,16 @@ function isHistoryMessage(row: unknown): row is HistoryMessage {
   );
 }
 
+/** What a failed turn ran on, as the box named it; a turn it named no provider for stays nobody's. */
+function failedOnOf(row: { model?: unknown; provider?: unknown }): ChatFailureWords["failedOn"] {
+  const provider = typeof row.provider === "string" ? row.provider : "";
+  return {
+    ...(typeof row.model === "string" ? { model: row.model } : {}),
+    ...(provider ? { provider } : {}),
+    clawai: provider ? provider === CLAWAI_PROVIDER : null,
+  };
+}
+
 /** The fallback a settled turn reports, when another model answered it (TASK-2522). */
 function fallbackOf(data: Record<string, unknown>): ChatRunFailureContext | undefined {
   return data.fallback && typeof data.fallback === "object" ? data.fallback : undefined;
@@ -346,7 +356,7 @@ async function readStreamedTurn(
       settled = payload;
     } else if (name === "error") {
       failure = typeof payload.error === "string" && payload.error ? payload.error : "Hermes chat failed";
-      failedOn = payload;
+      failedOn = failedOnOf(payload);
     } else if (name === "stopped") {
       // The box stopped the turn on the owner's word — this page's Stop or
       // another window's. Not a dropped stream, so not "cut off".
@@ -742,6 +752,7 @@ export class HermesAdapter implements HarnessAdapter {
         throw new HarnessError(
           data?.code === "conversation_cleared" ? "cleared" : res.status === 409 || res.status === 400 ? "invalid-input" : "upstream",
           typeof data?.error === "string" && data.error ? data.error : "Hermes chat failed",
+          failedOnOf(data),
         );
       }
       return { result: this.settledTurn(key, resumed, data), fresh: data.freshSession === true };
@@ -1154,13 +1165,14 @@ export class HermesAdapter implements HarnessAdapter {
         this.sessions.set(key, data.sessionId);
       }
       return {
-        // A spent plan limit in the live line's own words (TASK-2523): the box stores the provider's.
+        // A spent plan limit (TASK-2523) or a refused ClawBox AI sign-in in the live line's own words: the box stores the provider's.
         messages: rows.filter(isHistoryMessage).map((row: HistoryMessage) => {
           // Stored for every reader, so the Android app takes the shop out of it here.
           if (row.text === TRIAL_AI_CAP_TEXT) return { ...row, text: trialAiCapText() };
-          const text = row.variant === "error" && options?.failureWords
-            ? planLimitSentence(row.text, undefined, { ...options.failureWords, failedOn: row, failedAt: row.timestamp })
-            : null;
+          if (row.variant !== "error" || !options?.failureWords) return row;
+          const words = { ...options.failureWords, failedOn: failedOnOf(row), failedAt: row.timestamp };
+          if (clawaiSignInFailure(row.text, words.failedOn)) return { ...row, ...chatFailureNote(row.text, undefined, words) };
+          const text = planLimitSentence(row.text, undefined, words);
           return text ? { ...row, text } : row;
         }),
         // There is no image-generation wait to resolve on this path: the

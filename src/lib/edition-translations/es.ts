@@ -1787,6 +1787,7 @@ export const es: Record<string, string> = {
   "chat.modelUnavailableAccountNoQuota": "Tu cuenta de {provider} no tiene cuota de API en este momento ({provider} la fija según tu gasto). Añade crédito en {console} o cambia de proveedor.",
   "chat.modelUnavailableOpenProviders": "Ajustes → IA",
   "chat.modelUnavailableClawaiSignIn": "Volver a iniciar sesión en ClawBox AI",
+  "chat.modelUnavailableClawaiRefused": "Ese mensaje no se ha enviado: ClawBox AI ya no acepta el inicio de sesión de esta caja. Vuelve a iniciar sesión en ClawBox AI en Ajustes, en IA, y envíalo de nuevo.",
   "chat.modelUnavailableSwitchTo": "Cambiar a {provider}",
   "chat.modelUnavailableSwitchedTo": "He cambiado el chat a {provider}: vuelve a enviar tu mensaje.",
   "chat.modelUnavailableSwitchFailed": "No he podido cambiar el chat a {provider}: inténtalo de nuevo o elígelo en Ajustes → IA.",

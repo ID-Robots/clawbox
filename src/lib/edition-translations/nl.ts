@@ -1792,6 +1792,7 @@ export const nl: Record<string, string> = {
   "chat.modelUnavailableAccountNoQuota": "Je {provider}-account heeft op dit moment geen API-quotum ({provider} stelt het in op basis van je uitgaven). Voeg tegoed toe op {console} of kies een andere provider.",
   "chat.modelUnavailableOpenProviders": "Instellingen → AI",
   "chat.modelUnavailableClawaiSignIn": "Opnieuw aanmelden bij ClawBox AI",
+  "chat.modelUnavailableClawaiRefused": "Dat bericht is niet verstuurd — ClawBox AI accepteert de aanmelding van deze box niet meer. Meld je opnieuw aan bij ClawBox AI in Instellingen, onder AI, en verstuur het daarna opnieuw.",
   "chat.modelUnavailableSwitchTo": "Overschakelen naar {provider}",
   "chat.modelUnavailableSwitchedTo": "De chat is overgezet naar {provider} — verstuur je bericht opnieuw.",
   "chat.modelUnavailableSwitchFailed": "De chat kon niet naar {provider} worden overgezet — probeer het opnieuw of kies hem in Instellingen → AI.",

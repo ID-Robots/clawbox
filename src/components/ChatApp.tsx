@@ -1888,15 +1888,16 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
       // a harness's own error text either: it is written for an operator reading
       // a log and has carried an absolute device path and a session UUID into
       // the customer's transcript (TASK-440).
+      const note = chatFailureNote(err instanceof Error ? err.message : undefined, undefined, {
+        ...failureWordsRef.current,
+        // What the Hermes route says the turn ran on.
+        ...(err instanceof HarnessError && err.cause ? { failedOn: err.cause } : {}),
+      })
       const failure = err instanceof HarnessError && err.code === 'aborted'
         ? undefined
         : err instanceof TrialClawaiNotReadyError
           ? TRIAL_CLAWAI_NOT_READY_TEXT
-          : describeChatFailure(err instanceof Error ? err.message : undefined, undefined, {
-              ...failureWordsRef.current,
-              // What the Hermes route says the turn ran on.
-              ...(err instanceof HarnessError && err.cause ? { failedOn: err.cause } : {}),
-            })
+          : note.text
       // What the box managed to write is the OWNER'S. Read, clear, THEN append,
       // all outside any updater, and before the failure line so the answer stays
       // above it. Only a harness that streams on this promise ever arrives here
@@ -1924,7 +1925,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
         setMessages(prev => [...prev, { role: 'system', text: 'Stopped.', timestamp: Date.now(), variant: 'stopped' }])
         return
       }
-      setMessages(prev => [...prev, { role: 'system', text: failure, timestamp: Date.now() }])
+      setMessages(prev => [...prev, { role: 'system', text: failure, timestamp: Date.now(), ...(note.actions ? { actions: note.actions } : {}) }])
       return
     }
     // Nothing was running after all (the follow found no turn): end quietly;

@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { HermesAdapter, type HermesTurnContext } from "@/lib/harness/hermes-adapter";
 import { capabilitiesFor, UNKNOWN_FACTS } from "@/lib/harness/capabilities";
 import { HarnessError } from "@/lib/harness/transport";
+import { translations } from "@/lib/translations";
 
 /**
  * The Hermes adapter, covering the behaviour that already shipped:
@@ -315,6 +316,20 @@ describe("HermesAdapter", () => {
     expect(recent.text).toMatch(/claude-opus-5\.5 has reached its weekly limit with Anthropic\. It frees up at/);
     expect(recent.variant).toBe("error");
     expect(other.text).toBe("Error: the dashboard went away");
+  });
+
+  it("words ClawBox AI's stored 403 in the owner's language with its sign-in button, and no other provider's (TASK-4319)", async () => {
+    const row = (provider?: string) =>
+      ({ role: "system", text: "Error: HTTP 403: Invalid token", timestamp: 1, variant: "error", model: "deepseek-v4-flash", ...(provider ? { provider } : {}) });
+    // `deepseek` here is DeepSeek's own API: only OpenClaw runs ClawBox AI under that id.
+    // And `deepseek/…` is how OpenRouter spells a model, on a turn that named no provider.
+    const others = [row("openrouter"), row("deepseek"), row(), { ...row(), model: "deepseek/deepseek-v4-flash" }];
+    const fetchImpl = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ messages: [row("clawai"), ...others] }) } as unknown as Response));
+    const adapter = new HermesAdapter(caps, () => CONTEXT, fetchImpl as unknown as typeof fetch);
+    const failureWords = { t: (key: string) => translations.bg[key] ?? key, locale: "bg" };
+    const [clawai, ...rest] = (await adapter.loadHistory({ failureWords })).messages;
+    expect(clawai).toEqual({ ...row("clawai"), text: translations.bg["chat.modelUnavailableClawaiRefused"], actions: { signInClawai: true } });
+    expect(rest).toEqual(others);
   });
 
   it("asks for the transcript uncached, so a reset cannot be repainted from a stale 200", async () => {

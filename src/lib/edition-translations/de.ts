@@ -1791,6 +1791,7 @@ export const de: Record<string, string> = {
   "chat.modelUnavailableAccountNoQuota": "Ihr {provider}-Konto hat gerade kein API-Kontingent ({provider} legt es nach Ihren Ausgaben fest). Laden Sie Guthaben unter {console} auf oder wechseln Sie den Anbieter.",
   "chat.modelUnavailableOpenProviders": "Einstellungen → KI",
   "chat.modelUnavailableClawaiSignIn": "Erneut bei ClawBox AI anmelden",
+  "chat.modelUnavailableClawaiRefused": "Die Nachricht wurde nicht gesendet — ClawBox AI akzeptiert die Anmeldung dieser Box nicht mehr. Melden Sie sich unter Einstellungen → KI erneut bei ClawBox AI an und senden Sie die Nachricht dann noch einmal.",
   "chat.modelUnavailableSwitchTo": "Zu {provider} wechseln",
   "chat.modelUnavailableSwitchedTo": "Der Chat wurde auf {provider} umgestellt — senden Sie Ihre Nachricht bitte erneut.",
   "chat.modelUnavailableSwitchFailed": "Der Chat konnte nicht auf {provider} umgestellt werden — versuchen Sie es erneut oder wählen Sie den Anbieter unter Einstellungen → KI.",

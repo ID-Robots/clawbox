@@ -121,6 +121,17 @@ describe("a ClawBox AI turn the box's sign-in cannot serve", () => {
     }
   });
 
+  it("says the refused sign-in in the owner's language (TASK-4319)", () => {
+    const english = translations.en["chat.modelUnavailableClawaiRefused"];
+    expect(describeChatFailure(PROXY_403)).toBe(english);
+    for (const locale of ["bg", "de", "es", "fr", "it", "ja", "nl", "sv", "zh"] as const) {
+      const line = translations[locale]["chat.modelUnavailableClawaiRefused"];
+      expect(line, locale).toBeTruthy();
+      expect(line, locale).not.toBe(english);
+      expect(describeChatFailure(PROXY_403, undefined, { t: (key: string) => translations[locale][key] ?? key, locale })).toBe(line);
+    }
+  });
+
   it("says the verified-card line in the owner's language, with the same portal link (TASK-3020)", () => {
     const raw = 'Error code: 403 - {"valid":false,"error":"Free plan not activated: add a card in the portal","code":"free_plan_not_activated"}';
     const english = translations.en["paidGate.freePlanNeedsCard"];

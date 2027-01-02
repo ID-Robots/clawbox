@@ -1356,6 +1356,11 @@ export default function HermesProviderConfig({
     );
   };
 
+  // A refused token is still a token, so the row's own state says when a new
+  // sign-in is needed; any other state, "not known" included, leaves the account
+  // as it is. A sign-in under way keeps its code up whatever the row says meanwhile.
+  const clawaiSignedIn = !!clawai?.hasToken && !login.polling && statusById.get(CLAWAI_PROVIDER)?.state !== "needs-reauth";
+
   /** Settings: which of this provider's models answers. Only once it has a sign-in: without one there is nothing to pick from. */
   const modelKit = () => (
     <>
@@ -1424,10 +1429,10 @@ export default function HermesProviderConfig({
                     {/* `hasToken` is all this panel knows of an account; without one the plan is a default and must not be named as the owner's. */}
                     <ClawboxAiPlanPicker tier={uiTier} onTierChange={changeUiTier} disabled={applyingClawai || loginBusy} planKnown={!!clawai?.hasToken} />
                     <div className="k-pad set-connect">
-                      {clawai?.hasToken
+                      {clawaiSignedIn
                         ? <Buttons><Button kind="main" busy={applyingClawai} disabled={!clawaiDirty} onClick={applyClawai}>{applyingClawai ? t("hermesProvider.clawai.switching") : clawaiDirty ? t("hermesProvider.clawai.switchTo", { tier: CLAWAI_TIER_INFO[uiTier].pillLabel }) : t("hermesProvider.clawai.inUse")}</Button></Buttons>
                         : <ClawboxAiDeviceLogin deviceCode={login.deviceCode} verificationUrl={login.verificationUrl} polling={login.polling} busy={loginBusy} onStart={() => { void login.start(); }} onSubmitToken={applyClawaiToken} />}
-                      {clawai?.hasToken && clawai.model && <p className="k-small">{t("hermesProvider.clawai.modelLabel")} <span className="k-mono">{clawai.model}</span></p>}
+                      {clawaiSignedIn && clawai?.model && <p className="k-small">{t("hermesProvider.clawai.modelLabel")} <span className="k-mono">{clawai.model}</span></p>}
                       {said(clawaiStatus)}
                     </div>
                   </>
@@ -1592,7 +1597,7 @@ export default function HermesProviderConfig({
                 disabled={applyingClawai || loginBusy}
                 planKnown={!!clawai?.hasToken}
               />
-              {clawai?.hasToken ? (
+              {clawaiSignedIn ? (
                 <>
                   <button
                     type="button"
@@ -1606,7 +1611,7 @@ export default function HermesProviderConfig({
                         ? t("hermesProvider.clawai.switchTo", { tier: CLAWAI_TIER_INFO[uiTier].pillLabel })
                         : t("hermesProvider.clawai.inUse")}
                   </button>
-                  {clawai.model && (
+                  {clawai?.model && (
                     <p className="mt-1.5 text-[11px] text-[var(--text-muted)]">
                       {t("hermesProvider.clawai.modelLabel")} <span className="font-mono">{clawai.model}</span>
                     </p>

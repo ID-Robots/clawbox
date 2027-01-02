@@ -7114,17 +7114,18 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
       // sentence, not of the `timeout` code alone, which the adapter also puts
       // on any gateway refusal that merely mentions a timeout.
       const unacknowledged = err instanceof HarnessError && err.code === 'timeout' && isUnacknowledgedTurn(err)
+      const note = chatFailureNote(err instanceof Error ? err.message : undefined, undefined, {
+        ...failureWordsRef.current,
+        // What the Hermes route says the turn ran on.
+        ...(err instanceof HarnessError && err.cause ? { failedOn: err.cause } : {}),
+      })
       const failure = err instanceof HarnessError && err.code === 'aborted'
         ? undefined
         : unacknowledged
           ? UNACKNOWLEDGED_TURN_TEXT
           : err instanceof TrialClawaiNotReadyError
             ? TRIAL_CLAWAI_NOT_READY_TEXT
-            : describeChatFailure(err instanceof Error ? err.message : undefined, undefined, {
-                ...failureWordsRef.current,
-                // What the Hermes route says the turn ran on.
-                ...(err instanceof HarnessError && err.cause ? { failedOn: err.cause } : {}),
-              })
+            : note.text
       settleRun(keyAtSend, failure)
       // It failed in a tab the owner has left: the composer, the caret and
       // the pills on screen belong to the tab they are looking at now, and
@@ -7195,6 +7196,7 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
         text: failure,
         timestamp: Date.now(),
         ...(neverSent ? { failedRun: idempotencyKey } : {}),
+        ...(note.actions ? { actions: note.actions } : {}),
       }])
       // The gateway never acknowledged the turn: the conversation is busy
       // behind something else on the box (TASK-1158 — held for 40 minutes on a

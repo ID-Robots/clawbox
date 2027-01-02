@@ -1778,6 +1778,7 @@ export const bg: Record<string, string> = {
   "chat.modelUnavailableAccountNoQuota": "Вашият акаунт в {provider} в момента няма API квота ({provider} я определя според разходите ви). Добавете кредит на {console} или сменете доставчика.",
   "chat.modelUnavailableOpenProviders": "Настройки → AI",
   "chat.modelUnavailableClawaiSignIn": "Влезте отново в ClawBox AI",
+  "chat.modelUnavailableClawaiRefused": "Съобщението не беше изпратено — ClawBox AI вече не приема входа на тази кутия. Влезте отново в ClawBox AI от Настройки, в раздел AI, след което изпратете съобщението отново.",
   "chat.modelUnavailableSwitchTo": "Превключване към {provider}",
   "chat.modelUnavailableSwitchedTo": "Чатът е превключен на {provider} — изпратете съобщението си отново.",
   "chat.modelUnavailableSwitchFailed": "Чатът не можа да бъде превключен на {provider} — опитайте отново или го изберете от Настройки → AI.",

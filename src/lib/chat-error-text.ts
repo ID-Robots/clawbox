@@ -165,6 +165,8 @@ export interface ChatRunFailureContext {
   detail?: string;
   /** The provider's own error code, when the gateway passed it on: `trial_ai_cap_reached`. */
   code?: string;
+  /** Whether the provider is ClawBox AI, from a harness whose ids say it: Hermes runs it as `clawai`, and its `deepseek` is DeepSeek's own API. Null: it named no provider. */
+  clawai?: boolean | null;
   /** Set when the turn ended WELL on a fallback: the provider that answered. */
   servedProvider?: string;
   /** Set when the turn ended WELL on a fallback: the model that answered. */
@@ -639,8 +641,8 @@ export interface ChatFailureWords {
    * refused, reads as `TRIAL_CLAWAI_FAILURE_TEXT`, with no sign-in button.
    */
   trial?: boolean;
-  /** The model and provider of a turn that failed with no `context` (Hermes): named when their plan limit is spent. */
-  failedOn?: Pick<ChatRunFailureContext, "model" | "provider">;
+  /** What a turn that failed with no `context` ran on (Hermes, a stored failure): whose plan limit is spent, or whose sign-in was refused. */
+  failedOn?: Pick<ChatRunFailureContext, "model" | "provider" | "clawai">;
   /** When a failure read back from the transcript happened: "resets 3pm" counts from then. Absent: now. */
   failedAt?: number;
 }
@@ -698,6 +700,7 @@ export function isClawaiProviderId(provider: string | undefined): boolean {
 
 /** Is the turn's provider ClawBox AI, as far as the context can tell? Unknown answers null. */
 function isClawaiTurn(context: ChatRunFailureContext | undefined): boolean | null {
+  if (context?.clawai !== undefined) return context.clawai;
   const id = (context?.provider ?? providerFromRef(context?.model))?.trim();
   if (!id) return null;
   return isClawaiProviderId(id);
@@ -766,7 +769,7 @@ export function clawaiSignInFailure(raw: unknown, context?: ChatRunFailureContex
   if (!evidence || isSessionTakeover(text)) return null;
   const missing = missingCredential(requestedAttempt(text) ?? evidence);
   if (missing) {
-    return isClawaiProviderId(missing.provider ?? context?.provider ?? providerFromRef(context?.model)) ? "missing" : null;
+    return (missing.provider ? isClawaiProviderId(missing.provider) : isClawaiTurn(context)) ? "missing" : null;
   }
   if (allowanceSentence(evidence, undefined) || statesZeroRateLimit(evidence) || isFreePlanNotActivated(evidence)) return null;
   const clawai = isClawaiTurn(context);
@@ -792,7 +795,7 @@ export function clawaiSignInFailure(raw: unknown, context?: ChatRunFailureContex
  */
 const CLAWAI_SIGN_IN_SENTENCE: Record<ClawaiSignInFailure, string> = {
   missing: "That message did not go through — this box has no working ClawBox AI sign-in (it expired, was replaced, or was never saved). Sign in to ClawBox AI again in Settings, under AI, then send it again.",
-  rejected: "That message did not go through — ClawBox AI is not accepting this box's sign-in any more. Sign in to ClawBox AI again in Settings, under AI, then send it again.",
+  rejected: modelAvailabilityEn["chat.modelUnavailableClawaiRefused"],
   subscription: "That message did not go through — ClawBox AI refused this account: its plan does not cover this right now. Sign in to ClawBox AI again in Settings, under AI, or check the plan on your ClawBox account, then send it again.",
 };
 
@@ -914,6 +917,7 @@ export function describeChatFailure(raw: unknown, context?: ChatRunFailureContex
   const evidence = [text, context?.detail ?? "", context?.reason ?? ""].join("\n").trim();
   if (!evidence) return GENERIC;
   if (isSessionTakeover(text)) return TAKEOVER;
+  const turn = context ?? words?.failedOn;
   // The turn's own error only: a fallback attempt's detail must not answer
   // for the requested model's (a missing credential is not cured by a resend).
   if (isSkillsReloadRace(requestedAttempt(text) ?? text)) return SKILLS_RELOAD;
@@ -936,7 +940,7 @@ export function describeChatFailure(raw: unknown, context?: ChatRunFailureContex
   // and name the fallback's provider as "the provider this chat is set to".
   const missing = missingCredential(requestedAttempt(text) ?? evidence);
   if (missing) {
-    if (clawaiSignInFailure(text, context) === "missing") return words?.trial ? TRIAL_CLAWAI_FAILURE_TEXT : CLAWAI_SIGN_IN_SENTENCE.missing;
+    if (clawaiSignInFailure(text, turn) === "missing") return words?.trial ? TRIAL_CLAWAI_FAILURE_TEXT : CLAWAI_SIGN_IN_SENTENCE.missing;
     const provider = missing.provider ?? context?.provider ?? providerFromRef(context?.model);
     // A trial's chat is ClawBox AI's unless the line names another provider.
     if (words?.trial && !provider?.trim()) return TRIAL_CLAWAI_FAILURE_TEXT;
@@ -969,9 +973,11 @@ export function describeChatFailure(raw: unknown, context?: ChatRunFailureContex
   // A ClawBox AI sign-in the proxy refused, or an account its plan does not
   // cover: the remedy is the ClawBox AI sign-in, which the chat offers as a
   // button under this line (`chatFailureNote`).
-  const clawai = clawaiSignInFailure(text, context);
+  const clawai = clawaiSignInFailure(text, turn);
   // On a trial none of them is the visitor's to sign in again, the plan's included.
-  if (clawai) return words?.trial ? TRIAL_CLAWAI_FAILURE_TEXT : inClawBoxApp() ? CLAWAI_SIGN_IN_SENTENCE[clawai].replace(", or check the plan on your ClawBox account,", ",") : CLAWAI_SIGN_IN_SENTENCE[clawai];
+  if (clawai && words?.trial) return TRIAL_CLAWAI_FAILURE_TEXT;
+  if (clawai === "rejected") return sayWith(words)("chat.modelUnavailableClawaiRefused");
+  if (clawai) return inClawBoxApp() ? CLAWAI_SIGN_IN_SENTENCE[clawai].replace(", or check the plan on your ClawBox account,", ",") : CLAWAI_SIGN_IN_SENTENCE[clawai];
   // Before the sanitizer: the raw rate-limit wording would itself pass the leak
   // rules ("API rate limit reached…" carries no path or handle), so without
   // this the customer would get that bare operator line instead of the calm,
@@ -987,7 +993,7 @@ export function describeChatFailure(raw: unknown, context?: ChatRunFailureContex
   // is about.
   if (isCredentialRejected(evidence) || context?.reason === "auth" || context?.reason === "auth_permanent") {
     // On a trial, a refusal that names no other provider is ClawBox AI's.
-    if (words?.trial && isClawaiTurn(context) !== false) return TRIAL_CLAWAI_FAILURE_TEXT;
+    if (words?.trial && isClawaiTurn(turn) !== false) return TRIAL_CLAWAI_FAILURE_TEXT;
     return CREDENTIAL_REJECTED;
   }
   // Before the sanitizer: "Model does not support images" carries no path or
@@ -1027,7 +1033,7 @@ export interface ChatFailureNote {
 export function chatFailureNote(raw: unknown, context?: ChatRunFailureContext, words?: ChatFailureWords): ChatFailureNote {
   const text = describeChatFailure(raw, context, words);
   if (isAccountQuotaFailure(raw, context)) return { text, variant: "notice" };
-  const clawai = clawaiSignInFailure(raw, context);
+  const clawai = clawaiSignInFailure(raw, context ?? words?.failedOn);
   // A trial's missing or refused connection, or its plan, is not the visitor's to sign in again.
   if (clawai && !words?.trial) return { text, actions: { signInClawai: true } };
   return { text };
