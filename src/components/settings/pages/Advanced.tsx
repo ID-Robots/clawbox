@@ -14,16 +14,19 @@ import { PageHeader, Section } from "@/components/kit";
 import type { PageProps } from "../SettingsPage";
 
 /** The engine that runs the assistant, and what it may touch: its tools, the protected files, the screen. */
-export function HarnessPage({ titleId, state: { t } }: PageProps) {
+export function HarnessPage({ titleId, state: { t }, sessionUser }: PageProps) {
+  // Only a confirmed owner: a lookup that failed is not one.
+  const locked = sessionUser?.isOwner !== true;
   return (
     <>
       <PageHeader id={titleId} title={t("set.harness")} about={t("set.harness.about")} />
       <div className="k-host set-stack" data-testid="settings-harness-page">
         <HarnessPicker />
         <Section id="set-may" title={t("set.harness.may")}>
-          <ClawboxMcpPanel />
+          {/* Nothing to press until the box has said whose Settings these are (TASK-4318). */}
+          {sessionUser !== undefined && <ClawboxMcpPanel locked={locked} />}
           {/* Owner-only switch for the protected-path guard (TASK-1661). */}
-          <PathGuardPanel />
+          {sessionUser !== undefined && <PathGuardPanel locked={locked} />}
           {/* Owner-only switch for Hermes' desktop control. Draws nothing unless CLAWBOX_COMPUTER_USE_SETTING=1 (its route is a 404). */}
           <ComputerUsePanel />
         </Section>
@@ -33,12 +36,12 @@ export function HarnessPage({ titleId, state: { t } }: PageProps) {
 }
 
 /** What it does WITHOUT being asked (TASK-609) — the only place on the box that says those jobs exist — and which of its scheduled jobs fail (TASK-2179), where the alert's notice sends the owner. */
-export function JobsPage({ titleId, state: { t }, links }: PageProps) {
+export function JobsPage({ titleId, state: { t }, links, sessionUser }: PageProps) {
   return (
     <>
       <PageHeader id={titleId} title={t("set.jobs")} about={t("set.jobs.about")} />
       <div className="k-host set-stack">
-        <BackgroundJobsPanel />
+        {sessionUser !== undefined && <BackgroundJobsPanel locked={sessionUser?.isOwner !== true} />}
         <JobAlertsPanel show={links.showJobAlerts} onShown={links.jobAlertsShown} />
       </div>
     </>

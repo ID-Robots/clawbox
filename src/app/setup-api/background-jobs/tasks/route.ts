@@ -8,7 +8,7 @@ import {
   getBackgroundTask,
   listBackgroundTasks,
 } from "@/lib/background-tasks";
-import { hasPersonSession } from "@/lib/owner-session";
+import { hasOwnerSession } from "@/lib/owner-session";
 import { requireSession } from "@/lib/route-auth";
 import { isSameOriginRequest } from "@/lib/same-origin";
 
@@ -20,16 +20,16 @@ import { isSameOriginRequest } from "@/lib/same-origin";
  *
  * GET              every kept task, newest first (`?kind=` / `?group=` narrow it)
  * GET ?id=<id>     one task, with its whole log ring
- * POST {id, action: "dismiss"}   hide an ENDED task's card (a person's browser, same origin)
+ * POST {id, action: "dismiss"}   hide an ENDED task's card (the owner's browser, same origin)
  * POST {id, action: "cancel"}    stop a RUNNING task whose work can stop safely
  *                                 (`cancellable`), or drop a QUEUED one (always:
  *                                 nothing of it has started); it ends
  *                                 `cancelled`. 409 `not_running` /
  *                                 `not_cancellable` otherwise.
  *
- * Both writes are a person's: the agent holds the MCP bearer the middleware
- * also admits here, and stopping (or hiding) the owner's install is not its
- * call to make.
+ * Both writes are the owner's (TASK-4318): stopping (or hiding, for everybody)
+ * the box's install is neither another user's call to make nor the agent's,
+ * whose MCP bearer the middleware also admits here.
  *
  * Any signed-in person reads it: every ClawBox user gets the owner's desktop,
  * and the card is that desktop's. The list carries only the last lines of each
@@ -59,7 +59,7 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
-  if (!(await hasPersonSession(req))) {
+  if (!(await hasOwnerSession(req))) {
     return NextResponse.json({ ok: false, code: "owner_only" }, { status: 403 });
   }
   if (!isSameOriginRequest(req)) {

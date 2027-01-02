@@ -32,7 +32,7 @@ import { isSameOriginRequest } from "@/lib/same-origin";
  * POST `{ project, servers }` replaces the project's list.
  *
  * THE OWNER ONLY, both verbs — `hasOwnerSession`, the gate `secrets/import`
- * uses and narrower than `harness/mcp`'s `hasPersonSession`. The middleware
+ * uses and narrower than `harness/mcp`, whose GET is everybody's. The middleware
  * admits the MCP bearer everywhere under /setup-api, and an agent that could
  * tick a server for a project would be granting its own next run a tool the
  * owner never chose. A second ClawBox user is refused for the same reason

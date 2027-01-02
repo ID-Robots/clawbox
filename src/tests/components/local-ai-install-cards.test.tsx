@@ -16,6 +16,12 @@ import { clawkeepTranslations } from "@/lib/clawkeep-translations";
 import EmbeddingModelCard from "@/components/local-ai/EmbeddingModelCard";
 import WhisperSizesCard from "@/components/local-ai/WhisperSizesCard";
 
+// Stopping a task is the owner's (TASK-4318): the person looking here is the owner.
+vi.mock("@/lib/use-session-user", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/use-session-user")>()),
+  useSessionUser: () => ({ username: "clawbox", isOwner: true, multiUser: false, openclawShared: false, orgMode: false }),
+}));
+
 const GB = 1024 * 1024 * 1024;
 
 function json(body: unknown, status = 200) {

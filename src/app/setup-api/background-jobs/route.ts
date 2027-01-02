@@ -9,7 +9,7 @@ import {
   setBackgroundJob,
   type BackgroundJobId,
 } from "@/lib/background-jobs";
-import { hasPersonSession } from "@/lib/owner-session";
+import { hasOwnerSession } from "@/lib/owner-session";
 import { isSameOriginRequest } from "@/lib/same-origin";
 
 /**
@@ -38,7 +38,7 @@ export async function POST(req: Request) {
   if (!isSameOriginRequest(req)) {
     return NextResponse.json({ error: "This can only be done from this ClawBox's own pages.", code: "cross_origin" }, { status: 403 });
   }
-  if (!(await hasPersonSession(req))) {
+  if (!(await hasOwnerSession(req))) {
     return NextResponse.json({ ok: false, code: "owner_only" }, { status: 403 });
   }
   // `null`, `[]` and `"x"` are all valid JSON, and the cast changes nothing at

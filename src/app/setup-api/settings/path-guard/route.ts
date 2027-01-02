@@ -3,7 +3,7 @@ export const dynamic = "force-dynamic";
 import { NextResponse } from "next/server";
 
 import { readFailureKind, set } from "@/lib/config-store";
-import { hasPersonSession } from "@/lib/owner-session";
+import { hasOwnerSession } from "@/lib/owner-session";
 import {
   PATH_GUARD_ENABLED_KEY,
   applyPathGuardSwitch,
@@ -38,8 +38,8 @@ export async function GET() {
 }
 
 export async function POST(req: Request) {
-  if (!(await hasPersonSession(req))) {
-    return refuse(403, "owner_only", "Switching the ClawBox file protection needs a signed-in browser session.");
+  if (!(await hasOwnerSession(req))) {
+    return refuse(403, "owner_only", "Only the box owner can switch the ClawBox file protection, from their own browser.");
   }
   if (!isSameOriginRequest(req)) {
     return refuse(403, "cross_origin", "The ClawBox file protection can only be switched from this ClawBox's own pages.");

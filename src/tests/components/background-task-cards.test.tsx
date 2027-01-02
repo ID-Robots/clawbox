@@ -22,6 +22,12 @@ import {
 import { _resetBoxClockForTests } from "@/lib/box-clock";
 import { PROVIDERS_CHANGED_EVENT } from "@/lib/ui-events";
 
+// Stopping a task is the owner's (TASK-4318): the person looking here is the owner.
+vi.mock("@/lib/use-session-user", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/use-session-user")>()),
+  useSessionUser: () => ({ username: "clawbox", isOwner: true, multiUser: false, openclawShared: false, orgMode: false }),
+}));
+
 function task(over: Partial<BackgroundTaskView> = {}): BackgroundTaskView {
   return {
     id: "t1", kind: "whisper-engine-install", group: "whisper-engine", title: "Installing speech (Whisper)", meta: null,

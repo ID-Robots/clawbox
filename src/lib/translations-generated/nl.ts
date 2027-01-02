@@ -5357,6 +5357,7 @@ const table: Record<string, string> = {
   "set.harness.about": "Het programma achter je assistent en wat het op de box mag aanraken.",
   "set.harness.engine": "Motor",
   "set.harness.may": "Wat de assistent mag doen",
+  "set.harness.ownerOnly": "Alleen de eigenaar van deze ClawBox kan dit wijzigen.",
   "set.health": "Gezondheid",
   "set.health.about": "Hoe het met de box gaat en waarom hij traag kan aanvoelen.",
   "set.health.about1": "Over dit apparaat",

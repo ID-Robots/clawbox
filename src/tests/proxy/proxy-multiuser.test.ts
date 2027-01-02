@@ -148,6 +148,22 @@ describe("proxy — multi-user", () => {
     expect((await proxy(request("/setup-api/tts/speak", alice, { method: "POST" }))).headers.get("x-middleware-next")).toBe("1");
   });
 
+  it("a second user — an Admin too — reads the box's switches but may not change them (TASK-4318), while the owner still may", async () => {
+    writeConfig([
+      { username: "alice", createdAt: "2026-09-27T10:00:00.000Z", sv: ALICE_SV },
+      { username: "bob", createdAt: "2026-09-27T10:00:00.000Z", sv: ALICE_SV, admin: true },
+    ]);
+    const owner = await sign({ u: "clawbox" });
+    for (const p of ["/setup-api/harness/mcp", "/setup-api/settings/path-guard", "/setup-api/background-jobs", "/setup-api/background-jobs/tasks"]) {
+      for (const u of ["alice", "bob"]) {
+        const cookie = await sign({ u, sv: ALICE_SV });
+        await expectOwnerOnlyJson(await proxy(request(p, cookie, { method: "POST" })), `${u} POST ${p}`);
+        expect((await proxy(request(p, cookie))).headers.get("x-middleware-next"), `${u} GET ${p}`).toBe("1");
+      }
+      expect((await proxy(request(p, owner, { method: "POST" }))).headers.get("x-middleware-next"), `owner POST ${p}`).toBe("1");
+    }
+  });
+
   it("a second user reaches the media of their own chat, and nobody else's", async () => {
     const alice = await sign({ u: "alice", sv: ALICE_SV });
     const own = await proxy(request("/api/chat/media/outgoing/agent%3Amain%3Aclawbox-user-alice/1/full", alice));
