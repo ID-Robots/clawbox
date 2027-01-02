@@ -8482,8 +8482,9 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
     if (!(isOpen && visible && status === 'connected')) return
     if (!shouldAutoFocusChatInput(readChatFirstEnvironment(window))) return
     setTimeout(() => {
-      // The role menu may be in use by now, from the keyboard too: the focus stays in it.
-      if (!roleMenuRef.current?.contains(document.activeElement)) inputRef.current?.focus()
+      // The role menu may be in use by now, from the keyboard too, or the delete
+      // question open over the chat: the focus stays in it.
+      if (!phoneOverlayOpenRef.current && !roleMenuRef.current?.contains(document.activeElement)) inputRef.current?.focus()
     }, 100)
   }, [isOpen, visible, status])
 

@@ -335,6 +335,18 @@ describe("chat tabs", () => {
     expect(tabKeys()).toEqual([MAIN]);
   });
 
+  it("a reconnect while the question is open leaves the focus on Keep", async () => {
+    await mountReady();
+    await openNewTab();
+    await sendInActiveTab("plan my week");
+    fireEvent.click(closeButton());
+    const before = sockets.length;
+    act(() => socket().onclose?.());
+    await waitFor(() => expect(sockets.length).toBeGreaterThan(before), { timeout: 5000 });
+    await act(async () => { await new Promise((r) => setTimeout(r, 300)); });
+    expect(within(question()!).getByRole("button", { name: "Keep" })).toHaveFocus();
+  });
+
   it.each([
     ["Keep", () => fireEvent.click(screen.getByRole("button", { name: "Keep" }))],
     ["Escape", () => fireEvent.keyDown(document.activeElement!, { key: "Escape" })],
