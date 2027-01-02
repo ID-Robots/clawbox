@@ -1,0 +1,7 @@
+{
+  "id": "clawbox-risky-commands",
+  "name": "ClawBox risky commands",
+  "description": "Asks the owner before the assistant runs a risky command, and refuses one in anybody else's chat.",
+  "activation": { "onStartup": true },
+  "configSchema": { "type": "object", "additionalProperties": false }
+}

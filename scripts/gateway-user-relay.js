@@ -29,7 +29,8 @@
 //     message subscription, the progress card and its refresh and clear —
 //     a clear only, never a write). The few the chat sends with no
 //     key (the slash-command catalogue, answering an approval or a question
-//     the user was shown) pass as they are; everything else is refused with
+//     the user was shown) pass as they are, and an approval they were not
+//     shown is not theirs to answer, pressed or typed (`/approve`); everything else is refused with
 //     the gateway's own error frame shape, so the chat reports it like any
 //     other refusal.
 //   * A live voice call (`talk.client.create`, `.transcript`, `.close`,
@@ -160,9 +161,12 @@ const CALL_FIELDS = Object.freeze(["sessionKey", "voiceSessionId", "entryId", "r
 const CALL_RUN_PREFIX = "talk-realtime-consult-";
 
 /**
- * Requests the chat sends without a session key. `approval.resolve` and
- * `question.resolve` name an id the user could only have learnt from an event
- * this relay let through (both ids are random); `question.list` answers every
+ * Requests the chat sends without a session key. `approval.resolve` is passed
+ * only for an approval this user was shown (`state.approvals`, TASK-4322): the
+ * gateway lets an admin's socket, and a typed `/approve`, answer any request on
+ * the box, the owner's question before a risky command included.
+ * `question.resolve` names an id the user could only have learnt from an event
+ * this relay let through (the id is random); `question.list` answers every
  * pending question on the box, so its answer is cut to the user's below.
  */
 const KEYLESS_METHODS = new Set(["commands.list", "approval.resolve", "question.resolve", "question.list"]);
@@ -238,6 +242,22 @@ function typedResetCommand(message) {
   return { action, tail };
 }
 
+/** The words the core takes for a decision (DECISION_ALIASES in commands-approve.ts of the pinned core). */
+const APPROVE_DECISION_RE = /^(?:allow|once|allow-?once|always|allow-?always|deny|reject|block)$/i;
+
+/**
+ * The approval a typed `/approve <id> <decision>` answers, in either order and
+ * with or without the slash, as the core reads it; null for any other message.
+ */
+function typedApprovalId(message) {
+  const text = typeof message === "string" ? message.trim() : "";
+  const match = /^\/?approve(?:\s*:|(?=\s))/i.exec(text);
+  if (!match) return null;
+  const [first, ...rest] = text.slice(match[0].length).trim().split(/\s+/);
+  if (APPROVE_DECISION_RE.test(first)) return rest.join(" ");
+  return APPROVE_DECISION_RE.test(rest[0] ?? "") ? first : null;
+}
+
 /**
  * What the chat is told once a bare typed `/new` or `/reset` has reset the
  * session: the frames the core itself answers that command with — the
@@ -288,6 +308,8 @@ function createRelayState(username, options = {}) {
     challenge: null,
     pending: new Map(),
     questions: new Set(),
+    // The approvals this user was shown, by id: the only ones they may answer.
+    approvals: new Set(),
     // sessionKey → when this socket last sent a turn on it (TASK-2516: the
     // files a reply names are a member's only if written during their turn).
     turnStarts: new Map(),
@@ -491,6 +513,10 @@ function filterClientFrame(state, frame) {
   const roleKey = keyParam && typeof params[keyParam] === "string" && isRoleAgent(agentIdOfKey(params[keyParam].trim().toLowerCase()));
   if (roleKey || (params.agentId !== undefined && (typeof params.agentId !== "string" || isRoleAgent(params.agentId)))) {
     return { toClient: refusalFrame(id, "Agent roles are only for the owner of this ClawBox.") };
+  }
+  const approvalId = method === "approval.resolve" ? params.id ?? "" : method === "chat.send" ? typedApprovalId(params.message) : null;
+  if (approvalId !== null && !state.approvals.has(approvalId)) {
+    return { toClient: refusalFrame(id, "That request is not waiting for an answer in your chat.") };
   }
   let forwarded = frame;
   if (state.staffAgent && (keyParam || KEYLESS_METHODS.has(method))) {
@@ -715,6 +741,10 @@ function filterGatewayFrame(state, frame) {
       return { toClient: { ...frame, payload: staffCommands(frame.payload) } };
     }
     if (method === "talk.client.create") noteCall(state, frame);
+    if (method === "sessions.messages.subscribe") {
+      const shown = isRecord(frame.payload) && isRecord(frame.payload.approvalReplay) ? frame.payload.approvalReplay.approvals : null;
+      for (const approval of Array.isArray(shown) ? shown : []) if (isRecord(approval)) state.approvals.add(approval.id);
+    }
     return { toClient: frame };
   }
   // A type test, written as a refusal: harness-contract reads `.event === "<literal>"`
@@ -734,6 +764,7 @@ function filterGatewayFrame(state, frame) {
   const overLimit = overLimitCallRun(state, frame);
   if (overLimit) return { overLimit };
   if (frame.event === "question.requested" && typeof payload.id === "string") state.questions.add(payload.id);
+  if (frame.event === "session.approval" && isRecord(payload.approval)) state.approvals.add(payload.approval.id);
   return { toClient: frame };
 }
 
