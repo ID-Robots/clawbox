@@ -67,6 +67,23 @@ describe("ContactTools", () => {
     expect(screen.queryByTestId("contact-tools-failed")).toBeNull();
   });
 
+  it("leaves the switches off after a saved change until the list is read again", async () => {
+    const list = (tools: string) => json({ contacts: [{ channel: "telegram", id: "1003", tools }] });
+    let answer: (res: Response) => void = () => {};
+    const answers: Array<Response | Promise<Response>> = [list("off"), new Promise<Response>((done) => { answer = done; }), list("on")];
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => (init?.method === "POST" ? json({}) : answers.shift() ?? json({}, 500))));
+    render(<ContactTools t={t} channel="telegram" people="1003" />);
+    fireEvent.click(await screen.findByRole("switch"));
+    await waitFor(() => expect(answers).toHaveLength(1));
+    expect(screen.getByRole("switch")).toBeDisabled();
+    answer(json({}, 500));
+    expect(await screen.findByTestId("contact-tools-failed")).toHaveTextContent(translations.en["set.contactTools.unread"]);
+    expect(screen.getByRole("switch")).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: translations.en["set.tryAgain"] }));
+    await waitFor(() => expect(screen.getByRole("switch")).toBeEnabled());
+    expect(screen.getByRole("switch")).toHaveAttribute("aria-checked", "true");
+  });
+
   it("names a person by what the page knows when the box has only an id", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => json({ contacts: [{ channel: "discord", id: "44", tools: "off" }] })));
     render(<ContactTools t={t} channel="discord" people="1" names={{ "44": "Example Person" }} />);

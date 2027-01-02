@@ -19,6 +19,8 @@ export default function ContactTools({ t, channel, people, names = {} }: { t: Tr
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [failed, setFailed] = useState<"unread" | "unsaved" | null>(null);
   const [saving, setSaving] = useState("");
+  /** A change was saved and the list after it is not read yet: the switches show the one before. */
+  const [stale, setStale] = useState(false);
   const [attempt, setAttempt] = useState(0);
   /** Goes up when a change is sent and when it is answered: a list asked for before that may be older than the change. */
   const changes = useRef(0);
@@ -33,7 +35,7 @@ export default function ContactTools({ t, channel, people, names = {} }: { t: Tr
       const body = res?.ok ? await res.json().catch(() => null) as { contacts?: Contact[] } | null : null;
       if (!current) return;
       if (changes.current !== before) { setAttempt((n) => n + 1); return; }
-      if (Array.isArray(body?.contacts)) { setContacts(body.contacts); setFailed((was) => (was === "unsaved" ? was : null)); } else setFailed("unread");
+      if (Array.isArray(body?.contacts)) { setContacts(body.contacts); setStale(false); setFailed((was) => (was === "unsaved" ? was : null)); } else setFailed("unread");
     })();
     return () => { current = false; };
   }, [people, attempt]);
@@ -45,7 +47,7 @@ export default function ContactTools({ t, channel, people, names = {} }: { t: Tr
     const res = await fetch(ROUTE, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ channel, id, allowed }) }).catch(() => null);
     const body = res?.ok ? await res.json().catch(() => null) as { contacts?: Contact[] } | null : null;
     changes.current += 1;
-    if (Array.isArray(body?.contacts)) setContacts(body.contacts); else if (res?.ok) setAttempt((n) => n + 1); else setFailed("unsaved");
+    if (Array.isArray(body?.contacts)) setContacts(body.contacts); else if (res?.ok) { setStale(true); setAttempt((n) => n + 1); } else setFailed("unsaved");
     setSaving("");
   };
 
@@ -58,7 +60,7 @@ export default function ContactTools({ t, channel, people, names = {} }: { t: Tr
         const name = known || (channel === "whatsapp" ? `+${one.id}` : one.id);
         return (
           <Row key={one.id} icon="person" label={name} help={one.tools === "owner" ? t("set.contactTools.owner") : one.tools === "custom" ? t("set.contactTools.custom") : known ? one.id : undefined}>
-            {(one.tools === "on" || one.tools === "off") && <Switch on={one.tools === "on"} label={t("set.contactTools.switch", { name })} busy={saving === one.id} disabled={saving !== ""} onChange={(on) => void allow(one, on)} />}
+            {(one.tools === "on" || one.tools === "off") && <Switch on={one.tools === "on"} label={t("set.contactTools.switch", { name })} busy={saving === one.id} disabled={saving !== "" || stale} onChange={(on) => void allow(one, on)} />}
           </Row>
         );
       })}
