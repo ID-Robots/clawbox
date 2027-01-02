@@ -970,6 +970,21 @@ describe("the sign of the wake phrase", () => {
     await waitFor(() => expect(isCallLineTaken()).toBe(false));
   });
 
+  it("while a recording has the microphone, neither the crab's reminder nor the sign is there", async () => {
+    vi.spyOn(Math, "random").mockReturnValue(0.99);
+    render(<I18nProvider><WakeWord /><CallSettings /><Mascot /></I18nProvider>);
+    act(() => switchWakeWord(true));
+    await listening();
+    const bubble = () => document.querySelector("[data-speech]")?.textContent ?? "";
+    await waitFor(() => expect(bubble()).toBe("Listening for “Hey Mycroft”"), { timeout: 4_000 });
+    fireEvent.click(await screen.findByTestId("wake-word-record"));
+    await waitFor(() => expect(wakeMics).toHaveLength(2));
+    expect(bubble()).toBe("");
+    expect(screen.queryByTestId("wake-word-sign")).toBeNull();
+    fireEvent.click(await screen.findByText("Stop"));
+    await waitFor(() => expect(isCallLineTaken()).toBe(false));
+  });
+
   it("offers no second try where the page is not secure", async () => {
     Object.defineProperty(window, "isSecureContext", { value: false, configurable: true });
     Object.defineProperty(navigator, "mediaDevices", { value: undefined, configurable: true });
