@@ -110,6 +110,13 @@ function loadSessionKeys(): Record<string, string> {
   return out;
 }
 
+/** On the disk before it takes the old one's place: a power cut leaves the one or the other, never half of it. */
+function saveSessionKeys(all: Record<string, string>): void {
+  const tmp = untraced(`${SESSION_KEYS_PATH}.tmp`);
+  fs.writeFileSync(tmp, JSON.stringify(all), { mode: 0o600, flush: true });
+  fs.renameSync(tmp, SESSION_KEYS_PATH);
+}
+
 function readSessionKeys(): Record<string, string> {
   try {
     return loadSessionKeys();
@@ -130,9 +137,7 @@ export function noteHermesSession(sessionId: string | undefined, transcriptKey: 
     if (all[sessionId] === transcriptKey) return;
     all[sessionId] = transcriptKey;
     fs.mkdirSync(DATA_DIR, { recursive: true });
-    const tmp = untraced(`${SESSION_KEYS_PATH}.tmp`);
-    fs.writeFileSync(tmp, JSON.stringify(all), { mode: 0o600 });
-    fs.renameSync(tmp, SESSION_KEYS_PATH);
+    saveSessionKeys(all);
   } catch (err) {
     console.warn("[chat-scope] could not record a Hermes session:", err instanceof Error ? err.message : err);
   }
@@ -169,9 +174,7 @@ export function forgetHermesSessionsOf(username: string): void {
       }
     }
     if (!changed) return;
-    const tmp = untraced(`${SESSION_KEYS_PATH}.tmp`);
-    fs.writeFileSync(tmp, JSON.stringify(all), { mode: 0o600 });
-    fs.renameSync(tmp, SESSION_KEYS_PATH);
+    saveSessionKeys(all);
   } catch {
     /* nothing to forget */
   }

@@ -27,10 +27,11 @@ vi.mock("@/lib/chat-scope-server", () => ({ chatPrincipalOf: async () => asks.wh
 vi.mock("@/lib/org-mode-server", () => ({ readOrgModeStrict: async () => asks.organisation }));
 vi.mock("@/lib/hermes-plugin-reload", () => ({ reloadHermesPlugins: reloadMock }));
 // The dashboard's socket: what was asked of it, and the sessions it has open.
-const dashboard = vi.hoisted(() => ({ calls: [] as Array<{ method: string; params: unknown }>, open: [] as unknown[] }));
+const dashboard = vi.hoisted(() => ({ calls: [] as Array<{ method: string; params: unknown }>, open: [] as unknown[], down: false }));
 vi.mock("@/lib/hermes-dashboard-rpc", () => ({
   dashboardRpc: async (method: string, params: unknown) => {
     dashboard.calls.push({ method, params });
+    if (dashboard.down) throw new Error("no answer in time");
     return method === "session.active_list" ? { sessions: dashboard.open } : { status: "reloaded" };
   },
 }));
@@ -267,11 +268,22 @@ describe("the profile of a person who is not the owner of a home box (TASK-4301)
     switched(true);
     await ensurePersonHermesProfile("maria", root);
     expect(reloads()).toHaveLength(4);
+    // One the dashboard did not answer is asked for again at the next turn, and then no more.
+    dashboard.down = true;
+    switched(false);
+    await ensurePersonHermesProfile("maria", root);
+    dashboard.down = false;
+    await ensurePersonHermesProfile("maria", root);
+    await ensurePersonHermesProfile("maria", root);
+    expect(reloads()).toHaveLength(5);
+    switched(true);
+    await ensurePersonHermesProfile("maria", root);
+    expect(reloads()).toHaveLength(6);
     // With no chat of theirs open there is nothing to reload: the next one starts with the new tools.
     dashboard.open = [{ id: "live-owner", session_key: "20270101_100000_aaaaaa" }];
     switched(false);
     expect(await ensurePersonHermesProfile("maria", root)).not.toBeNull();
-    expect(reloads()).toHaveLength(4);
+    expect(reloads()).toHaveLength(6);
   });
 
   it("is not had while the installed guard is missing, off, or one from before it knew such a profile", async () => {

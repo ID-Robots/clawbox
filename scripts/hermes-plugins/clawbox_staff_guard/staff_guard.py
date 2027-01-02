@@ -536,6 +536,10 @@ def _judge_person(person: str, tool_name: str, args: Any, hermes_home: Any, user
     modified: dict = {}
     named = 0
     try:
+        # A file under a name Hermes does not read today is not checked below. `target` is how search_files searches.
+        for key in PATH_KEYS if own is None else ():
+            if args.get(key) and key not in keys and (name, key) != ("search_files", "target"):
+                raise ValueError(f"a file named as `{key}` (name it as `{keys[0]}`)")
         for key in keys:
             raw = args.get(key)
             if raw is None or raw == "" or raw == []:

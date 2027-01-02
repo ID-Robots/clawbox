@@ -57,6 +57,7 @@ import yaml from "js-yaml";
 import path from "@/lib/runtime-path";
 import { hermesHome } from "@/lib/hermes-env";
 import { PERSON_HERMES_TOOLS, personProfileId, STAFF_HERMES_TOOLS, staffAgentId } from "@/lib/org-staff-policy";
+import { processStore } from "@/lib/process-store";
 import { createSerialLock } from "@/lib/serial-lock";
 
 export interface StaffHermesProfile {
@@ -421,6 +422,9 @@ async function guardKnowsPersons(root: string, owner: unknown): Promise<boolean>
   return isRecord(record) && typeof record.checkout === "string";
 }
 
+/** People whose open chats still have the tools from before the owner changed them. */
+const reloadsOwed = processStore("hermes-profile.reloads-owed", () => new Set<string>());
+
 async function preparePersonHermesProfile(username: string, root: string): Promise<StaffHermesProfile | null> {
   const paths = personHermesProfilePaths(username, root);
   if (!paths) return null;
@@ -447,7 +451,8 @@ async function preparePersonHermesProfile(username: string, root: string): Promi
       `# Written by ClawBox for a person who is not the owner (src/lib/hermes-staff-profile.ts).\n# The owner's config with their own tools and memory laid over it; rewritten from it.\n${yaml.dump(config, { noRefs: true, lineWidth: -1 })}`,
     );
     await shareWithProfile(paths.home, root);
-    if (!made && JSON.stringify(mcpBefore) !== JSON.stringify(config.mcp_servers ?? null)) {
+    if (!made && JSON.stringify(mcpBefore) !== JSON.stringify(config.mcp_servers ?? null)) reloadsOwed.add(username);
+    if (reloadsOwed.has(username)) {
       // As for a member of staff below: the owner switched ClawBox's tools, and
       // a chat of theirs that is open would keep the ones it has. Waited for,
       // so the turn this is for has them already.
@@ -456,7 +461,8 @@ async function preparePersonHermesProfile(username: string, root: string): Promi
       const reloaded = await reloadMcpServersOfProfile(async (id) => (await storedIn(paths.home, id)) === true
         // Opened by a command alone it is in no store yet; one from before this profile is in the owner's.
         || (hermesSessionIsOf(username, id) && (await storedIn(root, id)) === false)).catch(() => false);
-      if (!reloaded) console.error(`[user-chats] Hermes did not reload ${username}'s MCP servers after the owner's changed; an open chat keeps its old tools until the dashboard reloads`);
+      if (reloaded) reloadsOwed.delete(username);
+      else console.error(`[user-chats] Hermes did not reload ${username}'s MCP servers after the owner's changed; their next turn asks again`);
     }
     return { ...paths, toolsets: pluginNames((config.platform_toolsets as Json).cli) };
   } catch (err) {

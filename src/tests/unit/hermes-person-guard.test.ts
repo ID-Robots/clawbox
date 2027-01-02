@@ -136,6 +136,15 @@ afterEach(() => {
     expect(actions(kept.map((tool) => ({ tool })))).toEqual(kept.map(() => "run"));
   });
 
+  it("has no file under a name that is not looked at", () => {
+    const shared = path.join(home, "Documents", "list.txt");
+    expect(actions([
+      { tool: "read_file", args: { path: shared, file_path: "/etc/hostname" } },
+      { tool: "vision_analyze", args: { image: "/etc/hostname", question: "what is it?" } },
+      { tool: "search_files", args: { path: path.join(home, "Documents"), pattern: "x", target: "files" } },
+    ])).toEqual(["block", "block", "run"]);
+  });
+
   it("is kept out of every store that holds another person's chats, whichever file tool asks and however the path is written", () => {
     const stores = [
       put(path.join(hermes, "state.db.copy")), path.join(hermes, "state.db"), put(path.join(hermes, "sessions", "a.json")), put(path.join(hermes, "memories", "MEMORY.md")),

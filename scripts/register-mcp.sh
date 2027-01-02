@@ -410,6 +410,7 @@ elif ! cat "${STAFF_GUARD_SOURCES[@]}" >/dev/null 2>&1; then
 elif mkdir -p "$STAFF_GUARD_DST" 2>/dev/null && install_staff_guard 2>/dev/null \
   && python3 -c '
 import json, os, sys, time
+from datetime import datetime
 file, attachments, owners, checkout = sys.argv[1:]
 try:
     since = json.load(open(file, encoding="utf-8")).get("apartSince")
@@ -417,6 +418,16 @@ except (OSError, ValueError, AttributeError):
     since = None
 if isinstance(since, bool) or not isinstance(since, (int, float)):
     since = int(time.time())
+    # A box with no clock battery may be behind here: no automation there already is newer than this.
+    try:
+        jobs = json.load(open(os.path.join(os.path.dirname(file), "../../cron/jobs.json"), encoding="utf-8"))["jobs"]
+    except (OSError, ValueError, KeyError, TypeError):
+        jobs = []
+    for job in jobs if isinstance(jobs, list) else []:
+        try:
+            since = max(since, int(datetime.fromisoformat(job["created_at"].replace("Z", "+00:00")).timestamp()) + 1)
+        except (ValueError, KeyError, TypeError, AttributeError):
+            pass
 with open(file + ".new", "w", encoding="utf-8") as out:
     json.dump({"attachments": attachments, "mediaOwners": owners, "checkout": checkout, "apartSince": since}, out)
 os.replace(file + ".new", file)

@@ -151,6 +151,16 @@ d("register-mcp.sh — the staff guard", () => {
     expect(JSON.parse(fs.readFileSync(record, "utf-8"))).toEqual({ ...first, apartSince: 1_790_000_000 });
   });
 
+  it("counts no automation that is there already as made since, when the clock is behind", () => {
+    fs.writeFileSync(configPath, "plugins:\n  enabled:\n    - clawai\n");
+    const cron = path.join(pluginsDir, "..", "cron");
+    fs.mkdirSync(cron, { recursive: true });
+    fs.writeFileSync(path.join(cron, "jobs.json"), JSON.stringify({ jobs: [{ id: "a", created_at: "2099-01-01T00:00:00.500000+00:00" }, { id: "b" }, { id: "c", created_at: "soon" }] }));
+    run();
+    const { apartSince } = JSON.parse(fs.readFileSync(path.join(pluginsDir, STAFF, "clawbox-paths.json"), "utf-8"));
+    expect(apartSince).toBe(Date.parse("2099-01-01T00:00:01Z") / 1000);
+  });
+
   it("leaves an identical file alone, and records when it replaced a changed one", () => {
     run();
     const code = path.join(pluginsDir, STAFF, "staff_guard.py");
