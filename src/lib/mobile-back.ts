@@ -31,7 +31,8 @@ type Entry = { id: number; run: () => void; owner?: string; suspended: boolean }
 export const CHAT_MOBILE_BACK = "chat";
 
 /**
- * True inside a phone window kept mounted off screen (page.tsx, TASK-3385):
+ * True inside a window kept mounted off screen (page.tsx): a phone's that is
+ * not the one on screen (TASK-3385), a desktop's that is minimized (TASK-4061):
  * its screens claim no Back until it is the window on screen again. Their
  * levels keep their place in the stack meanwhile and are only skipped, so on
  * return the deepest screen is still on top — re-registering them would order
@@ -39,6 +40,9 @@ export const CHAT_MOBILE_BACK = "chat";
  * parent's (the folder).
  */
 export const MobileBackSuspended = createContext(false);
+
+/** The same, for what an app reads on a clock: nobody sees it, so it waits until the window is back. */
+export const useOffScreen = (): boolean => useContext(MobileBackSuspended);
 
 let nextId = 1;
 let stack: Entry[] = [];

@@ -35,7 +35,8 @@ export function Viewer({ relPath, entry, narrow, screenshotReady, onClose, onSav
   const [refused, setRefused] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
-  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  /** Asked over the text: throw it away, or the file is no longer the one that was opened. */
+  const [question, setQuestion] = useState<"discard" | "changed" | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const questionRef = useRef<HTMLDivElement>(null);
   const [tries, setTries] = useState(0);
@@ -48,9 +49,27 @@ export function Viewer({ relPath, entry, narrow, screenshotReady, onClose, onSav
   const contentRef = useRef(content);
   useEffect(() => { contentRef.current = content; }, [content]);
 
+  /** The version the text on screen was read or saved as; `null` when the box did not say: a save then asks. */
+  const versionRef = useRef<string | null>(null);
+  /** What was typed each time a new version was loaded over it, the last one last. */
+  const [kept, setKept] = useState<string[]>([]);
+  const [reloading, setReloading] = useState(false);
+  /** Counts the questions left: a new version that arrives after its question was closed is not shown. */
+  const askedRef = useRef(0);
+
   const url = filesUrl(relPath);
   const dirty = kind === "text" && content !== original;
-  useUnsavedGuard(rootRef, () => (dirty ? "text" : null));
+  const unsaved = dirty || kept.length > 0;
+  /** What Discard does: closes the file, or the window somebody is closing over it. */
+  const discardRef = useRef(onClose);
+  const askDiscard = useCallback((discard: () => void) => {
+    // A new version still on its way is not put under this question.
+    askedRef.current++;
+    setReloading(false);
+    discardRef.current = discard;
+    setQuestion("discard");
+  }, []);
+  useUnsavedGuard(rootRef, () => (unsaved ? "text" : null), askDiscard);
 
   // Fetch text content; a binary sniff downgrades to the non-editable view.
   useEffect(() => {
@@ -61,10 +80,11 @@ export function Viewer({ relPath, entry, narrow, screenshotReady, onClose, onSav
     fetch(url)
       .then((res) => {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return res.text();
+        return Promise.all([res.text(), res.headers.get("X-File-Version")]);
       })
-      .then((text) => {
+      .then(([text, version]) => {
         if (cancelled) return;
+        versionRef.current = version;
         if (looksBinary(text)) {
           setKind("binary");
         } else {
@@ -94,8 +114,8 @@ export function Viewer({ relPath, entry, narrow, screenshotReady, onClose, onSav
     return () => { leave(); window.removeEventListener(SESSION_SWITCH_EVENT, leave); };
   }, []);
 
-  /** Answers whether the box took it. */
-  const put = useCallback(async (content: string): Promise<boolean> => {
+  /** Answers whether the box took it. `anyway`: also over a version this window has not seen. */
+  const put = useCallback(async (content: string, anyway: boolean): Promise<boolean> => {
     setSaving(true);
     setRefused(null);
     const slash = relPath.lastIndexOf("/");
@@ -103,17 +123,24 @@ export function Viewer({ relPath, entry, narrow, screenshotReady, onClose, onSav
     const fname = slash === -1 ? relPath : relPath.slice(slash + 1);
     try {
       const res = await fetch(
-        `/setup-api/files?dir=${encodeURIComponent(dir)}&name=${encodeURIComponent(fname)}`,
+        `/setup-api/files?dir=${encodeURIComponent(dir)}&name=${encodeURIComponent(fname)}&version=${encodeURIComponent(anyway ? "*" : versionRef.current ?? "")}`,
         { method: "PUT", headers: { "Content-Type": "text/plain; charset=utf-8" }, body: content },
       );
+      const data = await res.json().catch(() => ({})) as { error?: unknown; code?: unknown; version?: unknown };
+      if (data.code === "changed") {
+        // The answer decides what is sent next, not a second press that waited.
+        nextRef.current = null;
+        setQuestion("changed");
+        return false;
+      }
       if (!res.ok) {
-        const data = await res.json().catch(() => ({})) as { error?: unknown; code?: unknown };
         setRefused(refusalWords(t, data) ?? (typeof data.error === "string" ? data.error : t("files.saveError")));
         return false;
       }
+      versionRef.current = typeof data.version === "string" ? data.version : null;
       setOriginal(content);
       // Asked while it was being saved: there is nothing left to lose, unless more was typed since.
-      if (contentRef.current === content) setConfirmDiscard(false);
+      if (contentRef.current === content) setQuestion(null);
       setSaved(true);
       setTimeout(() => setSaved(false), 2000);
       onSaved();
@@ -125,7 +152,7 @@ export function Viewer({ relPath, entry, narrow, screenshotReady, onClose, onSav
       setSaving(false);
     }
   }, [relPath, onSaved, t]);
-  const save = useCallback(async () => {
+  const save = useCallback(async (anyway = false) => {
     if (savingRef.current) { nextRef.current = contentRef.current; return; }
     savingRef.current = true;
     let sent: string;
@@ -134,42 +161,73 @@ export function Viewer({ relPath, entry, narrow, screenshotReady, onClose, onSav
     do {
       sent = next;
       nextRef.current = null;
-      took = await put(sent);
+      took = await put(sent, anyway);
+      // Said of that one save: what waited its turn goes by the version just saved.
+      anyway = false;
       next = nextRef.current;
     } while (!leftRef.current && next !== null && (next !== sent || !took));
     savingRef.current = false;
   }, [put]);
 
   const attemptClose = useCallback(() => {
-    if (dirty) setConfirmDiscard(true);
+    if (unsaved) askDiscard(onClose);
     else onClose();
-  }, [dirty, onClose]);
+  }, [unsaved, onClose, askDiscard]);
   // The question gives the keyboard back to the text it was asked over.
   const stay = useCallback(() => {
-    setConfirmDiscard(false);
+    askedRef.current++;
+    setReloading(false);
+    setQuestion(null);
     rootRef.current?.querySelector("textarea")?.focus();
   }, []);
+
+  /** The new version in place of what was typed, which is kept to be brought back. Without it nothing on screen changes. */
+  const loadNew = async () => {
+    const asked = askedRef.current;
+    const gone = () => leftRef.current || askedRef.current !== asked;
+    setReloading(true);
+    try {
+      const res = await fetch(url, { cache: "no-store" });
+      if (!res.ok) {
+        const why = refusalWords(t, await res.json().catch(() => ({})));
+        if (!gone()) setRefused(why ?? t("files.loadError"));
+      } else {
+        const text = await res.text();
+        if (gone()) return;
+        if (looksBinary(text)) setRefused(t("files.binaryFile"));
+        else {
+          versionRef.current = res.headers.get("X-File-Version");
+          setKept((was) => [...was, contentRef.current]);
+          setContent(text);
+          setOriginal(text);
+        }
+      }
+    } catch {
+      if (!gone()) setRefused(t("files.loadError"));
+    }
+    if (!gone()) stay();
+  };
 
   // Phone Back closes the file the same way the X does; with the discard
   // prompt up, it dismisses the prompt first.
   const phoneLayout = usePhoneLayout();
   useMobileBack(phoneLayout, () => {
-    if (confirmDiscard) stay();
+    if (question) stay();
     else attemptClose();
   });
 
   const handleKeyDown = (e: KeyboardEvent) => {
-    // While the discard confirmation is up, keep keys scoped to it — Escape
-    // dismisses it, Tab goes round its two buttons, and nothing else leaks
+    // While a question is up, keep keys scoped to it — Escape
+    // dismisses it, Tab goes round its buttons, and nothing else leaks
     // through to the editor underneath.
-    if (confirmDiscard) {
+    if (question) {
       if (e.key === "Escape") {
         e.preventDefault();
         stay();
       } else if (e.key === "Tab") {
         e.preventDefault();
-        const both = [...(questionRef.current?.querySelectorAll<HTMLButtonElement>("button") ?? [])];
-        both[(both.indexOf(document.activeElement as HTMLButtonElement) + 1) % both.length]?.focus();
+        const all = [...(questionRef.current?.querySelectorAll<HTMLButtonElement>("button") ?? [])];
+        all[(all.indexOf(document.activeElement as HTMLButtonElement) + 1) % all.length]?.focus();
       }
       return;
     }
@@ -204,6 +262,12 @@ export function Viewer({ relPath, entry, narrow, screenshotReady, onClose, onSav
         <Button kind="quiet" only icon="close" title={t("files.close")} aria-label={t("files.close")} onClick={attemptClose} />
       </div>
       {refused && <div className="fl-foot" data-tone="bad" role="alert"><Icon name="error" /><span>{refused}</span><Button kind="quiet" small only icon="close" aria-label={t("files.dismiss")} onClick={() => setRefused(null)} /></div>}
+      {kept.length > 0 && (
+        <div className="fl-foot" role="status">
+          <Icon name="info" /><span>{t("files.newVersionShown")}</span>
+          <Button small onClick={() => { setContent(kept[kept.length - 1]); setKept([...(dirty ? [content] : []), ...kept.slice(0, -1)]); }}>{t("files.bringBackMine")}</Button>
+        </div>
+      )}
 
       <div className="fl-body">
         {loading ? <div className="fl-pad"><Loading label={t("files.loading")} rows={5} /></div>
@@ -227,14 +291,19 @@ export function Viewer({ relPath, entry, narrow, screenshotReady, onClose, onSav
       </div>
 
       {/* Asked inside the window it is about, not over the whole desktop. */}
-      {confirmDiscard && (
+      {question && (
         <div className="fl-ask">
-          <div className="k-dialog" ref={questionRef} role="alertdialog" aria-modal="true" aria-labelledby="files-discard-title">
-            <h3 id="files-discard-title" className="k-say">{t("files.unsavedChanges")}</h3>
-            <p>{t("files.unsavedAbout", { name: entry.name })}</p>
+          <div className="k-dialog" ref={questionRef} role="alertdialog" aria-modal="true" aria-labelledby="files-question-title">
+            <h3 id="files-question-title" className="k-say">{t(question === "changed" ? "files.changedTitle" : "files.unsavedChanges")}</h3>
+            <p>{t(question === "changed" ? "files.changedAbout" : "files.unsavedAbout", { name: entry.name })}</p>
             <div className="k-dialog-foot">
               <Button autoFocus onClick={stay}>{t("cancel")}</Button>
-              <Button kind="danger" onClick={onClose}>{t("files.discard")}</Button>
+              {question === "changed" ? (
+                <>
+                  <Button kind="danger" disabled={reloading} onClick={() => { stay(); void save(true); }}>{t("files.saveMineAnyway")}</Button>
+                  <Button kind="main" busy={reloading} onClick={() => void loadNew()}>{t("files.loadNewVersion")}</Button>
+                </>
+              ) : <Button kind="danger" onClick={() => discardRef.current()}>{t("files.discard")}</Button>}
             </div>
           </div>
         </div>

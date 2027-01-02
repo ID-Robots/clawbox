@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { useOffScreen } from "@/lib/mobile-back";
 import { settingsJobFetch } from "@/lib/settings-job-client";
 import type { ChannelReads } from "./channels-type";
 import { asksForChannel } from "../map";
@@ -305,7 +306,8 @@ export function useWhatsapp({ t, reads, later, page, channels }: SettingsContext
      `!isMobile` the guard inverted on a phone — the interval never stopped and
      the DELETE never fired, so browsing away from WhatsApp left the server
      renewing lastPollAt forever and the reaper could never collect the bridge. */
-  const whatsappVisible = page === "whatsapp";
+  const offScreen = useOffScreen();
+  const whatsappVisible = page === "whatsapp" && !offScreen;
 
   useEffect(() => {
     if (!waPairActive) return;

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useOffScreen } from "@/lib/mobile-back";
 import type { SettingsContext } from "./context";
 
 interface SwapStats { used: number; total: number; percent: number }
@@ -59,8 +60,9 @@ export function useBoxFigures({ reads, page, list }: SettingsContext) {
   // second ordering simply has no memory view to switch to.
   const processRows = (processOrder === "mem" ? stats?.processesByMemory : stats?.processes) ?? stats?.processes ?? [];
   const figures = page === "system";
+  const offScreen = useOffScreen();
   useEffect(() => {
-    if (!reads || list || (!figures && page !== "about" && page !== "home")) return;
+    if (!reads || offScreen || list || (!figures && page !== "about" && page !== "home")) return;
     // Ask only for what is on screen. About draws neither block, and on System
     // each one is behind its own button — so a collapsed panel costs no `ps`
     // and no /proc/stat diff on the box, not merely a hidden <div> here.
@@ -89,7 +91,7 @@ export function useBoxFigures({ reads, page, list }: SettingsContext) {
     // Home shows three of the figures and is often left open: it looks less often.
     const iv = page === "about" ? undefined : setInterval(poll, figures ? 3000 : 15_000);
     return () => { answered = Infinity; clearInterval(iv); };
-  }, [reads, page, list, figures, processesOpen, perCoreOpen]);
+  }, [reads, offScreen, page, list, figures, processesOpen, perCoreOpen]);
 
   return {
     stats,

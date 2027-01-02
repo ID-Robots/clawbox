@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { useOffScreen } from "@/lib/mobile-back";
 import { useT } from "@/lib/i18n";
 import { Button, Fold, Note, Pad, Row, Status, type Tone } from "../kit";
 import { useTokensByRun } from "../PrimeRadiantUsage";
@@ -48,11 +49,12 @@ export default function Nightly({ revision, onChanged }: { revision: number; onC
   useEffect(() => { void load(); }, [load, revision]);
 
   // While a pass runs, look again every few seconds; nothing is polled otherwise.
+  const offScreen = useOffScreen();
   useEffect(() => {
-    if (!state?.running) return;
+    if (!state?.running || offScreen) return;
     const timer = setInterval(() => { void load(); }, 5000);
     return () => clearInterval(timer);
-  }, [state?.running, load]);
+  }, [state?.running, offScreen, load]);
 
   const runNow = async () => {
     setBusy("run");

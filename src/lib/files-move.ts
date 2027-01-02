@@ -63,7 +63,7 @@ function refuse(status: number, code: string, error: string, extra: Omit<MoveRef
 }
 
 /** A name is taken by anything at all, a dangling link included — `rename(2)` would replace it. */
-function exists(abs: string): boolean {
+export function nameTaken(abs: string): boolean {
   try {
     fs.lstatSync(/* turbopackIgnore: true */ abs);
     return true;
@@ -83,7 +83,7 @@ export function nextFreeName(dir: string, name: string): string | null {
   const ext = dot > 0 ? name.slice(dot) : "";
   for (let n = 2; n < 10_000; n += 1) {
     const candidate = `${stem} (${n})${ext}`;
-    if (!exists(path.join(dir, candidate))) return candidate;
+    if (!nameTaken(path.join(dir, candidate))) return candidate;
   }
   return null;
 }
@@ -173,7 +173,7 @@ export function moveEntries({ root, sources, destAbs, conflict, isRoot, relOfTar
     if (isProtectedContainer(target)) {
       return refuse(400, "protected_container", "This folder holds the box's own state and cannot be moved or deleted here", { path: rel });
     }
-    if (claimed.has(name) || exists(target)) conflicts.push({ path: rel, name });
+    if (claimed.has(name) || nameTaken(target)) conflicts.push({ path: rel, name });
     claimed.add(name);
     plan.push({ rel, abs, name });
   }
@@ -188,7 +188,7 @@ export function moveEntries({ root, sources, destAbs, conflict, isRoot, relOfTar
   const failed: MoveOutcome["failed"] = [];
   for (const item of plan) {
     let target = path.join(destAbs, item.name);
-    if (exists(target)) {
+    if (nameTaken(target)) {
       if (conflict === "skip") {
         skipped.push({ path: item.rel, reason: "exists" });
         continue;

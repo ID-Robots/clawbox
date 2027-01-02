@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type FocusEvent, type KeyboardEvent, type ReactNode, type RefObject, type TouchEvent } from "react";
 import type { ReleaseMedia } from "@/lib/release-highlights";
 import { whatsNewEn } from "@/lib/edition-translations/en-whats-new";
+import { useOffScreen } from "@/lib/mobile-back";
 import { useClipSound, type ClipSound } from "@/lib/use-clip-sound";
 import { CLIP_TIMEOUT_MS, ClipPauseButton, ClipSoundButton, ClipVideo, REDUCED_MOTION, useMediaQuery } from "@/components/WhatsNewClip";
 import WhatsNewLightbox, { type LightboxSlide } from "@/components/WhatsNewLightbox";
@@ -865,7 +866,7 @@ function FoldedBody({ text, lang, width, open, onOpen, tr }: { text: string; lan
   );
 }
 
-function Stage({ item, view, feature, active, behind, next, video, sound, paused, onPaused, loop, tr, reduced, onFailed, onRefused, onShown, onStarted, onEnded }: {
+function Stage({ item, view, feature, active, behind, next, video, sound, paused, offScreen, onPaused, loop, tr, reduced, onFailed, onRefused, onShown, onStarted, onEnded }: {
   item: ShowcaseItem;
   view: StageView;
   feature: Feature;
@@ -878,6 +879,8 @@ function Stage({ item, view, feature, active, behind, next, video, sound, paused
   sound: ClipSound;
   /** The owner paused the clips: they wait, on every feature, until play is pressed. */
   paused: boolean;
+  /** Its window is out of sight: no clip plays on, one started by hand with less motion asked for included. */
+  offScreen: boolean;
   onPaused: (paused: boolean) => void;
   loop: boolean;
   tr: Floor;
@@ -957,7 +960,7 @@ function Stage({ item, view, feature, active, behind, next, video, sound, paused
             captions={video.captions}
             active={active && !behind}
             playing={playing}
-            paused={paused && !reduced}
+            paused={offScreen || (paused && !reduced)}
             sound={sound.sound}
             loop={loop}
             onFailed={() => onFailed(video.src)}
@@ -1085,7 +1088,9 @@ export default function UpdateWhatsNewShowcase({
   const pointed = activeView?.kind === "points" && !playing;
   // Only while the text is there, with the button that folds it again.
   const reading = phone && unfolded && !pointed && !!item?.body;
-  const paused = viewer || reading || held || focused || (hovered && !sound.sound);
+  // With its window out of sight the show stands still, its clip too.
+  const offScreen = useOffScreen();
+  const paused = offScreen || viewer || reading || held || focused || (hovered && !sound.sound);
   /** Whether it had its sound on as it ended; null while it plays: a press on the speaker plays it again. */
   const [endedWith, setEndedWith] = useState<boolean | null>(null);
   const ended = endedWith === sound.sound;
@@ -1322,6 +1327,7 @@ export default function UpdateWhatsNewShowcase({
                   video={videoOf(entry, failed)}
                   sound={sound}
                   paused={clipPaused}
+                  offScreen={offScreen}
                   onPaused={setClipPaused}
                   loop={at === current && !sound.sound && (paused || count < 2)}
                   tr={tr}

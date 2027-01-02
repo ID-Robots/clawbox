@@ -1,3 +1,4 @@
+import { createHash } from "crypto";
 import fs from "fs";
 import os from "os";
 import path from "path";
@@ -60,6 +61,7 @@ type Handler = (req: NextRequest, ctx?: unknown) => Promise<Response>;
 let list: Handler;
 let post: Handler;
 let put: Handler;
+let download: (req: NextRequest, ctx: { params: Promise<{ path: string[] }> }) => Promise<Response>;
 let rename: (req: NextRequest, ctx: { params: Promise<{ path: string[] }> }) => Promise<Response>;
 let resetCaches: () => void;
 let resetUsage: () => void;
@@ -81,8 +83,8 @@ function body(bytes: number, { fail = false, hold }: { fail?: boolean; hold?: Pr
   });
 }
 
-function putStream(dir: string, name: string, stream: ReadableStream<Uint8Array>) {
-  return put(new NextRequest(url(`/setup-api/files?dir=${encodeURIComponent(dir)}&name=${encodeURIComponent(name)}`), {
+function putStream(dir: string, name: string, stream: ReadableStream<Uint8Array>, query = "") {
+  return put(new NextRequest(url(`/setup-api/files?dir=${encodeURIComponent(dir)}&name=${encodeURIComponent(name)}${query}`), {
     method: "PUT",
     headers: { "Content-Type": "application/octet-stream" },
     body: stream,
@@ -91,7 +93,7 @@ function putStream(dir: string, name: string, stream: ReadableStream<Uint8Array>
 }
 
 /** A multipart upload sent as a stream, so it declares no length. */
-function multipartStream(dir: string, name: string, bytes: number, { fail = false } = {}) {
+function multipartStream(dir: string, name: string, bytes: number, { fail = false, query = "" } = {}) {
   const boundary = "----b" + Date.now();
   const head = new TextEncoder().encode(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${name}"\r\nContent-Type: application/octet-stream\r\n\r\n`);
   const tail = new TextEncoder().encode(`\r\n--${boundary}--\r\n`);
@@ -110,7 +112,7 @@ function multipartStream(dir: string, name: string, bytes: number, { fail = fals
       }
     },
   });
-  return post(new NextRequest(url(`/setup-api/files?dir=${encodeURIComponent(dir)}`), {
+  return post(new NextRequest(url(`/setup-api/files?dir=${encodeURIComponent(dir)}${query}`), {
     method: "POST",
     headers: { "Content-Type": `multipart/form-data; boundary=${boundary}` },
     body: stream,
@@ -124,6 +126,7 @@ function setLimits(limits: Record<string, number>) {
 }
 
 const temps = (dir: string) => fs.readdirSync(dir).filter((n) => TEMP_RE.test(n));
+const filesIn = (dir: string) => fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isFile()).map((e) => e.name);
 const settle = () => new Promise((r) => setTimeout(r, 50));
 
 beforeAll(async () => {
@@ -131,7 +134,7 @@ beforeAll(async () => {
   process.env.CLAWBOX_ROOT = path.join(ROOT, "clawbox-data");
   vi.resetModules();
   ({ GET: list, POST: post, PUT: put } = await import("@/app/setup-api/files/route"));
-  ({ PUT: rename } = await import("@/app/setup-api/files/[...path]/route"));
+  ({ GET: download, PUT: rename } = await import("@/app/setup-api/files/[...path]/route"));
   ({ resetFilesScopeCachesForTests: resetCaches } = await import("@/lib/files-scope-server"));
   ({ resetHomeUsageForTests: resetUsage } = await import("@/lib/home-usage"));
 });
@@ -250,6 +253,244 @@ describe("an overwrite that succeeds", () => {
     // And the home now holds 1.5 MB, not 3: another 400 KB still fits.
     expect((await putStream("Home", "more.bin", body(400 * KB))).status).toBe(200);
     expect(temps(IVAN)).toEqual([]);
+  });
+});
+
+// TASK-4061: an upload that says what to do about a taken name (`conflict`,
+// the move's own word) never replaces a file.
+describe("an upload that may not replace", () => {
+  const KINDS = [
+    ["a raw upload", (dir: string, name: string, query: string) => putStream(dir, name, body(10 * KB), query)],
+    ["a multipart upload", (dir: string, name: string, query: string) => multipartStream(dir, name, 10 * KB, { query })],
+  ] as const;
+  const VIEWS = [
+    [{ username: "ivan", isOwner: false }, "Home", IVAN],
+    [{ username: "owner", isOwner: true }, "", OWNER],
+  ] as const;
+
+  for (const [kind, send] of KINDS) {
+    it(`${kind} onto a taken name is refused, and so is a skip: nothing written, nothing left behind`, async () => {
+      for (const [as, dir, folder] of VIEWS) {
+        who.current = as;
+        for (const answer of ["fail", "skip"]) {
+          const res = await send(dir, "doc.txt", `&conflict=${answer}`);
+          expect(res.status, as.username).toBe(409);
+          expect((await res.json()).code, as.username).toBe("conflict");
+          await settle();
+          expect(filesIn(folder), as.username).toEqual(["doc.txt"]);
+          expect(fs.readFileSync(path.join(folder, "doc.txt"), "utf-8"), as.username).toBe(OLD);
+        }
+      }
+    });
+
+    it(`${kind} that keeps both takes the next free number, as a move does`, async () => {
+      for (const [as, dir, folder] of VIEWS) {
+        who.current = as;
+        for (const free of ["doc (2).txt", "doc (3).txt"]) {
+          const res = await send(dir, "doc.txt", "&conflict=rename");
+          expect(res.status, as.username).toBe(200);
+          expect((await res.json()).name, as.username).toBe(free);
+          expect(fs.statSync(path.join(folder, free)).size, as.username).toBe(10 * KB);
+        }
+        expect(fs.readFileSync(path.join(folder, "doc.txt"), "utf-8"), as.username).toBe(OLD);
+        expect(temps(folder), as.username).toEqual([]);
+      }
+    });
+  }
+
+  it("numbers a name beside the file itself, also when the name carries its folder", async () => {
+    who.current = { username: "ivan", isOwner: false };
+    fs.mkdirSync(path.join(IVAN, "docs"), { recursive: true });
+    fs.writeFileSync(path.join(IVAN, "docs", "doc.txt"), OLD);
+    // The same number one folder up leads out of his view: no business of this upload.
+    fs.symlinkSync(path.join(OWNER, "doc.txt"), path.join(IVAN, "doc (2).txt"));
+    const res = await putStream("Home", "docs/doc.txt", body(KB), "&conflict=rename");
+    expect(res.status).toBe(200);
+    expect(fs.statSync(path.join(IVAN, "docs", "doc (2).txt")).size).toBe(KB);
+    expect(fs.readFileSync(path.join(IVAN, "docs", "doc.txt"), "utf-8")).toBe(OLD);
+  });
+
+  it("does not replace a file that took the name while the upload was running", async () => {
+    for (const [answer, status] of [["fail", 409], ["rename", 200]] as const) {
+      fs.rmSync(path.join(IVAN, "late.txt"), { force: true });
+      let release: () => void = () => {};
+      const hold = new Promise<void>((r) => { release = r; });
+      const pending = putStream("Home", "late.txt", body(400 * KB, { hold }), `&conflict=${answer}`);
+      await new Promise((r) => setTimeout(r, 100));
+      expect(temps(IVAN), answer).toHaveLength(1);
+      fs.writeFileSync(path.join(IVAN, "late.txt"), OLD);
+      release();
+      expect((await pending).status, answer).toBe(status);
+      expect(fs.readFileSync(path.join(IVAN, "late.txt"), "utf-8"), answer).toBe(OLD);
+      expect(fs.existsSync(path.join(IVAN, "late (2).txt")), answer).toBe(answer === "rename");
+      expect(temps(IVAN), answer).toEqual([]);
+    }
+  });
+
+  it("holds on a disk without hard links too", async () => {
+    const link = vi.spyOn(fs, "linkSync").mockImplementation(() => { throw Object.assign(new Error("no links here"), { code: "EPERM" }); });
+    try {
+      const res = await putStream("Home", "doc.txt", body(10 * KB), "&conflict=rename");
+      expect((await res.json()).name).toBe("doc (2).txt");
+      expect(link).toHaveBeenCalledTimes(2);
+    } finally {
+      link.mockRestore();
+    }
+    expect(fs.readFileSync(path.join(IVAN, "doc.txt"), "utf-8")).toBe(OLD);
+    expect(fs.statSync(path.join(IVAN, "doc (2).txt")).size).toBe(10 * KB);
+    expect(temps(IVAN)).toEqual([]);
+  });
+
+  it("replaces nothing there either when the name is taken at the last moment", async () => {
+    // Just before the upload gets its name, a rival takes it.
+    let rivalAt: string | null = null;
+    const rival = (to: unknown) => {
+      if (rivalAt === null || to !== rivalAt) return;
+      fs.writeFileSync(rivalAt, OLD);
+      rivalAt = null;
+    };
+    const { renameSync } = fs;
+    const { copyFile } = fs.promises;
+    const spies = [
+      vi.spyOn(fs, "linkSync").mockImplementation(() => { throw Object.assign(new Error("no links here"), { code: "EPERM" }); }),
+      vi.spyOn(fs, "renameSync").mockImplementation((from, to) => { rival(to); renameSync(from, to); }),
+      vi.spyOn(fs.promises, "copyFile").mockImplementation(async (from, to, mode) => { rival(to); await copyFile(from, to, mode); }),
+    ];
+    try {
+      const late = path.join(IVAN, "late.txt");
+      rivalAt = late;
+      const refused = await putStream("Home", "late.txt", body(10 * KB), "&conflict=fail");
+      expect(refused.status).toBe(409);
+      expect((await refused.json()).code).toBe("conflict");
+      expect(fs.readFileSync(late, "utf-8")).toBe(OLD);
+      rivalAt = path.join(IVAN, "late (2).txt");
+      const kept = await putStream("Home", "late.txt", body(10 * KB), "&conflict=rename");
+      expect((await kept.json()).name).toBe("late (3).txt");
+      expect(fs.readFileSync(late, "utf-8")).toBe(OLD);
+      expect(fs.readFileSync(path.join(IVAN, "late (2).txt"), "utf-8")).toBe(OLD);
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+    expect(temps(IVAN)).toEqual([]);
+  });
+
+  it("counts whole against the quota: the file it stands beside gives no room back", async () => {
+    setLimits({ uploadMaxMb: 0, homeQuotaMb: 2 });
+    fs.writeFileSync(path.join(IVAN, "doc.txt"), Buffer.alloc(Math.round(1.5 * MB)));
+    const res = await putStream("Home", "doc.txt", body(MB), "&conflict=rename");
+    expect(res.status).toBe(507);
+    expect((await res.json()).code).toBe("quota_exceeded");
+    expect(filesIn(IVAN)).toEqual(["doc.txt"]);
+  });
+});
+
+// TASK-4061: a save that names the version the file was opened with replaces that one only.
+describe("a save of a file that was opened", () => {
+  const VIEWS = [
+    [{ username: "ivan", isOwner: false }, "Home", IVAN],
+    [{ username: "owner", isOwner: true }, "", OWNER],
+  ] as const;
+  const open = async (dir: string) => {
+    const at = [...(dir ? [dir] : []), "doc.txt"];
+    const res = await download(new NextRequest(url(`/setup-api/files/${at.join("/")}`)), { params: Promise.resolve({ path: at }) });
+    expect(await res.text()).toBe(OLD);
+    return res.headers.get("X-File-Version")!;
+  };
+  const save = (dir: string, text: string, version: string) => putStream(dir, "doc.txt", new Blob([text]).stream(), `&version=${encodeURIComponent(version)}`);
+
+  it("is refused once the file changed or is gone, with nothing written", async () => {
+    for (const [as, dir, folder] of VIEWS) {
+      who.current = as;
+      const file = path.join(folder, "doc.txt");
+      const version = await open(dir);
+      // As long as before: only the time of the write tells them apart.
+      const newer = OLD.toUpperCase();
+      await settle();
+      fs.writeFileSync(file, newer);
+      const res = await save(dir, "mine", version);
+      expect(res.status, as.username).toBe(409);
+      expect((await res.json()).code, as.username).toBe("changed");
+      expect(fs.readFileSync(file, "utf-8"), as.username).toBe(newer);
+      fs.rmSync(file);
+      expect((await save(dir, "mine", version)).status, as.username).toBe(409);
+      // Its folder is gone with it: not made again either.
+      const gone = await save(path.join(dir, "moved-away"), "mine", version);
+      expect([gone.status, (await gone.json()).code], as.username).toEqual([409, "changed"]);
+      expect(fs.existsSync(path.join(folder, "moved-away")), as.username).toBe(false);
+      expect(filesIn(folder), as.username).toEqual([]);
+    }
+  });
+
+  it("is refused when the newer text is as long and carries the same time", async () => {
+    for (const [as, dir, folder] of VIEWS) {
+      who.current = as;
+      const file = path.join(folder, "doc.txt");
+      const at = new Date("2026-09-01T10:00:00.000Z");
+      fs.utimesSync(file, at, at);
+      const version = await open(dir);
+      fs.writeFileSync(file, OLD.toUpperCase());
+      fs.utimesSync(file, at, at);
+      expect((await save(dir, "mine", version)).status, as.username).toBe(409);
+      expect(fs.readFileSync(file, "utf-8"), as.username).toBe(OLD.toUpperCase());
+    }
+  });
+
+  it("goes by the version of the very text that was sent, whatever was written meanwhile", async () => {
+    for (const [as, dir, folder] of VIEWS) {
+      who.current = as;
+      const at = [...(dir ? [dir] : []), "doc.txt"];
+      const res = await download(new NextRequest(url(`/setup-api/files/${at.join("/")}`)), { params: Promise.resolve({ path: at }) });
+      fs.writeFileSync(path.join(folder, "doc.txt"), OLD.toUpperCase());
+      const sent = Buffer.from(await res.arrayBuffer());
+      expect(res.headers.get("X-File-Version"), as.username).toBe(createHash("sha256").update(sent).digest("hex"));
+    }
+  });
+
+  it("is refused over a file that grew too long for a version, without reading it", async () => {
+    for (const [as, dir, folder] of VIEWS) {
+      who.current = as;
+      const file = path.join(folder, "doc.txt");
+      const version = await open(dir);
+      fs.truncateSync(file, 4 * MB + 1);
+      const reads = vi.spyOn(fs, "readSync");
+      const res = await save(dir, "mine", version);
+      // One short read for the text that was sent, and its end.
+      expect(reads.mock.calls.length, as.username).toBeLessThanOrEqual(2);
+      reads.mockRestore();
+      expect([res.status, (await res.json()).code], as.username).toEqual([409, "changed"]);
+      expect(fs.statSync(file).size, as.username).toBe(4 * MB + 1);
+    }
+  });
+
+  it("takes the same save again when its first answer was lost", async () => {
+    for (const [as, dir, folder] of VIEWS) {
+      who.current = as;
+      const version = await open(dir);
+      const first = await save(dir, "mine", version);
+      const again = await save(dir, "mine", version);
+      expect(again.status, as.username).toBe(200);
+      expect((await again.json()).version, as.username).toBe((await first.json()).version);
+      expect(fs.readFileSync(path.join(folder, "doc.txt"), "utf-8"), as.username).toBe("mine");
+      // Another text by the old version is still refused.
+      expect((await save(dir, "more", version)).status, as.username).toBe(409);
+    }
+  });
+
+  it("answers the version it saved, which the next save goes by; `*` saves over anything", async () => {
+    for (const [as, dir, folder] of VIEWS) {
+      who.current = as;
+      const file = path.join(folder, "doc.txt");
+      const first = await save(dir, "one", await open(dir));
+      expect(first.status, as.username).toBe(200);
+      const second = await save(dir, "two", (await first.json()).version);
+      expect(second.status, as.username).toBe(200);
+      expect(fs.readFileSync(file, "utf-8"), as.username).toBe("two");
+      fs.writeFileSync(file, "someone else's");
+      const over = await save(dir, "three", "*");
+      expect(over.status, as.username).toBe(200);
+      expect((await save(dir, "four", (await over.json()).version)).status, as.username).toBe(200);
+      expect(fs.readFileSync(file, "utf-8"), as.username).toBe("four");
+    }
   });
 });
 

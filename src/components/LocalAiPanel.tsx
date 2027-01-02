@@ -1,6 +1,7 @@
 "use client";
 
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+import { useOffScreen } from "@/lib/mobile-back";
 import { useT } from "@/lib/i18n";
 import { formatBytes } from "@/lib/format-bytes";
 import { dispatchOpenApp, onStandaloneAppPage, notifyProvidersChanged } from "@/lib/ui-events";
@@ -379,8 +380,9 @@ export default function LocalAiPanel({ active }: { active: boolean; edition: str
   // is polled — but not while the tab is hidden, where nobody sees it and the
   // box pays eight process spawns a tick. Roles change only through this
   // panel's own actions, so they are read once here and again after each one.
+  const offScreen = useOffScreen();
   useEffect(() => {
-    if (!active) return;
+    if (!active || offScreen) return;
     void refresh();
     void refreshRoles();
     // Once: a box does not become a cloud VM while the tab is open. Only an
@@ -398,7 +400,7 @@ export default function LocalAiPanel({ active }: { active: boolean; edition: str
       if (document.visibilityState === "visible") void refresh();
     }, 5000);
     return () => clearInterval(timer);
-  }, [active, refresh, refreshRoles]);
+  }, [active, offScreen, refresh, refreshRoles]);
 
   // One change to one part. The menu gives its button the focus back by itself.
   const runAction = useCallback(async (entry: LocalModelEntry, action: Action) => {

@@ -9,6 +9,7 @@ import { summarizeFolderForZip, zipFolderStream } from "@/lib/zip-stream";
 import { contentDisposition } from "@/lib/content-disposition";
 import { memberHomeChanged, noteLanded, uploadWritingUnder } from "@/lib/user-upload-guard";
 import { isSameOriginRequest } from "@/lib/same-origin";
+import { VERSIONED_MAX_BYTES, contentVersion } from "@/lib/upload-temp";
 
 export const dynamic = "force-dynamic";
 
@@ -140,7 +141,10 @@ export async function GET(req: NextRequest, { params }: Params) {
 
   // Stream the file instead of buffering the whole thing into RAM — a
   // multi-hundred-MB download must not OOM the Jetson.
-  let nodeStream: fs.ReadStream;
+  let nodeStream: fs.ReadStream | null = null;
+  // A file an editor can hold is read whole, so that the version a save names
+  // it by (TASK-4061) is that of the very bytes sent.
+  let bytes: Buffer | null = null;
   try {
     if (fence.scope.kind === "member") {
       // A member's file is judged again by the descriptor actually opened
@@ -154,9 +158,17 @@ export async function GET(req: NextRequest, { params }: Params) {
         fs.closeSync(fd);
         return NextResponse.json({ error: "Invalid path" }, { status: 400 });
       }
-      nodeStream = fs.createReadStream(/* turbopackIgnore: true */ abs, { fd });
+      if (stat.size <= VERSIONED_MAX_BYTES) {
+        try { bytes = fs.readFileSync(fd); } finally { fs.closeSync(fd); }
+      } else nodeStream = fs.createReadStream(/* turbopackIgnore: true */ abs, { fd });
     } else {
-      nodeStream = fs.createReadStream(/* turbopackIgnore: true */ abs);
+      const small = stat.isFile() && stat.size <= VERSIONED_MAX_BYTES ? await fs.promises.open(/* turbopackIgnore: true */ abs) : null;
+      try {
+        // Asked again of the file that was opened: another may have taken the name since.
+        if (small) stat = await small.stat();
+        if (small && stat.size <= VERSIONED_MAX_BYTES) bytes = await small.readFile();
+      } finally { await small?.close(); }
+      if (!bytes) nodeStream = fs.createReadStream(/* turbopackIgnore: true */ abs);
     }
   } catch (err) {
     return fsErrorResponse(err, "Failed to read file");
@@ -167,12 +179,13 @@ export async function GET(req: NextRequest, { params }: Params) {
   const contentType = MIME_TYPES[ext] || 'application/octet-stream';
   const isInline = (contentType.startsWith('image/') && contentType !== 'image/svg+xml') || contentType === 'application/pdf';
   const disposition = contentDisposition(isInline ? "inline" : "attachment", filename);
-  const body = Readable.toWeb(nodeStream) as unknown as ReadableStream;
+  const body = bytes ? new Uint8Array(bytes) : Readable.toWeb(nodeStream!) as unknown as ReadableStream;
   return new NextResponse(body, {
     headers: {
       "Content-Disposition": disposition,
       "Content-Type": contentType,
-      "Content-Length": String(stat.size),
+      "Content-Length": String(bytes ? bytes.length : stat.size),
+      ...(bytes ? { "X-File-Version": contentVersion(bytes) } : {}),
     },
   });
 }

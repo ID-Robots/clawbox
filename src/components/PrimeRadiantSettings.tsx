@@ -49,7 +49,10 @@ export default function PrimeRadiantSettings({ revision = 0, onChanged, draft: c
   const dirty = !!kept && !!changedDraft && JSON.stringify(changedDraft) !== JSON.stringify(kept);
   const set = (patch: Partial<Draft>) => {
     setSaved(false);
-    if (draft) onDraft({ ...draft, ...patch });
+    if (!draft) return;
+    const next = { ...draft, ...patch };
+    // Put back by hand to what the box holds: nothing is unsaved. Not while a save is out, which is about to change that.
+    onDraft(!saving && JSON.stringify(next) === JSON.stringify(kept) ? null : next);
   };
 
   const save = async () => {

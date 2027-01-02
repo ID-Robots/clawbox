@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useOffScreen } from "@/lib/mobile-back";
 import { QRCodeSVG } from "qrcode.react";
 import { useT } from "@/lib/i18n";
 import { copyToClipboard } from "@/lib/clipboard";
@@ -257,8 +258,9 @@ function PairPhoneSection({ remoteOn, address, onStart, startLabel, startDisable
 
   // While a code is on screen: it runs out on time, and a phone that used it
   // shows up in the list (which spends it, so the QR goes).
+  const offScreen = useOffScreen();
   useEffect(() => {
-    if (!code) return;
+    if (!code || offScreen) return;
     const timer = setTimeout(() => setExpired(true), Math.max(0, code.expiresAt - Date.now()));
     const poll = setInterval(async () => {
       const now = await loadDevices();
@@ -266,7 +268,7 @@ function PairPhoneSection({ remoteOn, address, onStart, startLabel, startDisable
       if (now?.some((d) => d.codeId === code.id)) setCode((c) => (c?.id === code.id ? null : c));
     }, 4_000);
     return () => { clearTimeout(timer); clearInterval(poll); };
-  }, [code, loadDevices]);
+  }, [code, offScreen, loadDevices]);
 
   // A code still being made when Remote Access goes off or its address
   // changes would point nowhere too: `epoch` tells makeCode to drop it.
@@ -387,7 +389,10 @@ export default function RemoteControlPanel() {
   const [installState, setInstallState] = useState<"idle" | "installing" | "failed">("idle");
   const [installError, setInstallError] = useState<string | null>(null);
 
+  /** Counts the status requests: only the newest may change what is shown. */
+  const statusRead = useRef(0);
   const fetchStatus = useCallback(async (): Promise<StatusResponse | null> => {
+    const read = ++statusRead.current;
     try {
       const res = await fetch("/setup-api/portal/status", { cache: "no-store" });
       if (!res.ok) throw new Error(`Status ${res.status}`);
@@ -395,11 +400,13 @@ export default function RemoteControlPanel() {
       if (!data?.tunnel || typeof data.tunnel.installed !== "boolean") {
         throw new Error(t("remoteControl.loadFailed"));
       }
+      if (read !== statusRead.current) return data;
       setStatus(data);
       setStatusReadable(true);
       setStatusError(null);
       return data;
     } catch (err) {
+      if (read !== statusRead.current) return null;
       setStatusReadable(false);
       setStatusError(err instanceof Error ? err.message : t("remoteControl.loadFailed"));
       return null;
@@ -425,7 +432,9 @@ export default function RemoteControlPanel() {
     setBootWarning(typeof data?.warning === "string" && data.warning.trim() ? data.warning : null);
   }, []);
 
+  const offScreen = useOffScreen();
   useEffect(() => {
+    if (offScreen) return;
     let alive = true;
     let timer: ReturnType<typeof setTimeout> | null = null;
 
@@ -448,7 +457,7 @@ export default function RemoteControlPanel() {
     };
     loop();
     return () => { alive = false; if (timer) clearTimeout(timer); };
-  }, [fetchStatus]);
+  }, [fetchStatus, offScreen]);
 
   const handleStart = async () => {
     setAction("starting");

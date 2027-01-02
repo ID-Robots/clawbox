@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useOffScreen } from "@/lib/mobile-back";
 import { useT } from "@/lib/i18n";
 import { formatTokens, formatUsd, type AgentSpend, type SpendReport, type SpendRow, type SpendRuntime, type SpendTotals } from "@/lib/agent-spend";
 import { Button, Icon, Note } from "./kit";
@@ -310,7 +311,9 @@ export default function AgentSpendCard() {
     return false;
   }, [loadCaps]);
 
+  const offScreen = useOffScreen();
   useEffect(() => {
+    if (offScreen) return;
     let cancelled = false;
     const load = () => {
       fetch("/setup-api/ai-models/spend", { cache: "no-store" })
@@ -332,7 +335,7 @@ export default function AgentSpendCard() {
       cancelled = true;
       clearInterval(timer);
     };
-  }, [loadCaps]);
+  }, [loadCaps, offScreen]);
 
   const report = response?.available ? response.report : null;
   const reportRuntime = report?.runtime ?? null;

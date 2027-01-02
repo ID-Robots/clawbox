@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useOffScreen } from "@/lib/mobile-back";
 import { formatAccountReset } from "@/lib/anthropic-chat-swap";
 import { useT } from "@/lib/i18n";
 import { Button, Buttons, Check, Field, Menu, Note, SecretField, Status, Tag, type Tone } from "./kit";
@@ -182,11 +183,13 @@ export default function AnthropicAccountsCard() {
     }
   }, []);
 
+  const offScreen = useOffScreen();
   useEffect(() => {
+    if (offScreen) return;
     void load();
     const timer = setInterval(() => { void load(); }, POLL_MS);
     return () => clearInterval(timer);
-  }, [load]);
+  }, [load, offScreen]);
 
   /**
    * The two refusals a re-authentication with the WRONG Claude account earns,

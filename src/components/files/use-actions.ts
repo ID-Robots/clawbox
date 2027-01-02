@@ -17,8 +17,9 @@ export function useActions(folder: Folder, say: Say) {
   const { t, locale } = useT();
   const formatSize = useSizes();
   const { path, relPath, refreshView, refreshLatest, announce, clearSelection, reload } = folder;
-  /** A move waiting on the owner's answer about names the destination already holds. */
-  const [conflict, setConflict] = useState<MoveConflict | null>(null);
+  /** Moves and uploads waiting on the owner's answer about names the destination already holds, asked one after another. */
+  const [conflicts, setConflicts] = useState<MoveConflict[]>([]);
+  const conflict = conflicts[0] ?? null;
 
   /** The status line's name for a folder: its own name, or Home. */
   const folderLabel = (rel: string) => (rel ? rel.split("/").pop() ?? rel : topName(t, folder.memberView));
@@ -113,9 +114,10 @@ export function useActions(folder: Folder, say: Say) {
 
   /**
    * Upload into `destDir` — the folder on screen unless the upload dialog, or
-   * a drop onto a folder, chose another one.
+   * a drop onto a folder, chose another one. Names it already holds are asked
+   * about once the others are up; "keep both" sends those again with `rename`.
    */
-  const upload = async (fileList: FileList | File[] | null, destDir: string = path) => {
+  const upload = async (fileList: FileList | File[] | null, destDir: string = path, policy: "fail" | "rename" = "fail") => {
     if (!fileList || fileList.length === 0) return;
     const total = fileList.length;
     const totalSize = Array.from(fileList).reduce((sum, f) => sum + f.size, 0);
@@ -134,26 +136,36 @@ export function useActions(folder: Folder, say: Say) {
     } catch { /* proceed anyway */ }
 
     let ok = 0;
+    const taken: File[] = [];
+    const askAboutTaken = () => {
+      if (taken.length === 0) return;
+      const waiting = { paths: [], dest: destDir, conflicts: taken.map((f, i) => ({ path: `${i}/${f.name}`, name: f.name })), files: taken };
+      setConflicts((was) => [...was, waiting]);
+    };
     for (let i = 0; i < total; i++) {
       const file = fileList[i];
       say({ tone: "busy", text: t("files.uploadingFile", { name: file.name, index: i + 1, total }), at: { done: i, total } });
       const put = await ask(
-        `/setup-api/files?dir=${encodeURIComponent(destDir)}&name=${encodeURIComponent(file.name)}`,
+        `/setup-api/files?dir=${encodeURIComponent(destDir)}&name=${encodeURIComponent(file.name)}&conflict=${policy}`,
         { method: "PUT", headers: { "Content-Type": "application/octet-stream" }, body: file },
       );
       if (put.ok) { ok++; continue; }
+      if (policy === "fail" && put.status === 409 && put.data.code === "conflict") { taken.push(file); continue; }
       // The box said why: the rest would hear the same, so it stops here.
       if (put.data.code !== "no_answer" && (put.data.code || put.data.error)) {
         const reason = refusal(put.data, file.name);
         bad(total > 1 ? `${reason} ${t("files.uploadStopped", { ok, total })}` : reason);
+        askAboutTaken();
         refreshLatest();
         if (ok > 0) announce();
         return;
       }
     }
     // What did not arrive is not a passing remark: it stays until it is read.
-    if (ok < total) bad(ok === 0 ? t("files.uploadNone") : t("files.uploadPart", { ok, total }));
+    if (ok + taken.length < total) bad(ok === 0 ? t("files.uploadNone") : t("files.uploadPart", { ok, total }));
+    else if (ok === 0) say(null);
     else good(destDir === path ? t("files.uploadedCount", { ok, total }) : t("files.uploadedTo", { ok, total, folder: folderLabel(destDir) }), 2500);
+    askAboutTaken();
     refreshLatest();
     if (ok > 0) announce();
   };
@@ -178,7 +190,8 @@ export function useActions(folder: Folder, say: Say) {
     });
     if (status === 409 && data.code === "conflict" && Array.isArray(data.conflicts)) {
       say(null);
-      setConflict({ paths: movable, dest, conflicts: data.conflicts.filter(isMoveConflictItem) });
+      const waiting = { paths: movable, dest, conflicts: data.conflicts.filter(isMoveConflictItem) };
+      setConflicts((was) => [...was, waiting]);
       return;
     }
     if (!ok && data.code !== "no_answer") { bad(refusal(data)); return; }
@@ -195,9 +208,11 @@ export function useActions(folder: Folder, say: Say) {
   };
   const answerConflict = (policy: "rename" | "skip" | null) => {
     if (!conflict) return;
-    const { paths, dest } = conflict;
-    setConflict(null);
-    if (policy) void move(paths, dest, policy);
+    const { paths, dest, files } = conflict;
+    setConflicts((was) => was.slice(1));
+    // Of an upload the other files are already there: a skip has nothing left to send.
+    if (files) { if (policy === "rename") void upload(files, dest, policy); }
+    else if (policy) void move(paths, dest, policy);
   };
 
   // ── Make, name, remove ──

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useOffScreen } from "@/lib/mobile-back";
 import { durationWords } from "@/lib/duration";
 import { useT } from "@/lib/i18n";
 import { formatFreesUpAt } from "@/lib/clawai-allowance";
@@ -69,7 +70,9 @@ export default function ClawboxAiUsageCard() {
   const inApp = useInClawBoxApp();
   const [response, setResponse] = useState<UsageResponse | null>(null);
 
+  const offScreen = useOffScreen();
   useEffect(() => {
+    if (offScreen) return;
     let cancelled = false;
     const load = () => {
       fetch("/setup-api/ai-models/usage", { cache: "no-store" })
@@ -87,7 +90,7 @@ export default function ClawboxAiUsageCard() {
       cancelled = true;
       clearInterval(timer);
     };
-  }, []);
+  }, [offScreen]);
 
   if (!response) return <div data-testid="clawai-usage-card" aria-busy="true"><p className="k-small">{t("clawaiUsage.loading")}</p></div>;
 

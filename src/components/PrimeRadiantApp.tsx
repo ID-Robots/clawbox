@@ -2,9 +2,11 @@
 
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useT } from "@/lib/i18n";
+import { useOffScreen } from "@/lib/mobile-back";
 import { useTr } from "@/lib/i18n-floor";
 import { useRadiantWindow } from "@/lib/radiant-window";
-import { AppFrame, Button, Loading, Note } from "./kit";
+import { useUnsavedGuard } from "@/lib/unsaved-work";
+import { AppFrame, Button, Dialog, Loading, Note } from "./kit";
 import { API, PRODUCT_NAME, TAB_ICONS, pageLabel, prJson, type PageListEntry, type Tab } from "./prime-radiant-ui";
 import PrimeRadiantBrowse from "./PrimeRadiantBrowse";
 import PrimeRadiantHistory from "./PrimeRadiantHistory";
@@ -82,6 +84,11 @@ export default function PrimeRadiantApp({ windowId }: { windowId?: string } = {}
   const atList = useState(false);
   /** Settings the owner changed and did not save: kept while the window is open, so another page does not lose them. */
   const [draft, setDraft] = useState<Draft | null>(null);
+  /** An element of its own: the guard speaks for these settings, not for what is typed elsewhere in the window. */
+  const draftRef = useRef<HTMLSpanElement>(null);
+  /** What Discard does, while the question is up: the window closes that somebody is closing over them. */
+  const [discard, setDiscard] = useState<(() => void) | null>(null);
+  useUnsavedGuard(draftRef, () => (draft ? "text" : null), (close) => setDiscard(() => close));
 
   const ready = phase === "ready" && !!status?.initialised;
   const needs = useNeeds(revision, ready);
@@ -106,6 +113,8 @@ export default function PrimeRadiantApp({ windowId }: { windowId?: string } = {}
   const showHistory = () => setOpen((was) => was && { ...was, history: true });
   const path = open?.trail.at(-1) ?? null;
 
+  /** The Map is a 3D scene with a worker behind it: off the screen it leaves the page. */
+  const offScreen = useOffScreen();
   const mapHands = useRef<MapHands | null>(null);
   useRadiantWindow(windowId, {
     state: ready ? "ready" : phase === "failed" ? "failed" : "loading",
@@ -174,7 +183,7 @@ export default function PrimeRadiantApp({ windowId }: { windowId?: string } = {}
             )}
             {wiring}
           </Start>
-        ) : tab === "map" ? (
+        ) : tab === "map" ? (!offScreen &&
           <Suspense fallback={<Loading label={tr("primeRadiant.map.loading", "Drawing the map…")} rows={4} />}>
             <PrimeRadiantMap revision={revision} onOpenPage={openPage} onIngest={() => showTab("ingest")} focusMode={focused} onFocusModeChange={setMapFocus} handsRef={mapHands} />
           </Suspense>
@@ -193,6 +202,16 @@ export default function PrimeRadiantApp({ windowId }: { windowId?: string } = {}
           <PrimeRadiantSettings revision={revision} onChanged={changed} draft={draft} onDraft={setDraft} />
         )}
       </AppFrame>
+      <span ref={draftRef} hidden />
+      <Dialog
+        open={discard !== null} onClose={() => setDiscard(null)} alert title={t("files.unsavedChanges")} describedBy="prime-radiant-discard-about" testId="prime-radiant-discard"
+        actions={<>
+          <Button onClick={() => setDiscard(null)}>{t("cancel")}</Button>
+          <Button kind="danger" onClick={() => { setDiscard(null); discard?.(); }}>{t("files.discard")}</Button>
+        </>}
+      >
+        <p id="prime-radiant-discard-about">{t("files.unsavedAbout", { name: PRODUCT_NAME })}</p>
+      </Dialog>
     </div>
   );
 }

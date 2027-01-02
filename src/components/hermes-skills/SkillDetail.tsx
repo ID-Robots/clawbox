@@ -1,6 +1,7 @@
 'use client';
 
 import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { useOffScreen } from '@/lib/mobile-back';
 import { Button, Buttons, CopyButton, Fact, Facts, Fold, Icon, Note, Pad, Row, Section, State, Status, Tag } from '@/components/kit';
 import { type HermesSkill, type HermesSkillDetail, type InstalledHermesSkill, type ScanFinding, formatBytes, sourceLabel } from '@/lib/hermes-skills';
 import { platformName, useCopy } from './copy';
@@ -135,13 +136,15 @@ export function SkillDetail({ skill, detail, phase, error, ambiguous, action, in
   onOpenSkill: (skill: HermesSkill) => void;
 }) {
   const COPY = useCopy();
+  const offScreen = useOffScreen();
   useEffect(() => {
+    if (offScreen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !e.defaultPrevented) onBack();
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [onBack]);
+  }, [onBack, offScreen]);
 
   // Opening a card unmounts the grid, so focus falls back to <body>: a keyboard
   // user would have to tab from the top of the document and a screen reader

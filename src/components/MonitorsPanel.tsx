@@ -17,6 +17,7 @@
  * and where it does not there is simply no slider.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useOffScreen } from "@/lib/mobile-back";
 import { Button, Buttons, Icon, Loading, Note, Row, Section, Select, Slider, State, Switch, Tag } from "./kit";
 import { useT } from "@/lib/i18n";
 import { MONITORS_CHANGED_EVENT, identifyMonitors, type MonitorStatusLike } from "@/lib/desktop-screens";
@@ -260,7 +261,8 @@ export default function MonitorsPanel() {
   // from another screen shows up without reopening Settings. Never while the
   // owner has unsaved changes, a write is under way, or a layout is on trial.
   const dirty = !sameDraft(draft, baseline);
-  const idle = !dirty && !busy && !status?.pending && status?.available === true;
+  const offScreen = useOffScreen();
+  const idle = !offScreen && !dirty && !busy && !status?.pending && status?.available === true;
   useEffect(() => {
     if (!idle) return;
     const look = () => {

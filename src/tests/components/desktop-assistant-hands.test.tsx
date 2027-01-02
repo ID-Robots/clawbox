@@ -545,7 +545,7 @@ describe("windows, from the assistant", () => {
     expect((await look()).windows.find((one) => one.front)?.app).toBe("files");
 
     await did({ action: "window_minimize", target: "files" });
-    await waitFor(() => expect(win("files")).toBeNull());
+    await waitFor(() => expect(win("files")).not.toBeVisible());
     expect((await look()).windows.find((one) => one.app === "files")?.state).toBe("minimized");
     await did({ action: "window_restore", target: "files" });
     expect(win("files")).toBeVisible();
@@ -577,7 +577,7 @@ describe("windows, from the assistant", () => {
     await did({ action: "open", target: "settings", place: "right" });
     expect(win("settings")).toHaveAttribute("data-snapped", "right");
     await did({ action: "open", target: "settings", state: "minimized" });
-    await waitFor(() => expect(win("settings")).toBeNull());
+    await waitFor(() => expect(win("settings")).not.toBeVisible());
     expect(await refused({ action: "open", target: "no-such-app" })).toMatchObject({ code: "not_found" });
   });
 

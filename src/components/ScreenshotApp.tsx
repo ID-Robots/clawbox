@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import ScreenshotEditor from "@/components/ScreenshotEditor";
 import ScreenshotOverlay from "@/components/ScreenshotOverlay";
 import { Button, Dialog, Note, OnePage, PageHeader } from "@/components/kit";
@@ -10,6 +10,7 @@ import { noSubscription, useCaptureOptions } from "@/components/screenshot/use-o
 import { fetchPicture, usePictures } from "@/components/screenshot/use-pictures";
 import { type SavedEntry, useSaved } from "@/components/screenshot/use-saved";
 import { useT } from "@/lib/i18n";
+import { useOffScreen } from "@/lib/mobile-back";
 import { SCREENSHOTS_DIR, isValidScreenshotName, screenshotUrl } from "@/lib/screenshot/files";
 import {
   IDLE_RECORDER,
@@ -75,6 +76,9 @@ export default function ScreenshotApp() {
   // an overlay of its own beside the desktop's — two takers for one Print
   // Screen — and with its desktop-only buttons hidden for good.
   const onDesktop = useSyncExternalStore(subscribeOverlays, desktopOverlayMounted, () => true);
+  // A video that plays stops with its window out of sight, and stays at its place.
+  const offScreen = useOffScreen();
+  useEffect(() => { if (offScreen) rootRef.current?.querySelectorAll("video").forEach((one) => one.pause()); }, [offScreen]);
 
   const shots = useSaved("/setup-api/screenshots", isValidScreenshotName, null);
   // Read again each time a recording has ended: the file it became is new.

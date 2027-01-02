@@ -41,7 +41,8 @@ import TimezoneAdopter from "@/components/TimezoneAdopter";
 import type { StoreApp } from "@/components/AppStore";
 import WebappFrame from "@/components/WebappFrame";
 import ChatPopup, { type ChatControl, type RoleTabInstall } from "@/components/ChatPopup";
-import { runDesktopCommand, type DeskControls } from "@/lib/desktop-hands";
+import { runDesktopCommand, windowElement, type DeskControls } from "@/lib/desktop-hands";
+import { askUnsaved } from "@/lib/unsaved-work";
 import { useDesktopLine } from "@/hooks/useDesktopLine";
 import { DockedChatInsets, onPopoutPress } from "@/components/PopoutWindow";
 import { noticeLayerZIndex, PHONE_WINDOW_LAYER } from "@/lib/notice-layer";
@@ -603,6 +604,16 @@ interface WindowActions {
 /** Store windows without the list (never drawn: the desktop hands every Store window its own). */
 const NO_APP_IDS: string[] = [];
 
+/**
+ * The apps that stay on the page, hidden, while their window is minimized or
+ * off the phone's screen (TASK-3385, TASK-4061): text is typed in them, or a
+ * place is found, and it must be there when they come back. What they read on a
+ * clock waits meanwhile (`useOffScreen`). Every other app leaves the page, which
+ * frees its stream, its frame or its polling: a Terminal's shells and the Coding
+ * Agent's messages are kept elsewhere, and a Vault comes back at its PIN gate.
+ */
+const KEPT_HIDDEN: ReadonlySet<AppDef["type"]> = new Set<AppDef["type"]>(["files", "settings", "screenshot", "store", "hermes_skills", "installed", "prime_radiant"]);
+
 /** Clawdle's mini mode: a small floating window on the same canvas. */
 const CLAWDLE_MINI_SIZE = { width: 420, height: 340 };
 
@@ -837,6 +848,7 @@ const DesktopWindow = memo(function DesktopWindow({ win, app, title, isActive, c
       onMinimize={onMinimize}
       onGeometryChange={onGeometryChange}
       minimized={win.minimized}
+      keepMinimized={KEPT_HIDDEN.has(app.type)}
       rightInset={rightInset}
       leftInset={leftInset}
       maximizeSignal={win.maximizeNonce}
@@ -3508,7 +3520,11 @@ function ChromeDesktopInner() {
       const visible = openWindows.filter(w => !w.minimized);
       if (visible.length > 0) {
         const top = visible.reduce((a, b) => a.zIndex > b.zIndex ? a : b);
-        closeWindow(top.id);
+        if (askUnsaved(windowElement(top.id), () => closeWindow(top.id))) {
+          // It stays open, so the step that was taken back is still its.
+          historyDepthRef.current = landed + 1;
+          window.history.pushState({ clawbox: true, clawboxDepth: landed + 1 }, "");
+        } else closeWindow(top.id);
         return;
       }
     };
@@ -4281,6 +4297,17 @@ function ChromeDesktopInner() {
     setOpenWindows((prev) => prev.map((w) => (w.id === windowId && w.minimized ? { ...w, minimized: false } : w)));
     focusWindow(windowId);
   }, [closeChat, focusWindow]);
+  // A window closed from outside it (the shelf's menu, Recents): unsaved text
+  // asks first, in its own window, which comes to the front for that.
+  const askFirst = useCallback((windowId: string): boolean => {
+    if (!askUnsaved(windowElement(windowId), () => closeWindow(windowId))) return false;
+    if (isMobile) switchPhoneWindow(windowId);
+    else {
+      setOpenWindows((prev) => prev.map((w) => (w.id === windowId && w.minimized ? { ...w, minimized: false } : w)));
+      focusWindow(windowId);
+    }
+    return true;
+  }, [closeWindow, isMobile, switchPhoneWindow, focusWindow]);
   // Back from a gesture or the bar's button: one history step, so the
   // popstate handler closes the next thing in its order and the history
   // depth stays in step with what is open.
@@ -4557,7 +4584,8 @@ function ChromeDesktopInner() {
   const uploadFileWithProgress = useCallback((file: File, dir: string, onProgress: (pct: number) => void): Promise<{ ok: boolean; error?: string }> => {
     return new Promise((resolve) => {
       const xhr = new XMLHttpRequest();
-      xhr.open("PUT", `/setup-api/files?dir=${encodeURIComponent(dir)}&name=${encodeURIComponent(file.name)}`);
+      // A name Downloads already holds keeps both, as a browser's own downloads do: this drop asks nothing (TASK-4061).
+      xhr.open("PUT", `/setup-api/files?dir=${encodeURIComponent(dir)}&name=${encodeURIComponent(file.name)}&conflict=rename`);
       xhr.setRequestHeader("Content-Type", "application/octet-stream");
       xhr.upload.onprogress = (e) => {
         if (e.lengthComputable) onProgress(Math.round((e.loaded / e.total) * 100));
@@ -4672,12 +4700,12 @@ function ChromeDesktopInner() {
   // leave the screen empty).
   const phoneWindows = isMobile ? openWindows.filter((w) => !w.minimized && allApps.some((a) => a.id === w.appId)) : [];
   const phoneWindow = phoneWindows.length === 0 ? null : phoneWindows.reduce((a, b) => (a.zIndex > b.zIndex ? a : b));
-  // The Files windows that have been on the phone's screen on this page
-  // (TASK-3385): they stay mounted, hidden, while Home or another app is up,
-  // so an unsaved edit is still there when they come back. Only Files: every
-  // other app unmounts off screen as before (a Vault back at its PIN gate, an
-  // app frame's bridge gone). A window that closes is let go.
-  const phoneKeepId = phoneWindow?.appId === "files" ? phoneWindow.id : null;
+  // The windows of KEPT_HIDDEN's apps that have been on the phone's screen on
+  // this page (TASK-3385): they stay mounted, hidden, while Home or another app
+  // is up, so an unsaved edit is still there when they come back. A window that
+  // closes is let go.
+  const phoneApp = phoneWindow && allApps.find((a) => a.id === phoneWindow.appId);
+  const phoneKeepId = phoneApp && KEPT_HIDDEN.has(phoneApp.type) ? phoneWindow.id : null;
   // The phone's home screen out of sight: its icons keep the layout they have
   // (`homeCoveredRef`), and under the full-screen chat the whole desktop keeps
   // its height, so a keyboard moves nothing back there. Both are given back a
@@ -5408,7 +5436,7 @@ function ChromeDesktopInner() {
       {/* Windows — mobile: fullscreen, desktop: ChromeWindow */}
       {isMobile ? (
         // Mobile: the topmost non-minimized window (`phoneWindow`) full
-        // screen. A Files window that has been on screen and is not now stays
+        // screen. One of KEPT_HIDDEN's that has been on screen and is not now stays
         // mounted, hidden and inert, its in-app Back levels and modal effects
         // suspended (TASK-3385).
         openWindows.map((top) => {
@@ -5518,7 +5546,7 @@ function ChromeDesktopInner() {
             };
           })]}
         onSwitch={switchPhoneWindow}
-        onClose={(id) => (id === PHONE_CHAT_CARD ? closeChat() : closeWindow(id))}
+        onClose={(id) => (id === PHONE_CHAT_CARD ? closeChat() : askFirst(id) || closeWindow(id))}
         onDismiss={() => setRecentsOpen(false)}
       />
       {isMobile && backDepth > 0 && <PhoneGestureLayer onBack={phoneBack} />}
@@ -5631,7 +5659,8 @@ function ChromeDesktopInner() {
             for (const tab of kioskPages) kiosk.close(tab.id);
             return;
           }
-          setOpenWindows(prev => prev.filter(w => w.appId !== appId));
+          const asking = new Set(openWindows.filter((w) => w.appId === appId && askFirst(w.id)).map((w) => w.id));
+          setOpenWindows(prev => prev.filter(w => w.appId !== appId || asking.has(w.id)));
         }}
         onShelfSettings={() => openApp("settings")}
         onChatClick={() => setChatOpen(prev => !prev)}

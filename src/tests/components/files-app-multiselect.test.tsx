@@ -284,7 +284,7 @@ describe("FilesApp — upload destination", () => {
     fireEvent.click(within(dialog).getByTestId("files-upload-dialog-confirm"));
 
     await waitFor(() => expect(writes).toHaveLength(1));
-    expect(writes[0]).toMatchObject({ method: "PUT", url: "/setup-api/files?dir=Documents&name=hello.txt" });
+    expect(writes[0]).toMatchObject({ method: "PUT", url: "/setup-api/files?dir=Documents&name=hello.txt&conflict=fail" });
     await waitFor(() => expect(screen.getByTestId("files-status")).toHaveTextContent(t("files.uploadedTo", { ok: 1, total: 1, folder: "Documents" })));
   });
 
@@ -301,7 +301,7 @@ describe("FilesApp — upload destination", () => {
     fireEvent.dragOver(screen.getByTestId("files-grid"), { dataTransfer });
     fireEvent.drop(screen.getByTestId("files-grid"), { dataTransfer });
     await waitFor(() => expect(writes).toHaveLength(1));
-    expect(writes[0].url).toBe("/setup-api/files?dir=&name=here.txt");
+    expect(writes[0].url).toBe("/setup-api/files?dir=&name=here.txt&conflict=fail");
     expect(desktopDrop).not.toHaveBeenCalled();
     expect(desktopEnter).not.toHaveBeenCalled();
     // Over the sidebar's heading nothing takes it — and the browser must not
@@ -318,7 +318,41 @@ describe("FilesApp — upload destination", () => {
     fireEvent.dragOver(entry("Projects"), { dataTransfer });
     fireEvent.drop(entry("Projects"), { dataTransfer });
     await waitFor(() => expect(writes).toHaveLength(1));
-    expect(writes[0].url).toBe("/setup-api/files?dir=Projects&name=dropped.txt");
+    expect(writes[0].url).toBe("/setup-api/files?dir=Projects&name=dropped.txt&conflict=fail");
+  });
+});
+
+// TASK-4061: an upload onto a taken name asks what a move asks, and replaces nothing.
+describe("FilesApp — uploading onto names that are taken", () => {
+  const dropTwo = async () => {
+    answers = [
+      { status: 409, body: { code: "conflict", error: "exists" } },
+      { status: 200, body: { ok: true } },
+    ];
+    await open();
+    const dataTransfer = { types: ["Files"], files: [new File(["x"], "a.txt"), new File(["y"], "new.txt")], getData: () => "", dropEffect: "" };
+    fireEvent.drop(screen.getByTestId("files-grid"), { dataTransfer });
+    const question = await screen.findByTestId("files-conflict-dialog");
+    // The free name went up; only the taken one is asked about.
+    expect(writes.map((w) => w.url)).toEqual(["a.txt", "new.txt"].map((n) => `/setup-api/files?dir=&name=${n}&conflict=fail`));
+    expect(question).toHaveTextContent(t("files.conflictTitle", { folder: t("files.home") }));
+    expect(question).toHaveTextContent(t("files.conflictOne", { name: "a.txt" }));
+    return question;
+  };
+
+  it("keep both sends the taken one again, to be numbered", async () => {
+    fireEvent.click(within(await dropTwo()).getByTestId("files-conflict-keep-both"));
+    await waitFor(() => expect(writes).toHaveLength(3));
+    expect(writes[2].url).toBe("/setup-api/files?dir=&name=a.txt&conflict=rename");
+    expect(screen.queryByTestId("files-conflict-dialog")).toBeNull();
+  });
+
+  it("skip sends nothing more", async () => {
+    fireEvent.click(within(await dropTwo()).getByTestId("files-conflict-skip"));
+    expect(screen.queryByTestId("files-conflict-dialog")).toBeNull();
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    expect(writes).toHaveLength(2);
+    expect(screen.getByTestId("files-status")).toHaveTextContent(t("files.uploadedCount", { ok: 1, total: 2 }));
   });
 });
 

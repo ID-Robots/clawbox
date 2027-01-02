@@ -2,6 +2,8 @@
 
 import { memo, useState, useRef, useCallback, useEffect, useLayoutEffect, useMemo, ReactNode } from "react";
 import { useT } from "@/lib/i18n";
+import { MobileBackSuspended } from "@/lib/mobile-back";
+import { askUnsaved } from "@/lib/unsaved-work";
 import { WindowChromeContext, chromeFor, type WindowChrome, type WindowTone } from "@/lib/window-chrome";
 import { createPortal } from "react-dom";
 import * as kv from "@/lib/client-kv";
@@ -50,6 +52,8 @@ interface ChromeWindowProps {
   onMinimize?: () => void;
   onGeometryChange?: (geo: { x: number; y: number; width: number; height: number }) => void;
   minimized?: boolean;
+  /** Minimized, the app stays on the page, hidden, with all it holds (TASK-4061). Otherwise it leaves the page. */
+  keepMinimized?: boolean;
   rightInset?: number;
   /** The strip a chat docked to the LEFT takes, as `rightInset` is the right-hand one's. */
   leftInset?: number;
@@ -160,6 +164,7 @@ function ChromeWindow({
   onMinimize,
   onGeometryChange,
   minimized = false,
+  keepMinimized = false,
   rightInset = 0,
   leftInset = 0,
   centred = false,
@@ -667,8 +672,11 @@ function ChromeWindow({
     // whatever geometry the window ended in — the strip beside a docked chat
     // it was fitted to, or a snap after the owner's own resize — as the
     // app's remembered size (the sweep of 2026-09-07 and its review).
-    setClosing(true);
-    setTimeout(() => onClose(), 150);
+    const close = () => {
+      setClosing(true);
+      setTimeout(() => onClose(), 150);
+    };
+    if (!askUnsaved(windowRef.current, close)) close();
   }, [onClose, appId]);
 
   const handleMaximize = useCallback(() => {
@@ -897,7 +905,10 @@ function ChromeWindow({
     }, 250);
   }, [onMinimize]);
 
-  if (minimized && !restoring) return null;
+  // Kept only once it has been on screen: a reload mounts no app that nobody looks at.
+  const [seen, setSeen] = useState(!minimized);
+  if (!minimized && !seen) setSeen(true);
+  if (minimized && !(keepMinimized && seen)) return null;
 
   // Maximized: `edgeGap` from the screen and the shelf, square corners — exactly
   // what a snapped window is. Beside a docked chat it ends where `rightInset`
@@ -933,11 +944,14 @@ function ChromeWindow({
       data-active={isActive ? "true" : "false"}
       data-maximized={maximized ? "true" : undefined}
       data-snapped={snapped ?? undefined}
-      className={`fixed flex flex-col overflow-hidden ${
+      inert={minimized}
+      // dom-capture.ts's IGNORE_ATTRIBUTE: a picture of the desktop leaves it out.
+      data-screenshot-ignore={minimized ? "" : undefined}
+      className={`fixed flex flex-col overflow-hidden ${minimized ? "" : `${
         opening ? "chrome-window-opening" : ""
       } ${closing ? "chrome-window-closing" : ""} ${
         minimizing ? "chrome-window-minimizing" : ""
-      } ${restoring ? "chrome-window-restoring" : ""}`}
+      } ${restoring ? "chrome-window-restoring" : ""}`}`}
       style={{
         ...windowStyle,
         zIndex,
@@ -947,6 +961,8 @@ function ChromeWindow({
         transition: snapped && !isDragging
           ? "left 0.2s ease-out, top 0.2s ease-out, width 0.2s ease-out, height 0.2s ease-out, opacity 0.15s, box-shadow 0.15s"
           : "opacity 0.15s, box-shadow 0.15s",
+        // Opacity too, as on the phone (page.tsx): a child with a transition would stay drawn for its length.
+        ...(minimized ? { visibility: "hidden" as const, opacity: 0, transition: "none" } : {}),
       }}
       // Every press, the active window's too: the floating chat or the
       // top-right bubbles may stand over the window in front, and a press is
@@ -1015,8 +1031,10 @@ function ChromeWindow({
       </div>
 
       {/* Content */}
-      <div ref={contentRef} data-chrome-window-content="true" className="flex-1 overflow-hidden" style={{ background: palette.ground }}>
-        <WindowChromeContext.Provider value={chrome}>{children}</WindowChromeContext.Provider>
+      <div ref={contentRef} data-chrome-window-content="true" className="flex-1 overflow-hidden" style={{ background: palette.ground, contentVisibility: minimized ? "hidden" : undefined }}>
+        <MobileBackSuspended value={minimized}>
+          <WindowChromeContext.Provider value={chrome}>{children}</WindowChromeContext.Provider>
+        </MobileBackSuspended>
       </div>
 
       {/* Resize handles — hidden when maximized/snapped */}

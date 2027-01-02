@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useOffScreen } from "@/lib/mobile-back";
 import { Bar, Button, Loading, Note, Pad, Row, Section, Status, Tag } from "@/components/kit";
 import { useT } from "@/lib/i18n";
 import { useTr } from "@/lib/i18n-floor";
@@ -388,11 +389,13 @@ export default function ClusterPanel({ onUnavailable }: {
     }
   }, []);
 
+  const offScreen = useOffScreen();
   useEffect(() => {
+    if (offScreen) return;
     void read();
     const iv = setInterval(() => void read(), POLL_MS);
     return () => clearInterval(iv);
-  }, [read]);
+  }, [read, offScreen]);
 
   if (gone) return null;
 
