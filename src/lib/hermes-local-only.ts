@@ -41,7 +41,7 @@ import { HERMES_LOCAL_TTS_PROVIDER } from "@/lib/hermes-tts";
 import { hermesJobFiles } from "@/lib/job-alerts-sources";
 import { getLocalAiOpenAiBaseUrl } from "@/lib/local-ai-runtime";
 import { getLocalAiToken } from "@/lib/local-ai-token";
-import { isStaffAgentId } from "@/lib/org-staff-policy";
+import { isPersonProfile, isStaffAgentId } from "@/lib/org-staff-policy";
 import { reconcileHermesChannelAudio } from "@/lib/stt-channel";
 
 /** One switch for both editions (the exclusive route). */
@@ -489,8 +489,8 @@ export async function turnHermesLocalOnlyOn(): Promise<{ warning?: string }> {
   const main = path.dirname(hermesConfigPath());
   for (const jobs of await hermesJobFiles()) {
     const home = path.dirname(path.dirname(jobs));
-    // A member of staff's gets the plugin before each turn (src/lib/hermes-staff-profile.ts).
-    if (isStaffAgentId(path.basename(home)) || (await loadsGuard(home, configs[hermesConfigPath(home)]))) continue;
+    // A member of staff's, and a person's own, gets the plugin before each turn (src/lib/hermes-staff-profile.ts).
+    if (isStaffAgentId(path.basename(home)) || isPersonProfile(path.basename(home)) || (await loadsGuard(home, configs[hermesConfigPath(home)]))) continue;
     throw new HermesLocalOnlyError(409, home === main
       ? "A part of Hermes that Local-only mode needs is not loaded. Restart this ClawBox, then try again."
       : `The Hermes profile "${path.basename(home)}" would not keep to Local-only mode: it does not load ClawBox's plugin. Remove it, or make it again as a copy of the main one (hermes profile create NAME --clone), then try again.`, "guard_missing");

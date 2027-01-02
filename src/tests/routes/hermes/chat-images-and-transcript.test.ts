@@ -70,6 +70,10 @@ vi.mock("@/lib/owner-session", async (importOriginal) => ({
 
 // A member's turn runs only once the running dashboard has loaded the staff
 // guard (src/lib/hermes-staff-profile.ts staffGuardLoaded): it has, here.
+vi.mock("@/lib/hermes-staff-profile", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/hermes-staff-profile")>()),
+  ensurePersonHermesProfile: async (username: string) => ({ profile: `clawbox-person-${username}`, home: "/nowhere", folder: "/nowhere/workspace" }),
+}));
 vi.mock("@/lib/hermes-plugin-set", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/hermes-plugin-set")>()),
   readLoadedHermesPlugins: async () => ["clawbox_staff_guard"],

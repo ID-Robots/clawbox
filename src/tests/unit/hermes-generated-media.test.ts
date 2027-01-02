@@ -87,6 +87,16 @@ describe("adopting a picture the agent drew", () => {
     expect(fs.existsSync(source)).toBe(true);
   });
 
+  it("takes nothing of the owner's for a person who is not the owner, only what their own turn drew (TASK-4301)", async () => {
+    const { adoptHermesGeneratedImages } = await load();
+    const profileHome = path.join(home, ".hermes", "profiles", "clawbox-person-maria");
+    const owners = writeCachedImage("owners.png");
+    const sent = writeImage(path.join(home, "data", "chat-media", "chat-attachments", "1", "owners.png"));
+    const own = writeImage(path.join(profileHome, "cache", "images", "own.png"));
+    expect(await adoptHermesGeneratedImages([owners, sent], undefined, { notOwner: true, profileHome })).toEqual([]);
+    expect(await adoptHermesGeneratedImages([own], undefined, { notOwner: true, profileHome })).toHaveLength(1);
+  });
+
   it("refuses a symlink that points out of the image cache", async () => {
     fs.mkdirSync(cacheDir(), { recursive: true });
     const secret = path.join(home, ".hermes", ".env");

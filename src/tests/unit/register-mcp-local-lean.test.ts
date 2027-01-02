@@ -135,10 +135,20 @@ d("register-mcp.sh — the staff guard", () => {
     const dir = path.join(pluginsDir, STAFF);
     expect(fs.readdirSync(dir).sort()).toEqual(["__init__.py", "clawbox-paths.json", "org-staff-policy.json", "plugin.yaml", "staff_guard.py"]);
     expect(fs.readFileSync(path.join(dir, "org-staff-policy.json"), "utf-8")).toBe(fs.readFileSync(path.join(REPO, "config/org-staff-policy.json"), "utf-8"));
-    expect(JSON.parse(fs.readFileSync(path.join(dir, "clawbox-paths.json"), "utf-8"))).toEqual({ attachments: path.join(REPO, "data/chat-media/chat-attachments"), mediaOwners: path.join(REPO, "data/chat-media-owners.json") });
+    expect(JSON.parse(fs.readFileSync(path.join(dir, "clawbox-paths.json"), "utf-8"))).toEqual({ attachments: path.join(REPO, "data/chat-media/chat-attachments"), mediaOwners: path.join(REPO, "data/chat-media-owners.json"), checkout: REPO, apartSince: expect.any(Number) });
     const enabled = (readConfig().plugins as { enabled: string[] }).enabled;
     expect(enabled).toEqual(["clawai", "clawbox_email_directives", LEAN, STAFF, "clawbox_spend_cap"]);
     expect(r.stdout).toContain(`enabled the ${STAFF} plugin`);
+  });
+
+  it("keeps since when people's chats are apart, whatever boot it is", () => {
+    fs.writeFileSync(configPath, "plugins:\n  enabled:\n    - clawai\n");
+    run();
+    const record = path.join(pluginsDir, STAFF, "clawbox-paths.json");
+    const first = JSON.parse(fs.readFileSync(record, "utf-8"));
+    fs.writeFileSync(record, JSON.stringify({ ...first, apartSince: 1_790_000_000, checkout: "/elsewhere" }));
+    run();
+    expect(JSON.parse(fs.readFileSync(record, "utf-8"))).toEqual({ ...first, apartSince: 1_790_000_000 });
   });
 });
 

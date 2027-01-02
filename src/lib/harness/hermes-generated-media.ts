@@ -182,7 +182,7 @@ interface AdoptionRoot {
  * path the model simply invented — is refused, and a refused picture costs a
  * card, never the reply.
  */
-async function adoptionRoots(mediaRoot: string | null, cacheOnly = false, profileHome?: string): Promise<AdoptionRoot[]> {
+async function adoptionRoots(mediaRoot: string | null, cacheOnly = false, profileHome?: string, notOwner = false): Promise<AdoptionRoot[]> {
   const roots: AdoptionRoot[] = [];
   const add = async (dir: string, guarded: boolean) => {
     if (!dir) return;
@@ -199,7 +199,9 @@ async function adoptionRoots(mediaRoot: string | null, cacheOnly = false, profil
   // The cache FIRST, and the order is load-bearing: it sits inside the browse
   // root, so a later, guarded root would otherwise claim it and the guard would
   // refuse it for being under `~/.hermes`.
-  await add(hermesImageCacheDir(), false);
+  // Not for a person who is not the owner, whose turn draws into their own
+  // profile's (TASK-4301): this one is the owner's.
+  if (!notOwner || !profileHome) await add(hermesImageCacheDir(), false);
   // An agent role's turn (TASK-3711) runs on its own profile, whose image tool
   // draws into THAT profile's cache: the same kind of root, ahead of the browse
   // root for the same reason.
@@ -221,7 +223,8 @@ async function adoptionRoots(mediaRoot: string | null, cacheOnly = false, profil
   // DATA_DIR guard would then refuse it and the customer would lose a picture
   // that works today. Unguarded for the same reason as the cache: `chat/media`
   // already serves this exact tree to this exact session.
-  await add(mediaRoot ?? "", false);
+  // For the same person it holds everybody's chat files, so it is left out too.
+  if (!notOwner) await add(mediaRoot ?? "", false);
   await add(filesBrowseRoot(), true);
   // Where a shell-improvising agent writes when it does not write beside itself.
   await add(os.tmpdir(), true);
@@ -287,7 +290,7 @@ export async function adoptHermesGeneratedImages(
   sources: readonly string[],
   mediaRoot?: string | null,
   /** A member of staff's turn on an organisation box: adopt from the agent's image cache only. An agent role's turn: its profile's home as well. */
-  options: { cacheOnly?: boolean; profileHome?: string } = {},
+  options: { cacheOnly?: boolean; profileHome?: string; notOwner?: boolean } = {},
 ): Promise<string[]> {
   if (!sources.length) return [];
   // Resolved ONCE per turn, by the caller, and threaded through. Resolving it
@@ -297,7 +300,7 @@ export async function adoptHermesGeneratedImages(
   // the only thing able to adopt it — the path gone from the sentence and no
   // card in its place. A caller with no root of its own says so, and gets one.
   const resolved = mediaRoot === undefined ? await servableMediaRoot() : mediaRoot;
-  const roots = await adoptionRoots(resolved, options.cacheOnly === true, options.profileHome);
+  const roots = await adoptionRoots(resolved, options.cacheOnly === true, options.profileHome, options.notOwner === true);
   // No root resolves on this box, so there is nowhere a picture could be.
   if (!roots.length) return [];
 

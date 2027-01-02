@@ -42,6 +42,11 @@ vi.mock("@/lib/hermes-model-options", () => ({
   isPairAllowed: () => true,
   shouldEnforcePairing: () => false,
 }));
+vi.mock("@/lib/hermes-staff-profile", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/hermes-staff-profile")>()),
+  ensurePersonHermesProfile: async (username: string) => ({ profile: `clawbox-person-${username}`, home: `${box.root}/hermes/profiles/clawbox-person-${username}`, folder: `${box.root}/none` }),
+  staffGuardLoaded: async () => true,
+}));
 vi.mock("@/lib/harness/hermes-turn-record", () => ({
   withHermesStateHome: (_home: unknown, fn: () => unknown) => fn(),
   readHermesTurn: async () => null,

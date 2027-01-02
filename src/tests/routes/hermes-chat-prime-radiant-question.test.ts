@@ -62,6 +62,7 @@ vi.mock("@/lib/org-mode-server", async (importOriginal) => ({
 }));
 vi.mock("@/lib/hermes-staff-profile", () => ({
   ensureStaffHermesProfile: async () => ({ profile: "clawbox-staff-maria", folder: "/tmp/none", home: "/tmp/none" }),
+  ensurePersonHermesProfile: async () => ({ profile: "clawbox-person-maria", folder: "/tmp/none", home: "/tmp/none" }),
   staffGuardLoaded: async () => true,
   staffHermesProfilePaths: () => ({ folder: "/tmp/none" }),
 }));

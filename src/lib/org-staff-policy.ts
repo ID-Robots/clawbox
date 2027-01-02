@@ -33,6 +33,16 @@ export const STAFF_HERMES_TOOLS = Object.freeze({
   readTools: Object.freeze([...table.hermes.readTools]) as readonly string[],
 });
 
+/** What the assistant of a person who is not the owner is built with on a home box (Hermes only, TASK-4301). */
+export const PERSON_HERMES_TOOLS = Object.freeze({
+  toolsets: Object.freeze([...table.person.toolsets]) as readonly string[],
+  optionalToolsets: Object.freeze([...table.person.optionalToolsets]) as readonly string[],
+  disabledToolsets: Object.freeze([...table.person.disabledToolsets]) as readonly string[],
+});
+
+/** The slash commands such a person may send on Hermes, without the slash. */
+export const PERSON_SLASH_COMMANDS: readonly string[] = Object.freeze([...table.person.slashCommands]);
+
 /** ClawBox usernames (src/lib/username-rules.ts); anything else names no member of staff. */
 const USERNAME_RE = /^[a-z_][a-z0-9_-]{0,31}$/;
 
@@ -51,6 +61,16 @@ export function staffUsernameFromAgentId(agentId: unknown): string | null {
 /** Is this id one of ClawBox's staff agents/profiles? */
 export function isStaffAgentId(agentId: unknown): boolean {
   return staffUsernameFromAgentId(agentId) !== null;
+}
+
+/** The Hermes profile of a person who is not the owner on a home box, or null for a name that is not a username. */
+export function personProfileId(username: string): string | null {
+  return typeof username === "string" && USERNAME_RE.test(username) ? `${table.person.profilePrefix}${username}` : null;
+}
+
+/** Is this the name of such a profile? */
+export function isPersonProfile(name: unknown): boolean {
+  return typeof name === "string" && name.startsWith(table.person.profilePrefix);
 }
 
 // ─── Slash commands ─────────────────────────────────────────────────────────
@@ -121,4 +141,24 @@ export function staffCommandRefusal(command: string): string {
 export function isStaffCatalogueCommand(name: unknown): boolean {
   if (typeof name !== "string") return false;
   return STAFF_SLASH_COMMANDS.includes(name.trim().replace(/^\//, "").toLowerCase());
+}
+
+/**
+ * The slash command in a message that a person who is not the owner may not
+ * send on a home box that runs Hermes, or null. Hermes reads a command only at
+ * the start of a message.
+ */
+export function refusedPersonCommand(message: string): string | null {
+  const command = /^\/([A-Za-z][\w-]*)(?=$|[\s:])/.exec(message.trim());
+  return command && !PERSON_SLASH_COMMANDS.includes(command[1].toLowerCase()) ? `/${command[1]}` : null;
+}
+
+/** The same for a row of the command catalogue, as `isStaffCatalogueCommand` reads one. */
+export function isPersonCatalogueCommand(name: unknown): boolean {
+  return typeof name === "string" && PERSON_SLASH_COMMANDS.includes(name.trim().replace(/^\//, "").toLowerCase());
+}
+
+/** The sentence they read then. */
+export function personCommandRefusal(command: string): string {
+  return `${command} works only in the owner's chat on this ClawBox. Ask for it in plain words, or use the app on the desktop.`;
 }

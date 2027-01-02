@@ -20,11 +20,23 @@ import { chatKeyUser, defaultTranscriptKeyFor, mayUseChatKey, type ChatPrincipal
 import { transcriptKeyIsSafe } from "@/lib/harness/transcript-key";
 import { readOrgModeStrict } from "@/lib/org-mode-server";
 
-/** The person a chat request speaks for; the owner for the agent's bearer (and for no session, which middleware already refused). */
-export async function chatPrincipalOf(request: Request): Promise<ChatPrincipal> {
+/**
+ * The person a chat request speaks for; the owner for the agent's bearer (and
+ * for no session, which middleware already refused). Null for a session whose
+ * person cannot be told here (the list of people could not be read just now):
+ * nobody's chats then, never the owner's.
+ */
+export async function chatPrincipalOf(request: Request): Promise<ChatPrincipal | null> {
   const person = await personSession(request);
-  return person ?? { username: getSystemUsername(), isOwner: true };
+  if (person) return person;
+  return /(?:^|;\s*)clawbox_session=/.test(request.headers.get("cookie") ?? "") ? null : { username: getSystemUsername(), isOwner: true };
 }
+
+/** What a route answers when `chatPrincipalOf` cannot tell. */
+export const SESSION_UNKNOWN = Object.freeze({
+  error: "Who is signed in could not be checked just now. Try again in a moment.",
+  code: "session_unknown",
+} as const);
 
 /**
  * Who may call the assistant (src/lib/call/), in the conversations
@@ -40,7 +52,7 @@ export async function callPrincipalOf(request: Request): Promise<ChatPrincipal |
 
 export type TranscriptKeyVerdict =
   | { ok: true; key: string; principal: ChatPrincipal }
-  | { ok: false; status: 400 | 403; error: string; code: "invalid_session_key" | "not_your_chat" };
+  | { ok: false; status: 400 | 403 | 503; error: string; code: "invalid_session_key" | "not_your_chat" | "session_unknown" };
 
 /**
  * The transcript a request names — or, when it names none, the caller's own
@@ -50,6 +62,7 @@ export type TranscriptKeyVerdict =
  */
 export async function transcriptKeyFor(request: Request, raw: unknown): Promise<TranscriptKeyVerdict> {
   const principal = await chatPrincipalOf(request);
+  if (!principal) return { ok: false, status: 503, ...SESSION_UNKNOWN };
   const key = typeof raw === "string" && raw ? raw : defaultTranscriptKeyFor(principal);
   if (!transcriptKeyIsSafe(key)) {
     return { ok: false, status: 400, error: "Invalid session key", code: "invalid_session_key" };
@@ -70,7 +83,11 @@ export async function transcriptKeyFor(request: Request, raw: unknown): Promise<
 // other users is), which a user may not resume and the owner may.
 
 const SESSION_KEYS_PATH = path.join(DATA_DIR, "hermes-chat-sessions.json");
-const MAX_SESSION_KEYS = 2_000;
+const MAX_SESSION_KEYS = 10_000;
+// A removed user's sessions: nobody resumes one, and the record keeps them out
+// of what the owner's assistant finds in its past chats (scripts/hermes-plugins/
+// clawbox_staff_guard), where those from before TASK-4301 lie.
+const REMOVED_USER_KEY = "removed-user";
 // The dashboard's timestamped ids, and from Hermes v0.22.4 the gateway's
 // `local-` + 64 hex that a `hermes chat` turn opens (the chat route's rule).
 const SESSION_ID_RE = /^(?:[0-9]{8}_[0-9]{6}_[0-9a-f]{6}|local-[0-9a-f]{64})$/;
@@ -120,17 +137,18 @@ export function hermesSessionFor(principal: ChatPrincipal, requested: string): s
   if (!requested) return "";
   const key = readSessionKeys()[requested];
   if (key === undefined) return principal.isOwner ? requested : "";
+  if (key === REMOVED_USER_KEY) return "";
   return mayUseChatKey(principal, key) ? requested : "";
 }
 
-/** Forget a removed user's sessions. Best effort. */
+/** Take a removed user's sessions from their name, so nobody has them. Best effort. */
 export function forgetHermesSessionsOf(username: string): void {
   try {
     const all = readSessionKeys();
     let changed = false;
     for (const [id, key] of Object.entries(all)) {
       if (chatKeyUser(key) === username) {
-        delete all[id];
+        all[id] = REMOVED_USER_KEY;
         changed = true;
       }
     }

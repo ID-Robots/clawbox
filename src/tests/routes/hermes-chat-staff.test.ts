@@ -24,6 +24,8 @@ const profileMock = vi.hoisted(() => vi.fn());
 const stateHomes = vi.hoisted(() => [] as Array<string | null | undefined>);
 /** The organisation switch as `readOrgMode` reads it, and the member's own profile folder. */
 const org = vi.hoisted(() => ({ on: false, folder: "/h/.hermes/profiles/clawbox-staff-maria/workspace" }));
+/** Is the caller the owner? */
+const who = vi.hoisted(() => ({ owner: false }));
 const recordReplyMock = vi.hoisted(() => vi.fn());
 /** Real paths recorded as the member's (src/lib/chat-media-owners.ts). */
 const owned = vi.hoisted(() => new Set<string>());
@@ -80,7 +82,7 @@ vi.mock("@/lib/hermes-staff-profile", () => ({
   staffHermesProfilePaths: vi.fn(() => ({ folder: org.folder })),
 }));
 vi.mock("@/lib/chat-scope-server", () => ({
-  transcriptKeyFor: vi.fn(async () => ({ ok: true, key: "desktop-user-maria", principal: { username: "maria", isOwner: false } })),
+  transcriptKeyFor: vi.fn(async () => ({ ok: true, key: "desktop-user-maria", principal: { username: "maria", isOwner: who.owner } })),
   hermesSessionFor: vi.fn((_who: unknown, id: string) => id),
   noteHermesSession: vi.fn(),
 }));
@@ -128,6 +130,7 @@ beforeEach(() => {
   memberMock.mockResolvedValue({ username: "maria" });
   profileMock.mockResolvedValue(STAFF);
   stateHomes.length = 0;
+  who.owner = false;
   org.on = false;
   localOnly.model = null;
   recordReplyMock.mockReset();
@@ -146,6 +149,7 @@ describe("Local-only mode (TASK-3993)", () => {
 
   it("lends an open conversation the box's model turn by turn, whatever the page still names", async () => {
     memberMock.mockResolvedValue(null);
+    who.owner = true;
     await POST(post({ message: "hello", model: "claude-opus", provider: "anthropic", sessionId: "20261111_100000_abcdef" }));
     expect(openTurnMock.mock.calls[0][0]).toMatchObject({ model: "gemma4-e2b-it-q4_0", provider: "clawlocal", modelForThisTurnOnly: true });
   });
@@ -314,8 +318,9 @@ describe("a box whose organisation switch cannot be read", () => {
   });
 });
 
-describe("the owner (and a home box's user)", () => {
+describe("the owner", () => {
   beforeEach(() => {
+    who.owner = true;
     memberMock.mockResolvedValue(null);
   });
 

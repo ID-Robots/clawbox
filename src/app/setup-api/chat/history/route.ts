@@ -72,7 +72,7 @@ async function sessionKeyOf(req: NextRequest): Promise<{ key: string } | { refus
   return {
     refusal: verdict.status === 400
       ? NextResponse.json(BAD_KEY, { status: 400 })
-      : NextResponse.json({ error: verdict.error, code: verdict.code }, { status: 403 }),
+      : NextResponse.json({ error: verdict.error, code: verdict.code }, { status: verdict.status }),
   };
 }
 

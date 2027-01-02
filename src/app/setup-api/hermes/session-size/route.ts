@@ -4,8 +4,7 @@ import { NextResponse } from "next/server";
 import { roleIdFromAgentId } from "@/lib/agent-roles";
 import { getActiveHarness } from "@/lib/harness";
 import { readHermesSessionBytes, withHermesStateHome } from "@/lib/harness/hermes-turn-record";
-import { staffHermesProfilePaths } from "@/lib/hermes-staff-profile";
-import { orgMemberStrictOf } from "@/lib/org-mode-server";
+import { ownHermesProfileOf } from "@/lib/hermes-staff-profile";
 import { readHermesConfigValue } from "@/lib/hermes-config-yaml";
 import { getLlamaCppServerContextSize } from "@/lib/llamacpp";
 import { requireSession } from "@/lib/route-auth";
@@ -90,14 +89,14 @@ export async function GET(request: Request) {
 }
 
 async function measure(request: Request, sessionId: string, roleHome: string | undefined) {
-  // A member of staff's conversations are in their own profile's store
-  // (src/lib/hermes-staff-profile.ts), and only those are measured for them;
-  // a box whose switch cannot be read measures nothing for a non-owner.
-  const member = await orgMemberStrictOf(request);
-  const home = roleHome ?? (member && member !== "unknown" ? staffHermesProfilePaths(member.username)?.home : undefined);
+  // The conversations of a member of staff, and of anyone else who is not the
+  // owner, are in their own profile's store (src/lib/hermes-staff-profile.ts),
+  // and only those are measured for them; nothing is when whose they are cannot be told.
+  const own = roleHome ? null : await ownHermesProfileOf(request);
+  const home = roleHome ?? (own && own !== "unknown" ? own.home : undefined);
   const window = getLlamaCppServerContextSize("hermes");
   const [bytes, limit] = await Promise.all([
-    member && !home ? Promise.resolve(null) : withHermesStateHome(home, () => readHermesSessionBytes(sessionId)),
+    own === "unknown" ? Promise.resolve(null) : withHermesStateHome(home, () => readHermesSessionBytes(sessionId)),
     compressionLimit(window, roleHome),
   ]);
   return NextResponse.json(
