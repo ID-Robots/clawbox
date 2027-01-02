@@ -106,8 +106,23 @@ function getSavedSize(appId: string | undefined, defaultWidth: number, defaultHe
   return { width: defaultWidth, height: defaultHeight };
 }
 
+/** Where the floating chat stands, in the layout's own numbers (not its entrance's scale); null while there is none. */
+function floatingChatRect(): WindowRect | null {
+  const el = typeof document === "undefined" ? null : document.querySelector<HTMLElement>("[data-chat-floating]");
+  return el && { x: el.offsetLeft, y: el.offsetTop, width: el.offsetWidth, height: el.offsetHeight };
+}
+
+/** The x that centres a window on the wider side of a floating chat (TASK-4312); null when the chat is not on this screen or the window does not fit there. */
+function besideChat(width: number, area: WindowRect, chat: WindowRect): number | null {
+  const chatRight = chat.x + chat.width, areaRight = area.x + area.width;
+  if (chat.x >= areaRight || chatRight <= area.x || chat.y >= area.y + area.height || chat.y + chat.height <= area.y) return null;
+  const left = chat.x - area.x, right = areaRight - chatRight;
+  if (width > Math.max(left, right)) return null;
+  return left >= right ? area.x + (left - width) / 2 : chatRight + (right - width) / 2;
+}
+
 // Calculate initial centered position within available space
-function getInitialPosition(width: number, height: number, rInset = 0, lInset = 0) {
+function getInitialPosition(width: number, height: number, rInset = 0, lInset = 0, chat: WindowRect | null = null) {
   if (typeof window === "undefined") return { x: 100, y: 50 };
   // Centred on the MAIN monitor's work area — the viewport with one screen:
   // the strip between the kiosk bar (0 without one) and the shelf.
@@ -121,7 +136,8 @@ function getInitialPosition(width: number, height: number, rInset = 0, lInset = 
   // of a strip-wide window — where its controls live — under the panel, so
   // the window ends DESKTOP_GAP before the chat's edge, the margin the
   // desktop's floating surfaces keep from each other.
-  const x = area.x + (rInset > 0 || lInset > 0 ? Math.min(centredX, Math.max(DESKTOP_GAP, maxWidth - DESKTOP_GAP - width)) : centredX);
+  const beside = chat && !rInset && !lInset ? besideChat(width, area, chat) : null;
+  const x = beside ?? area.x + (rInset > 0 || lInset > 0 ? Math.min(centredX, Math.max(DESKTOP_GAP, maxWidth - DESKTOP_GAP - width)) : centredX);
   return {
     // Never past the screen: a window as wide as the free part, or wider than
     // what a very wide chat leaves, gives up its margin first.
@@ -193,12 +209,14 @@ function ChromeWindow({
       // two monitors keeps its width; see `fitPlacedWindow`).
       ? fitPlacedWindow({ ...initialPosition, ...(initialSize || getSavedSize(appId, defaultWidth, defaultHeight)) })
       : fitWindowSize(initialSize || getSavedSize(appId, defaultWidth, defaultHeight), rightInset, undefined, leftInset));
+  // Read once, as the window opens: the chat moving later moves no window.
+  const [chatAtOpen] = useState(floatingChatRect);
   const [position, setPosition] = useState(() => (
     initialSnapRect
       ? { x: initialSnapRect.x, y: initialSnapRect.y }
       : initialPosition
         ? clampWindowPosition({ ...initialPosition, ...size })
-        : getInitialPosition(size.width, size.height, rightInset, leftInset)
+        : getInitialPosition(size.width, size.height, rightInset, leftInset, chatAtOpen)
   ));
   const [maximized, setMaximized] = useState(initialMaximized);
   const [snapped, setSnapped] = useState<SnapZone>(initialSnapRect ? initialSnapped : null);
@@ -832,7 +850,7 @@ function ChromeWindow({
       }
       if (centredSizeRef.current) {
         const fitted = fitWindowSize(centredSizeRef.current, rightInset, undefined, leftInset);
-        const at = getInitialPosition(fitted.width, fitted.height, rightInset, leftInset);
+        const at = getInitialPosition(fitted.width, fitted.height, rightInset, leftInset, chatAtOpen);
         setSize((s) => (s.width === fitted.width && s.height === fitted.height ? s : fitted));
         setPosition((p) => (p.x === at.x && p.y === at.y ? p : at));
         return;
@@ -861,7 +879,7 @@ function ChromeWindow({
     relayout();
     window.addEventListener("resize", relayout);
     return () => window.removeEventListener("resize", relayout);
-  }, [maximized, snapped, rightInset, leftInset, barInset, deskScreens]);
+  }, [maximized, snapped, rightInset, leftInset, barInset, deskScreens, chatAtOpen]);
 
   // Maximized, snapped, set free: the desktop hears each change (not the
   // mount — it already knows how the window started) so a refresh brings the

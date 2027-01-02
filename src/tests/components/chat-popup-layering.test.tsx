@@ -101,6 +101,20 @@ describe("the floating chat's place in the stacking order", () => {
   });
 });
 
+describe("the mark a new window is placed beside (TASK-4312)", () => {
+  it.each([
+    ["the floating chat", {}, true],
+    ["a docked chat", { initialPanelWidth: 420 }, false],
+    ["a tablet's chat", { tabletPanelWidth: 420 }, false],
+    ["a phone's chat", { mobile: true }, false],
+    ["a chat tab in a window of its own", { windowSession: "agent:main:clawbox-abcdefabcdef" }, false],
+  ])("%s", async (_, props, marked) => {
+    render(<ChatPopup isOpen onClose={() => {}} {...props} />);
+    const popup = await screen.findByTestId("chat-popup");
+    await waitFor(() => expect(popup.hasAttribute("data-chat-floating")).toBe(marked));
+  });
+});
+
 describe("a docked chat on a phone", () => {
   it("is drawn full-screen instead of at its desktop geometry", async () => {
     render(<ChatPopup isOpen onClose={() => {}} initialPanelWidth={765} mobile />);
