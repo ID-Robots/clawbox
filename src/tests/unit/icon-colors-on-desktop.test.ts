@@ -73,6 +73,7 @@ beforeEach(async () => {
   projects = await import("@/lib/code-projects");
 });
 afterEach(() => {
+  vi.restoreAllMocks();
   restore();
   fs.rmSync(root, { recursive: true, force: true });
 });
@@ -108,19 +109,42 @@ describe("a colour named after the app was made", () => {
     expect([tile("notes"), meta("notes"), notices("notes").at(-1)]).toEqual([NAMED, NAMED, NAMED]);
   });
 
-  it("by a rebuild while the picture was being drawn: the tile keeps the picture's colour", async () => {
-    await projects.initProject("site", "site", { template: "blank" });
-    let letGo!: () => void;
-    const gate = new Promise<void>((resolve) => { letGo = resolve; });
+  /** An app whose first picture is being drawn; `end` lets that drawing succeed or fail. */
+  async function whileDrawing() {
+    let end!: (ok: boolean) => void;
+    const gate = new Promise<void>((resolve, reject) => { end = (ok) => (ok ? resolve() : reject(new Error("no picture"))); });
     mocks.generate.mockImplementationOnce(async () => { await gate; return picture(); });
+    await projects.initProject("site", "site", { template: "blank" });
     await projects.buildProject("site");
     await vi.waitFor(() => expect(mocks.generate).toHaveBeenCalledTimes(1));
-    const [{ color }] = drawn();
-    expect((await projects.buildProject("site", { color: NAMED })).color).toBe(color);
-    letGo();
+    return { end, color: drawn()[0].color };
+  }
+  const saved = () => [tile("site"), meta("site"), icons.iconColorFor("site")];
+
+  it.each([
+    ["buildProject", () => projects.buildProject("site", { color: NAMED })],
+    ["deployWebapp", () => deploy("site", NAMED)],
+  ])("by %s while the picture was being drawn: the app ends on the picture's colour", async (_how, name) => {
+    const { end, color } = await whileDrawing();
+    await name();
+    expect(saved()).toEqual([NAMED, NAMED, NAMED]);
+    end(true);
     await allDrawn(1);
-    expect((await projects.buildProject("site", { color: NAMED })).color).toBe(color);
-    expect([tile("site"), meta("site"), notices("site").at(-1)]).toEqual([color, color, color]);
+    expect([...saved(), notices("site").at(-1)]).toEqual([color, color, color, color]);
+  });
+
+  it("while a picture was being drawn that failed: the app keeps it and the next picture has it", async () => {
+    const { end } = await whileDrawing();
+    await projects.buildProject("site", { color: NAMED });
+    end(false);
+    await vi.waitFor(() => expect(icons.admittedGenerations()).toBe(0));
+    // Past the pause after a failure.
+    const now = Date.now();
+    vi.spyOn(Date, "now").mockImplementation(() => now + 6 * 60_000);
+    await projects.buildProject("site");
+    await allDrawn(2);
+    expect(drawn()[1].color).toBe(NAMED);
+    expect([...saved(), notices("site").at(-1)]).toEqual([NAMED, NAMED, NAMED, NAMED]);
   });
 
   it("by a rebuild, on a box that could not draw before", async () => {

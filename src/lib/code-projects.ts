@@ -14,7 +14,7 @@ import { DATA_DIR } from "./config-store";
 import { createSerialLock } from "./serial-lock";
 import { isIconColor } from "./icon-colors";
 import { registerWebappInPreferences, setWebappColor } from "./webapp-registry";
-import { ensureWebappIcon, htmlHint, iconColorFor, isIconBeingDrawn, safeAppId, webappIconPath } from "./webapp-icon";
+import { ensureWebappIcon, htmlHint, iconColorFor, safeAppId, webappIconPath } from "./webapp-icon";
 import { WEBAPP_KV_CLIENT_SNIPPET } from "./webapp-sandbox";
 import { appStyleById, appStyleCss, unknownAppStyleMessage } from "./app-styles";
 
@@ -851,13 +851,14 @@ export async function deployWebapp(
 /**
  * The colour of an app that is already deployed: the one a rebuild names, else
  * the one it has. Saved wherever the tile reads it when that changes. An icon
- * that is drawn or being drawn stays (nothing redraws it), and the tile stays with it.
+ * that is drawn stays (nothing redraws it), and the tile stays with it.
  */
 async function settleDeployedColor(appId: string, asked?: string): Promise<string> {
   const file = path.join(webappPath(appId), "meta.json");
   const meta = JSON.parse(await fs.readFile(file, "utf-8").catch(() => "{}")) as { color?: string; icon?: string };
-  // No await between this and the colour's record: a drawing cannot start in between.
-  const named = isIconBeingDrawn(appId) || existsSync(webappIconPath(appId)) ? undefined : asked;
+  // No await between this and the colour's record: a picture placed after it
+  // sees the new colour (putAppOnPictureColor).
+  const named = existsSync(webappIconPath(appId)) ? undefined : asked;
   // An app with its own icon keeps its tile as it was.
   const color = meta.icon && !named ? meta.color || "#f97316" : iconColorFor(appId, named);
   if (color !== meta.color) {
@@ -865,6 +866,18 @@ async function settleDeployedColor(appId: string, asked?: string): Promise<strin
     await setWebappColor(appId, color);
   }
   return color;
+}
+
+/** A picture was placed for an app that got another colour while it was drawn: everything saved goes to the picture's. */
+export async function putAppOnPictureColor(appId: string, color: string): Promise<void> {
+  await withAppDeploy(async () => {
+    iconColorFor(appId, color);
+    const file = path.join(webappPath(appId), "meta.json");
+    const raw = await fs.readFile(file, "utf-8").catch(() => null);
+    if (raw === null) return;
+    await fs.writeFile(file, JSON.stringify({ ...JSON.parse(raw), color }), "utf-8");
+    await setWebappColor(appId, color);
+  });
 }
 
 /** Is this deployed app's meta.json still without an icon of its own? */

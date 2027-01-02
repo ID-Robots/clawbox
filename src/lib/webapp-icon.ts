@@ -516,10 +516,6 @@ export async function ensureIconFile(id: string, hints: WebappIconHints, hooks: 
   return typeof queued === "string" ? queued : queued.drawing;
 }
 
-/** Ids whose picture is being drawn right now: its colour is settled, as a drawn icon's is. */
-const drawingIds = new Set<string>();
-export const isIconBeingDrawn = (id: string): boolean => drawingIds.has(id);
-
 /** Joins the queue before it returns, with the app's colour settled in the same step. */
 function drawIconFile(id: string, target: string, hints: WebappIconHints, hooks: IconFileHooks): Promise<WebappIconOutcome> {
   const hint = currentIconColor(id, hints.color);
@@ -531,10 +527,11 @@ function drawIconFile(id: string, target: string, hints: WebappIconHints, hooks:
 
     let generatedPath: string | null = null;
     let placed = false;
+    let drawnColor = "";
     let fullSize: Buffer | null = null;
     try {
-      drawingIds.add(id);
-      const result = await generateClawaiImage(buildIconPrompt({ ...hints, color: currentIconColor(id, hint) }));
+      drawnColor = currentIconColor(id, hint);
+      const result = await generateClawaiImage(buildIconPrompt({ ...hints, color: drawnColor }));
       generatedPath = result.path;
       const bytes = await fsp.readFile(/* turbopackIgnore: true */ generatedPath);
       if (!isPng(bytes)) {
@@ -553,7 +550,6 @@ function drawIconFile(id: string, target: string, hints: WebappIconHints, hooks:
       rememberFailure(id, err);
       return "skipped";
     } finally {
-      drawingIds.delete(id);
       // Whatever happened, the media-tree copy is not a chat picture and must
       // not linger where the transcript reader could serve it.
       if (generatedPath) await fsp.unlink(generatedPath).catch(() => {});
@@ -576,6 +572,13 @@ function drawIconFile(id: string, target: string, hints: WebappIconHints, hooks:
     if (placed && !(await hooks.stillWanted())) {
       await fsp.unlink(target).catch(() => {});
       return "skipped";
+    }
+    // Given another colour while this was drawn: the picture stays, so the app
+    // goes back to its colour. Loaded lazily: code-projects imports this module.
+    if (currentIconColor(id, drawnColor) !== drawnColor) {
+      await import("@/lib/code-projects")
+        .then(({ putAppOnPictureColor }) => putAppOnPictureColor(id, drawnColor))
+        .catch((err: unknown) => warn(id, `the tile was not put on the picture's colour: ${err instanceof Error ? err.message : String(err)}`));
     }
     if (hooks.onPlaced) await hooks.onPlaced();
     return "generated";
