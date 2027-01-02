@@ -24,3 +24,30 @@ Handles three concerns (plus one carve-out: `UI_LANGUAGE_READ` — a GET of `/se
 1. **Captive portal detection** — intercepts OS-specific detection URLs (Android, Apple, Windows, Firefox) and redirects to `http://10.42.0.1/`
 2. **Authentication** — enforces session cookie auth, redirects unauthenticated users to `/login`
 3. **The update lock** — while an update owns the box, desktop page navigations (`/` and `/app/*`) are redirected to `/updating`. An update runs `git reset --hard` and `git clean -fd` over the project while the desktop is still on screen and every app on it can write through `/setup-api`, so a window left open can save into a tree being rewritten underneath it. The flag is on DISK (`update_in_progress`, `src/lib/update-lock.ts`) rather than in the updater's memory, because middleware answers before any route handler is entered — it reads the same mtime-cached `data/config.json` snapshot it already reads for `setup_complete`, so the lock costs no extra I/O. `/setup-api` is deliberately NOT redirected (the updating page polls the status route, and an API answering a navigation redirect with HTML is the defect #304 fixed), nor is the gateway (the assistant keeps answering on it throughout). The check sits after the session check, so an expired session still gets `/login`. The acquisition is AWAITED at the top of `runUpdate`, scoped to the flow that contains the RESTART step (the OpenClaw-only flow reinstalls a package and bounces the gateway; locking the desktop for that would be over-reach), and a failure to take or release the lock is reported rather than swallowed — it never stops the update, because refusing to update a box over a courtesy lock is the worse outcome. The flag OUTLIVES the reboot on purpose — the release is in `launchUpdate`'s `finally`, which does not run when `do_rebuild` kills the server, so the desktop stays locked through `post_update` and `gateway_verify` — and cannot outlive a dead update, because `resumeContinuation` releases it at boot when there is nothing to resume. That boot release is also the only escape that works, so `/updating`'s stuck notice names a restart rather than offering a link back to the desktop, which the middleware would redirect straight back. `/updating` is the System Update app's own run view (TASK-2111, `UpdateRunView.tsx`), and it leaves for the desktop only on a status answer that does NOT carry `x-clawbox-update-lock` — the middleware's own reading of the flag — never on the phase alone. The page gives every string an English floor (`tr(key, english)`): `I18nProvider` loads translations in an effect through a dynamic import, and this is the one screen guaranteed to be open while the box is offline — raw keys for the length of an outage is not an acceptable answer.
+
+## Request bodies past 10 MB (TASK-4279)
+
+Next keeps the first 10 MB (10,485,760 bytes) of a body that passes `src/proxy.ts` and hands the route nothing more, without telling it. A route that must take more goes in BOTH the exception in `config.matcher` (`src/proxy.ts`) and `behindProxy` (`src/lib/behind-proxy.ts`), which runs the same `proxy()` in the route, for every method. A route that hands a body on refuses what it can only pass on cut (`src/lib/cut-body.ts`). Do not raise `proxyClientMaxBodySize`: Next holds the whole body in memory. Names without a leading `/` are under `/setup-api/`.
+
+**Routes that take files or hand a body on:**
+
+| Route | Limit | A body above 10 MB |
+|---|---|---|
+| `files` PUT (raw) and POST (multipart) | Free disk less a 512 MB reserve; for a user other than the owner also the upload limit (100 MB unless changed) and the home quota | Arrives whole. Over the upload limit 413 `upload_too_large`, over the quota 507 `quota_exceeded`, no room 507 `disk_full`. Shorter than declared: PUT answers 400 `upload_incomplete`, multipart an error; nothing is stored |
+| `chat/attachments` POST (multipart) | 25 MB a file, or the user's upload limit when lower | Arrives whole up to the limit, then 413 |
+| `/api/*` (the OpenClaw gateway) | 10 MB | 413 `too_large`; with no declared length 502, and the gateway never gets a cut body as a whole one |
+| `/apps/<id>/*` (a server app) | 10 MB | 413 in words; with no declared length 502 |
+| `local-ai/llamacpp/v1/*`, `local-ai/ollama/*` | 10 MB; a chat body up to 2 MB is rewritten, a larger one is handed on as it is | 413; with no declared length 413 on a chat path, 502 on any other |
+| `local-ai/embed/v1/*` | 2 MB for embeddings, 10 MB for anything else | 413; with no declared length 502 outside embeddings |
+| `local-ai/apps/v1/*` | 2 MB | 413 |
+| `staff-mcp/<server>` | 1 MB | 413 |
+| `clawdle/<id>/assets` | 10 MB | 413 `too_large`; with no declared length 400 `incomplete` |
+| `screenshots`, `terminal/paste-image`, `prime-radiant/ingest/upload` | 9 MB | 413 `too_large` |
+| `screenshots/recordings/upload` | 8 MB a piece (the page sends a recording in pieces) | 413 `piece_too_large` |
+| `chat/transcribe` | 8 MB of sound | 413 |
+| `webapps/storage` | 8 MB | 413 `too_large` |
+| A public app link (`scripts/public-app-links.js`, its own server, not Next) | 10 MB | 413 |
+
+**JSON routes with no limit of their own.** None has a field that comes near 10 MB. A body past it is cut and no longer parses, so nothing of it is stored or used: the route refuses it, or, where an empty body is a normal call (`update/run`, `clawkeep/backup` and the like), runs with its defaults.
+
+Every other route reads no body, or has a cap of its own far below 10 MB (1 KB to 4 MB) and refuses above it.

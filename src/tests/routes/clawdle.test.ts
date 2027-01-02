@@ -382,6 +382,15 @@ describe("assets", () => {
     expect(res.status).toBe(413);
     expect((await res.json()).code).toBe("too_large");
   });
+
+  it("refuses a picture of no declared length that may have been cut at 10 MB (TASK-4279)", async () => {
+    const { current } = await list();
+    const bytes = new Uint8Array(MAX_ASSET_BYTES - 100);
+    bytes.set(await png(8, 8));
+    const res = await upload(current, bytes, { "content-length": "" });
+    expect(res.status).toBe(400);
+    expect((await res.json()).code).toBe("incomplete");
+  });
 });
 
 describe("GET snapshot", () => {

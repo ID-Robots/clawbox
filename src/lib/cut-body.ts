@@ -1,5 +1,5 @@
 /**
- * For a route that hands a request body on (TASK-4279). Next keeps the first
+ * For a route that hands a request body on, or stores one of up to 10 MB (TASK-4279). Next keeps the first
  * 10 MB of a body that passes src/proxy.ts and drops the rest without telling
  * the route, so the server behind it would take the cut body for a whole one.
  * Such a route refuses what it can only pass on cut; src/lib/behind-proxy.ts is

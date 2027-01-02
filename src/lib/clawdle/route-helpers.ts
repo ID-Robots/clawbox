@@ -4,6 +4,7 @@
 
 import { NextResponse } from "next/server";
 import { boundedBody } from "@/lib/bounded-body";
+import { uncutBody } from "@/lib/cut-body";
 import { verifyMcpBearer } from "@/lib/mcp-token";
 import { SnapshotUnavailableError } from "./snapshot";
 import { ClawdleError, resolveCanvasId, type ClawdleActor } from "./store";
@@ -48,10 +49,11 @@ export async function canvasIdOf(ctx: { params: Promise<{ id: string }> }): Prom
 
 /** A raw body read under `limit` bytes; a refusal when it is empty, too large or cut short. */
 export async function readRawBody(request: Request, limit: number): Promise<Uint8Array | NextResponse> {
-  if (!request.body) return refuse("The picture is empty.", "empty", 400);
+  const body = uncutBody(request);
+  if (!body) return refuse("The picture is empty.", "empty", 400);
   const declared = Number.parseInt(request.headers.get("content-length") ?? "", 10);
   if (Number.isFinite(declared) && declared > limit) return refuse("The picture is too large for a canvas.", "too_large", 413);
-  const bounded = boundedBody(request.body, { limit });
+  const bounded = boundedBody(body, { limit });
   const chunks: Uint8Array[] = [];
   try {
     const reader = bounded.stream.getReader();
