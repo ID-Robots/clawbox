@@ -2376,7 +2376,7 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold, claim: { relea
     // The CLI's argv is built here, beside its one use, rather than before the
     // dashboard is tried: only the fallback reads it.
     const cliPrompt = note ? `${note}\n\n${promptWithImages}` : promptWithImages;
-    const args = ["chat", "-q", person ? asCliPrompt(cliPrompt) : cliPrompt, "-Q"];
+    const args = ["chat", "-q", person || staff ? asCliPrompt(cliPrompt) : cliPrompt, "-Q"];
     // A member of staff's turn runs on their own profile here too: the CLI's
     // global `--profile`, ahead of the subcommand, where Hermes reads it before
     // anything else (hermes_cli/main.py).

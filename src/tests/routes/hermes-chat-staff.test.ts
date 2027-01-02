@@ -223,6 +223,18 @@ describe("a member of staff's turn", () => {
     expect(argv.slice(0, 2)).toEqual(["--profile=clawbox-staff-maria", "chat"]);
   });
 
+  it("gives the CLI no message that starts as a file's path, which it would open by itself", async () => {
+    openTurnMock.mockResolvedValue(null);
+    spawnMock.mockImplementation(() => {
+      throw new Error("spawn stops here");
+    });
+    await POST(post({ message: "'/home/owner/a picture.png' what is this?" })).catch(() => undefined);
+    const argv = spawnMock.mock.calls[0][1] as string[];
+    const prompt = argv[argv.indexOf("-q") + 1];
+    expect(prompt).toContain("what is this?");
+    expect(prompt).toMatch(/^\[The person's message follows\.\]\n/);
+  });
+
   it("is refused, fail closed, while the running dashboard has not loaded the staff guard", async () => {
     guardLoadedMock.mockResolvedValue(false);
     const res = await POST(post({ message: "hello" }));
