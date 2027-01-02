@@ -220,6 +220,26 @@ describe("the owner in two browsers", () => {
     expect(await shown()).toBeNull();
   });
 
+  it.each(["another picture is removed", "the checkbox is unticked"])("a removal that did not arrive can still be tried again after %s", async (later) => {
+    const laptop = await open("laptop", ["red", "grey"]);
+    await laptop.pick(0);
+    await laptop.tick();
+    expect(await shown()).toBe("red");
+    broken = true;
+    await laptop.remove(0);
+    broken = false;
+    const again = () => document.querySelector<HTMLElement>("[data-testid=login-screen-unsaved] button");
+    expect(again()).not.toBeNull();
+    if (later.startsWith("another")) {
+      await laptop.remove(0);
+      expect(await shown()).toBe("red");
+      fireEvent.click(again()!);
+      await settle();
+    } else await laptop.tick();
+    expect(await shown()).toBeNull();
+    expect(again()).toBeNull();
+  });
+
   it("a photo still on its way when a built-in one is picked leaves no copy on the box", async () => {
     const laptop = await open("laptop", ["red"]);
     await laptop.tick();

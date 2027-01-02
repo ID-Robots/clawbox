@@ -47,6 +47,8 @@ function useLoginScreen(who: SettledSessionUser) {
   const [unread, setUnread] = useState(false);
   // What the box did not take, for "Try again".
   const [unsaved, setUnsaved] = useState<object | null>(null);
+  // The removals among those: the picture is public until the box has each, so a later save does not hide one.
+  const lost = useRef(new Set<object>());
   const [saving, setSaving] = useState(false);
   // One after the other: the last choice is the one the box keeps, and its answer the one shown.
   const last = useRef<Promise<unknown>>(Promise.resolve());
@@ -75,9 +77,13 @@ function useLoginScreen(who: SettledSessionUser) {
       if (!res.ok) throw new Error();
       setSaved(await res.json());
       ok = true;
+      lost.current.delete(change);
+      // A tick or untick took the copy off the box anyway.
+      if ("wallpaper" in change) lost.current.clear();
     } catch {
-      setUnsaved(change);
+      if ("removed" in change) lost.current.add(change);
     }
+    setUnsaved(ok ? [...lost.current][0] ?? null : change);
     setSaving(false);
     return ok;
   }), [next]);

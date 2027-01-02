@@ -4374,7 +4374,7 @@ function ChromeDesktopInner() {
       // A new number and no pick, for the sign-in screen.
       savePreferences({ wp_id: left, picked: false });
     },
-  }), [renderedWallpaperId, wpFit, wpBgColor, wpOpacity, paintedWpOpacity, mascotHidden, wallpapers, customWallpapers, storeCustomWallpapers, wallpaperId, persistableFallbackWallpaperId, liveWallpaper, savePreferences]);
+  }), [renderedWallpaperId, wpFit, wpBgColor, wpOpacity, paintedWpOpacity, mascotHidden, wallpapers, customWallpapers, storeCustomWallpapers, wallpaperId, persistableFallbackWallpaperId, liveWallpaper, savePreferences, setWallpaperId, setWpFit, setWpBgColor, setWpOpacity, setMascotHidden, setLiveWallpaper]);
 
   // The desktop's side of every window, one value for the page's life — every
   // member is a callback with one identity — so a window's memo (DesktopWindow,
