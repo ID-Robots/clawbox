@@ -193,3 +193,20 @@ export function formatRecordingClock(elapsedMs: number): string {
  * reach the wall, and long enough that no real dictation is cut short.
  */
 export const MAX_RECORDING_MS = 10 * 60 * 1000;
+
+/** The chats of this page that record for their composer, or are about to. Each has a state of its own, and nothing may come up over it meanwhile. */
+const recording = new Set<symbol>();
+const recordingWatchers = new Set<() => void>();
+const tellRecording = () => { for (const watcher of [...recordingWatchers]) watcher(); };
+export const isChatRecording = () => recording.size > 0;
+export function watchChatRecording(watcher: () => void): () => void {
+  recordingWatchers.add(watcher);
+  return () => { recordingWatchers.delete(watcher); };
+}
+/** This chat records until the answer is called. */
+export function markChatRecording(): () => void {
+  const me = Symbol("recording");
+  recording.add(me);
+  tellRecording();
+  return () => { recording.delete(me); tellRecording(); };
+}

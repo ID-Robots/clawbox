@@ -155,6 +155,7 @@ import {
   classifyCaptureError,
   describeTranscribeFailure,
   pickRecordingMimeType,
+  markChatRecording,
   readCaptureAvailability,
   recordingFileName,
   type CaptureAvailability,
@@ -6536,6 +6537,10 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
     abandonRecording()
     setVoice(IDLE_STATUS)
   }, [callUp, voice.state, abandonRecording])
+
+  // What comes up over the page by itself waits for it (WakeWordSetup.tsx).
+  const capturing = voice.state === 'recording' || voice.state === 'requesting'
+  useEffect(() => (capturing ? markChatRecording() : undefined), [capturing])
 
   // Deliver one clarify answer.
   //

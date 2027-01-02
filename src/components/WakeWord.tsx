@@ -14,7 +14,7 @@ const isCallHearing = () => isCallLineTaken() && !isCallPaused();
 /** What went wrong may be over by then: the box was restarting. */
 const RETRY_MS = 60_000;
 
-const TROUBLE: Partial<Record<WakeListening, readonly [key: string, english: string]>> = {
+export const WAKE_TROUBLE: Partial<Record<WakeListening, readonly [key: string, english: string]>> = {
   insecure: CALL_ERROR_TEXTS.insecure,
   denied: CALL_ERROR_TEXTS.mic_denied,
   no_mic: ["call.wake.noMic", "No microphone was found. A ClawBox has none of its own: connect a USB microphone."],
@@ -28,7 +28,7 @@ const TROUBLE: Partial<Record<WakeListening, readonly [key: string, english: str
 export function useWakeTrouble(): string | null {
   const tr = useTr();
   const { on, listening } = useWakePage();
-  const text = TROUBLE[listening];
+  const text = WAKE_TROUBLE[listening];
   return on && text ? tr(...text) : null;
 }
 

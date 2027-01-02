@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { boundedBody } from "@/lib/bounded-body";
 import { isWakePhrase, type WakePhrase } from "@/lib/call/wake-phrases";
 import {
-  addWakeSample, deleteWakeVoice, readWakeModel, readWakePhrase, readWakeSample, readWakeStatus, WAKE_MODEL_FILES, WAKE_SAMPLE_MAX_BYTES, writeWakeCheck, writeWakePhrase,
+  addWakeSample, deleteWakeVoice, endWakeSetup, offersWakeSetup, readWakeModel, readWakePhrase, readWakeSample, readWakeStatus, WAKE_MODEL_FILES, WAKE_SAMPLE_MAX_BYTES, writeWakeCheck, writeWakePhrase,
 } from "@/lib/call/wake-store";
 import { wakeWordEnabled } from "@/lib/call/wake-word-switch";
 import { hasOwnerSession } from "@/lib/owner-session";
@@ -53,8 +53,8 @@ async function phraseOf(query: URLSearchParams): Promise<WakePhrase | null> {
 const unknownPhrase = () => refuse("There is no such wake phrase.", "bad_phrase", 400);
 
 /**
- * GET /setup-api/call/wake-word → the owner's phrase, the recordings and the
- * trained check; `?model=mel|embedding|word` → a model; `?sample=<id>` → a
+ * GET /setup-api/call/wake-word → the owner's phrase, the recordings, the
+ * trained check, and whether the desktop may offer the setup; `?model=mel|embedding|word` → a model; `?sample=<id>` → a
  * recording. `?phrase=` asks about another phrase, here and in DELETE.
  */
 export async function GET(request: Request) {
@@ -66,7 +66,7 @@ export async function GET(request: Request) {
     if (!phrase) return unknownPhrase();
     const model = WAKE_MODEL_FILES.find((one) => one === query.get("model"));
     const sample = query.get("sample");
-    if (!model && sample === null) return status(phrase);
+    if (!model && sample === null) return NextResponse.json({ ...(await readWakeStatus(phrase)), setup: await offersWakeSetup() }, { headers: NO_STORE });
     const bytes = model ? await readWakeModel(phrase, model) : await readWakeSample(phrase, sample!);
     if (!bytes) return refuse("Not found", "not_found", 404);
     // The page asks for all three by one version: a set that changed meanwhile would be a mixed one, and it asks again.
@@ -109,12 +109,17 @@ export async function PUT(request: Request) {
   });
 }
 
-/** PATCH ?phrase= → the owner's choice. Not one whose models are not on the box: the last one goes on. */
+/** PATCH ?phrase= → the owner's choice. Not one whose models are not on the box: the last one goes on. `?setup=over` → the desktop no longer offers the setup. */
 export async function PATCH(request: Request) {
   const refused = await closedTo(request);
   if (refused) return refused;
   return answer("save the phrase", async () => {
-    const phrase = new URL(request.url).searchParams.get("phrase");
+    const query = new URL(request.url).searchParams;
+    if (query.get("setup") === "over") {
+      await endWakeSetup();
+      return status(await readWakePhrase());
+    }
+    const phrase = query.get("phrase");
     if (!isWakePhrase(phrase)) return unknownPhrase();
     const held = await readWakeStatus(phrase, true);
     if (!held.version) return refuse("The files of this wake phrase are not on this ClawBox.", "no_model", 409);

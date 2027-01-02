@@ -174,15 +174,15 @@ async function openFreeMic(lost: () => void, signal: AbortSignal): Promise<WakeM
 /** What lets sound through: with a finger it is the lifting that counts. */
 export const PRESSES = ["pointerdown", "pointerup", "keydown"] as const;
 
-/** From the models to the phrase, or to `signal`. The microphone is the last thing opened and the first closed. */
-async function listenOnce(signal: AbortSignal, heard: (sound: WakeHeard) => void): Promise<void> {
-  setWakePage({ listening: "starting" });
+/** From the models to the phrase, or to `signal`. The microphone is the last thing opened and the first closed. `say`: what it is at, for the page unless it is only tried out. */
+async function listenOnce(signal: AbortSignal, heard: (sound: WakeHeard) => void, say = (listening: WakeListening) => setWakePage({ listening })): Promise<void> {
+  say("starting");
   // Given up with the listening: the wait for it would keep the lock from the next one.
   const status = await readWakeWord(signal);
   if (signal.aborted) return;
   const { phrase, version } = status;
-  setWakePage(version ? { phrase } : { phrase, listening: "no_model" });
-  if (!version) return;
+  setWakePage({ phrase });
+  if (!version) { say("no_model"); return; }
   const worker = startWakeWorker();
   const send = (request: WakeWorkerRequest, transfer: Transferable[] = []) => worker.postMessage(request, transfer);
   let mic: WakeMic | null = null;
@@ -202,11 +202,11 @@ async function listenOnce(signal: AbortSignal, heard: (sound: WakeHeard) => void
       mic?.stop();
       worker.terminate();
       for (const press of PRESSES) window.removeEventListener(press, onPress);
-      setWakePage({ listening });
+      say(listening);
       done();
     };
     // It stays open: the sound may come yet.
-    const awaitSound = () => { if (!over && !hearing) silent ??= setTimeout(() => setWakePage({ listening: "silent" }), SOUND_MS); };
+    const awaitSound = () => { if (!over && !hearing) silent ??= setTimeout(() => say("silent"), SOUND_MS); };
     const onPress = () => { void mic?.resume().then(awaitSound, () => {}); };
     // Files that never arrive must not keep the lock: it is tried again like any other failure.
     const late = setTimeout(() => end("failed"), LOAD_MS);
@@ -220,7 +220,7 @@ async function listenOnce(signal: AbortSignal, heard: (sound: WakeHeard) => void
         hearing = true;
         forgetCall();
         clearTimeout(silent);
-        setWakePage({ listening: "listening" });
+        say("listening");
       }
       if (data.t === "heard") { end("off"); heard({ pcm: data.pcm, voice: status.voice }); }
       if (data.t !== "loaded") return;
@@ -231,7 +231,7 @@ async function listenOnce(signal: AbortSignal, heard: (sound: WakeHeard) => void
         mic = opened;
         send({ t: "listen", chunks: opened.chunks, check: status.check }, [opened.chunks]);
         if (!opened.waiting) { awaitSound(); return; }
-        setWakePage({ listening: "press" });
+        say("press");
         for (const press of PRESSES) window.addEventListener(press, onPress);
         // On a slow device the sound may start late, without a press.
         onPress();
@@ -243,6 +243,17 @@ async function listenOnce(signal: AbortSignal, heard: (sound: WakeHeard) => void
   });
 }
 
+/**
+ * Whether the phrase is heard until `signal` ends it, or it cannot listen: for
+ * trying it out. No call comes of it, and neither the crab nor the sign hears
+ * of it. Whoever asks holds the page's line, so nobody else listens meanwhile.
+ */
+export async function tryWakePhrase(signal: AbortSignal, say: (listening: WakeListening) => void): Promise<boolean> {
+  let found = false;
+  await listenOnce(signal, () => { found = true; }, say);
+  return found;
+}
+
 /** Resolves when the rest is over, or given up. */
 const rested = (until: number, signal: AbortSignal) => new Promise<void>((done) => {
   const left = Math.min(until - Date.now(), WAKE_COOLDOWN_MS); // whatever becomes of the computer's clock
@@ -251,8 +262,8 @@ const rested = (until: number, signal: AbortSignal) => new Promise<void>((done) 
   signal.addEventListener("abort", () => { clearTimeout(timer); done(); }, { once: true });
 });
 
-/** Resolves once no tab has a call. */
-const callsOver = (signal: AbortSignal) => navigator.locks.request(CALL_LOCK, { signal }, () => {});
+/** Resolves once no tab has a call. A page that is not secure cannot ask. */
+export const callsOver = async (signal: AbortSignal) => { await navigator.locks?.request(CALL_LOCK, { signal }, () => {}); };
 
 /**
  * Listen for the phrase (`heard`) until `signal` ends it, or it cannot. After

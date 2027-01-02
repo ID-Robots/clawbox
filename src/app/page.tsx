@@ -168,6 +168,7 @@ import {
 
 
 const WakeWord = dynamic(() => import("@/components/WakeWord"), { ssr: false });
+const WakeWordSetup = dynamic(() => import("@/components/WakeWordSetup"), { ssr: false });
 const Mascot = dynamic(() => import("@/components/Mascot"), { ssr: false });
 
 /**
@@ -974,7 +975,10 @@ function ChromeDesktopInner() {
   // a short screen, and the offer was drawn a moment before the dialog came
   // up over it. Their auto-hide clocks wait too, so each still gets its full
   // time on screen once the dialog is closed.
-  const noticesHeld = ownerApiAccess === null || !viewerKnown || !whatsNew.settled || whatsNew.visible;
+  // The offer to set up the wake phrase comes after them, and holds back what
+  // arrives while it is up.
+  const [wakeSetupUp, setWakeSetupUp] = useState(false);
+  const noticesHeld = ownerApiAccess === null || !viewerKnown || !whatsNew.settled || whatsNew.visible || wakeSetupUp;
   // The kiosk bar's height while the x64 laptop's kiosk extension draws it
   // over this page, 0 on every other browser: top-anchored surfaces start
   // under it, and it is how this page knows it IS the kiosk.
@@ -5387,7 +5391,12 @@ function ChromeDesktopInner() {
         </div>
       )}
       {/* The wake phrase, once there is a chat to call from: the owner's alone, though every user may call, and only with its flag on. */}
-      {ownerApis && settledSessionUser?.isOwner === true && settledSessionUser.wakeWord && <WakeWord phone={isMobile} />}
+      {ownerApis && settledSessionUser?.isOwner === true && settledSessionUser.wakeWord && (
+        <>
+          <WakeWord phone={isMobile} />
+          <WakeWordSetup clear={whatsNew.settled && !whatsNew.visible && !noticesUp} onUp={setWakeSetupUp} />
+        </>
+      )}
       {/* Chat tabs in windows of their own — a desktop's: a phone shows one screen at a time. */}
       {ownerApis && settledSessionUser !== undefined && !isMobile && chatWindows.map((entry) => (
         <ChatTabWindow

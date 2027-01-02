@@ -307,3 +307,50 @@ describe("the owner's recordings", () => {
     expect((await call(PUT, "PUT", "", JSON.stringify(CHECK))).status).toBe(400);
   });
 });
+
+describe("the desktop's offer to set it up", () => {
+  const offer = async () => (await status()).setup;
+  const train = async (phrase: string) => {
+    await choose(phrase);
+    const { samples } = await (await record("phrase")).json();
+    return call(PUT, "PUT", `?phrase=${encodeURIComponent(phrase)}`, JSON.stringify({ ...CHECK, samples: samples.map((one: { id: string }) => one.id) }));
+  };
+
+  it("is made until the owner dismisses it, and the box keeps that", async () => {
+    expect(await offer()).toBe(true);
+    await record("phrase");
+    expect(await offer()).toBe(true);
+    const before = await status();
+    expect((await call(PATCH, "PATCH", "?setup=over")).status).toBe(200);
+    expect(await status()).toEqual({ ...before, setup: false });
+  });
+
+  it("is over with a training of any phrase, deleted later or not, and not with one that is refused", async () => {
+    expect((await call(PUT, "PUT", MYCROFT, JSON.stringify(CHECK))).status).toBe(400);
+    expect(await offer()).toBe(true);
+    expect((await train("Hey Jarvis")).status).toBe(200);
+    await choose("Hey Rhasspy");
+    expect(await offer()).toBe(false);
+    await call(DELETE, "DELETE", "?phrase=Hey+Jarvis");
+    expect(await offer()).toBe(false);
+  });
+
+  it("is not made to a box that was trained before there was one, and changes nothing there", async () => {
+    setUpByHand("hey_mycroft_v0.1");
+    const files = () => readdirSync(voice("hey_mycroft_v0.1")).map((name) => [name, readFileSync(join(voice("hey_mycroft_v0.1"), name), "utf8")]);
+    const before = files();
+    expect(await status()).toMatchObject({ setup: false, check: CHECK });
+    expect(files()).toEqual(before);
+    expect(box.store.size).toBe(0);
+    await call(DELETE, "DELETE");
+    expect(await offer()).toBe(false);
+  });
+
+  it("is the owner's to answer, from this ClawBox's own page", async () => {
+    owner.mockResolvedValue(false);
+    expect((await call(PATCH, "PATCH", "?setup=over")).status).toBe(403);
+    owner.mockResolvedValue(true);
+    expect((await call(PATCH, "PATCH", "?setup=over", undefined, { origin: "https://evil.example" })).status).toBe(403);
+    expect(await offer()).toBe(true);
+  });
+});

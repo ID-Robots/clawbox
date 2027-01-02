@@ -28,6 +28,8 @@ import { isWakePhrase, WAKE_PHRASES, type WakePhrase } from "./wake-phrases";
 
 /** The owner's choice, in the box's own store. */
 export const WAKE_PHRASE_KEY = "call_wake_phrase";
+/** Set for good: the desktop no longer offers to set the voice up (`WakeWordSetup.tsx`), on any browser and after an update. */
+export const WAKE_SETUP_KEY = "call_wake_setup_over";
 
 const MODELS = path.join(CONFIG_ROOT, "config", "wake-word");
 /** The files as they are shipped. A damaged one may still load, run and answer nonsense. */
@@ -60,6 +62,8 @@ export interface WakeStatus {
   voice: string;
   samples: { id: string; kind: WakeSampleKind }[];
   check: WakeCheck | null;
+  /** In the answer about the owner's own phrase: the desktop may offer to set the voice up. */
+  setup?: boolean;
 }
 
 /** `hey_mycroft` or `hey_mycroft_v0.1` → `Hey Mycroft`. */
@@ -130,17 +134,26 @@ async function listSamples(dir: string): Promise<WakeStatus["samples"]> {
 const deletions = new Map<WakePhrase, string>(WAKE_PHRASES.map((phrase) => [phrase, randomUUID()]));
 const voiceOf = (phrase: WakePhrase) => `${deletions.get(phrase)}.${phrase}`;
 
+const readCheck = (dir: string) =>
+  fs.readFile(path.join(dir, "check.json"), "utf8").then((text) => parseWakeCheck(JSON.parse(text), WAKE_FEATURES)).catch(() => null);
+
+/** Not once the owner has dismissed it or listens, and not where a voice is or was trained, for whichever phrase. */
+export async function offersWakeSetup(): Promise<boolean> {
+  if (await get(WAKE_SETUP_KEY)) return false;
+  return (await Promise.all(WAKE_PHRASES.map(async (phrase) => readCheck(await voiceDir(phrase))))).every((check) => !check);
+}
+export const endWakeSetup = () => set(WAKE_SETUP_KEY, true);
+
 /** `afresh`: the models are read and hashed again, whatever their size and time say. */
 export async function readWakeStatus(phrase: WakePhrase, afresh = false): Promise<WakeStatus> {
   const versions = await Promise.all(WAKE_MODEL_FILES.map((which) => modelVersion(phrase, which, afresh)));
   const dir = await voiceDir(phrase);
-  const check = await fs.readFile(path.join(dir, "check.json"), "utf8").then((text) => parseWakeCheck(JSON.parse(text), WAKE_FEATURES)).catch(() => null);
   return {
     phrase,
     version: versions.includes(null) ? null : versions.join("."),
     voice: voiceOf(phrase),
     samples: await listSamples(dir),
-    check,
+    check: await readCheck(dir),
   };
 }
 
@@ -188,11 +201,15 @@ export const writeWakeCheck = (phrase: WakePhrase, value: unknown) => inTurn(asy
   const kept = new Set<unknown>((await listSamples(dir)).map(({ id }) => id));
   if (!Array.isArray(samples) || !samples.length || !samples.every((id) => kept.has(id))) return false;
   await writePrivate(dir, "check.json", JSON.stringify(check));
+  // The training is saved either way, and stands for it while it is there.
+  await endWakeSetup().catch(() => {});
   return true;
 });
 
 /** Every recording of this phrase and everything learned from them. Those of the other phrases stay. */
 export const deleteWakeVoice = (phrase: WakePhrase) => inTurn(async () => {
   deletions.set(phrase, randomUUID());
+  // From before the box kept it: a voice that was trained is not offered again.
+  if (await readCheck(await voiceDir(phrase))) await endWakeSetup().catch(() => {});
   for (const dir of await voiceDirs(phrase)) await fs.rm(untraced(dir), { recursive: true, force: true });
 });
