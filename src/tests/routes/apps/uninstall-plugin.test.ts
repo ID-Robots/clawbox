@@ -28,6 +28,8 @@ vi.mock("@/lib/kv-store", () => ({ kvDelete: vi.fn() }));
 vi.mock("@/lib/app-proxy", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/app-proxy")>()), registeredServer: vi.fn() }));
 vi.mock("@/lib/app-server-start", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/app-server-start")>()), stopServerApp: vi.fn() }));
 
+// No Store app on this box: these uninstalls never look in a real project folder.
+vi.mock("@/lib/coding-agent", () => ({ getDefaultDirectory: vi.fn(async () => null) }));
 vi.mock("@/lib/config-store", () => {
   const getAll = vi.fn().mockResolvedValue({});
   return {

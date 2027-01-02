@@ -52,6 +52,8 @@ let stored: Record<string, unknown> = {};
 // `vi.fn(impl)`, not a chained `.mockResolvedValue`: the vitest config's
 // `mockReset: true` wipes a chained value before every test (this factory runs
 // once) and `getAll` would then answer undefined.
+// No Store app on this box: these uninstalls never look in a real project folder.
+vi.mock("@/lib/coding-agent", () => ({ getDefaultDirectory: vi.fn(async () => null) }));
 vi.mock("@/lib/config-store", () => ({
   get DATA_DIR() {
     return dataDir;

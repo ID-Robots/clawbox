@@ -3,7 +3,8 @@
  * The package is checked against the SHA-256 the Store published before a
  * byte of it is unpacked, it lands in the owner's project folder as <slug>
  * with the Store's receipt, and it is registered the way its manifest says.
- * Uninstalling removes only a folder that carries the receipt.
+ * Uninstalling puts away only a folder that carries the receipt, and for 30 days
+ * an install of the same app offers it back.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import crypto from "crypto";
@@ -46,7 +47,7 @@ import {
   verifyPackage,
   type ClawboxStoreApp,
 } from "@/lib/store-install";
-import { removeStoreInstalledFolder, STORE_MARKER, storeInstalledFolder } from "@/lib/store-install-receipt";
+import { keepStoreInstalledFolder, STORE_MARKER, storeInstalledFolder } from "@/lib/store-install-receipt";
 
 const BASE = "https://portal.example";
 let restoreEnv: () => void;
@@ -379,17 +380,116 @@ describe("installClawboxApp", () => {
 });
 
 describe("the Store's receipt and the uninstall", () => {
-  it("removes a folder the Store installed, and only that", async () => {
+  it("puts away a folder the Store installed, and only that", async () => {
     const pkg = await packageOf(WEBAPP);
     fetchMock.mockResolvedValue(served(pkg));
     await installClawboxApp(listing(pkg));
     expect(await storeInstalledFolder("hello-app")).toBe(path.join(projectsRoot, "hello-app"));
-    expect(await removeStoreInstalledFolder("hello-app")).toBe(true);
+    expect(await keepStoreInstalledFolder("hello-app")).not.toBeNull();
     expect(fs.existsSync(path.join(projectsRoot, "hello-app"))).toBe(false);
 
     fs.mkdirSync(path.join(projectsRoot, "mine"));
-    expect(await removeStoreInstalledFolder("mine")).toBe(false);
+    expect(await keepStoreInstalledFolder("mine")).toBeNull();
     expect(fs.existsSync(path.join(projectsRoot, "mine"))).toBe(true);
+  });
+
+  async function installedWithData(): Promise<{ app: ClawboxStoreApp; dir: string }> {
+    const pkg = await packageOf(WEBAPP);
+    fetchMock.mockImplementation(async () => served(pkg));
+    const app = listing(pkg);
+    await installClawboxApp(app);
+    const dir = path.join(projectsRoot, "hello-app");
+    fs.writeFileSync(path.join(dir, "notes.db"), "what I saved");
+    fetchMock.mockClear();
+    return { app, dir };
+  }
+
+  it("brings an uninstalled app back with its data unchanged, once the owner says so", async () => {
+    const { app, dir } = await installedWithData();
+    const put = await keepStoreInstalledFolder("hello-app");
+
+    expect(await installClawboxApp(app)).toMatchObject({ ok: false, code: "kept_data", status: 409, keptUntil: Math.floor(put!.keptUntil / 1000) * 1000 });
+    expect(fs.existsSync(dir)).toBe(false);
+
+    expect(await installClawboxApp(app, "restore")).toMatchObject({ ok: true, registered: true });
+    expect(fs.readFileSync(path.join(dir, "notes.db"), "utf-8")).toBe("what I saved");
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(await installClawboxApp(app, "restore")).toMatchObject({ ok: true, alreadyInstalled: true });
+  });
+
+  it("brings back the newest data when the app was uninstalled twice within one second", async () => {
+    const { app, dir } = await installedWithData();
+    const at = Math.floor(Date.now() / 1000) * 1000;
+    await keepStoreInstalledFolder("hello-app", at);
+    await installClawboxApp(app, "fresh");
+    fs.writeFileSync(path.join(dir, "notes.db"), "what I saved later");
+    await keepStoreInstalledFolder("hello-app", at + 400);
+    expect(await installClawboxApp(app, "restore")).toMatchObject({ ok: true });
+    expect(fs.readFileSync(path.join(dir, "notes.db"), "utf-8")).toBe("what I saved later");
+  });
+
+  it("loses no data when it is brought back while a fresh install is unpacking", async () => {
+    const { app, dir } = await installedWithData();
+    await keepStoreInstalledFolder("hello-app");
+    // Both are past the check that nothing is there: the kept folder lands
+    // just before the fresh install writes its first file.
+    const { rename, writeFile } = fs.promises;
+    let unpacking = () => {};
+    const atFirstFile = new Promise<void>((resolve) => { unpacking = resolve; });
+    let landed = () => {};
+    const restored = new Promise<void>((resolve) => { landed = resolve; });
+    let fresh: ReturnType<typeof installClawboxApp> | undefined;
+    const spies = [
+      vi.spyOn(fs.promises, "rename").mockImplementationOnce(async (...args) => {
+        fresh = installClawboxApp(app, "fresh");
+        await atFirstFile;
+        await rename(...args).finally(landed);
+      }),
+      vi.spyOn(fs.promises, "writeFile").mockImplementationOnce(async (...args) => {
+        unpacking();
+        await restored;
+        await writeFile(...args);
+      }),
+    ];
+    try {
+      expect(await installClawboxApp(app, "restore")).toMatchObject({ ok: true });
+      expect(await fresh).toMatchObject({ ok: false, code: "exists", retryable: true });
+    } finally {
+      spies.forEach((spy) => spy.mockRestore());
+    }
+    expect(fs.readFileSync(path.join(dir, "notes.db"), "utf-8")).toBe("what I saved");
+    expect(fs.readdirSync(projectsRoot).filter((name) => name.startsWith(".installing-"))).toEqual([]);
+  });
+
+  it.skipIf(process.getuid?.() === 0)("installs nothing over kept data it cannot read, and says so", async () => {
+    const { app, dir } = await installedWithData();
+    await keepStoreInstalledFolder("hello-app");
+    const shelf = path.join(projectsRoot, ".deleted-projects", "apps");
+    for (const locked of [shelf, path.join(shelf, fs.readdirSync(shelf)[0])]) {
+      fs.chmodSync(locked, 0o000);
+      try {
+        expect(await installClawboxApp(app)).toMatchObject({ ok: false, code: "kept_data_unreadable", retryable: true });
+      } finally {
+        fs.chmodSync(locked, 0o755);
+      }
+      expect(fs.existsSync(dir)).toBe(false);
+    }
+  });
+
+  it("starts fresh when the owner says so, and leaves the kept data where it is", async () => {
+    const { app, dir } = await installedWithData();
+    await keepStoreInstalledFolder("hello-app");
+    expect(await installClawboxApp(app, "fresh")).toMatchObject({ ok: true, alreadyInstalled: false });
+    expect(fs.existsSync(path.join(dir, "notes.db"))).toBe(false);
+    const shelf = path.join(projectsRoot, ".deleted-projects", "apps");
+    expect(fs.readFileSync(path.join(shelf, fs.readdirSync(shelf)[0], "notes.db"), "utf-8")).toBe("what I saved");
+  });
+
+  it("offers nothing once the 30 days are over, and says so to whoever still asks for it", async () => {
+    const { app } = await installedWithData();
+    await keepStoreInstalledFolder("hello-app", Date.now() - 31 * 24 * 60 * 60_000);
+    expect(await installClawboxApp(app, "restore")).toMatchObject({ ok: false, code: "kept_data_gone" });
+    expect(await installClawboxApp(app)).toMatchObject({ ok: true, alreadyInstalled: false });
   });
 
   it("is never a path out of the project folder", async () => {

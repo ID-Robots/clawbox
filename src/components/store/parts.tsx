@@ -45,7 +45,7 @@ export function Goals({ onPick }: { onPick: (finds: string) => void }) {
 
 /** Install, how the install goes, or remove: whichever this app is at. `big` on the app's own page. */
 export function InstallAction({ app, installed, install, onUninstall, big }: { app: StoreApp; installed: boolean; install: Install; onUninstall: (id: string) => void; big?: boolean }) {
-  const { t } = useT();
+  const { t, locale } = useT();
   const tr = useTr();
   const at = install.progress[app.id];
   const press = (act: () => void) => (e: MouseEvent) => { e.stopPropagation(); act(); };
@@ -67,6 +67,15 @@ export function InstallAction({ app, installed, install, onUninstall, big }: { a
         <>
           <span className="st-says">{t("store.choosePublisher")}</span>
           {at.matches?.map((m) => <Button key={m.ref} small onClick={press(() => { void install.install(app, m.ref); })}>@{m.ownerHandle}</Button>)}
+          <Button kind="quiet" small onClick={press(() => install.clear(app.id))}>{t("cancel")}</Button>
+        </>
+      );
+    case "kept":
+      return (
+        <>
+          <span className="st-says" data-testid="store-kept-data">{t("store.keptData", { date: new Date(at.keptUntil ?? 0).toLocaleDateString(locale, { dateStyle: "medium" }) })}</span>
+          <Button small onClick={press(() => { void install.install(app, undefined, "restore"); })}>{t("store.keptRestore")}</Button>
+          <Button small onClick={press(() => { void install.install(app, undefined, "fresh"); })}>{t("store.keptFresh")}</Button>
           <Button kind="quiet" small onClick={press(() => install.clear(app.id))}>{t("cancel")}</Button>
         </>
       );

@@ -34,8 +34,9 @@ export function useInstall(installedAppIds: string[], onInstall: (app: StoreApp)
   const attemptsRef = useRef(new Map<string, number>());
 
   // `ref` is the `@owner/slug` a publisher pick posts back; a first attempt
-  // sends the bare slug and lets the route resolve the publisher.
-  const handleInstall = useCallback(async (app: StoreApp, ref?: string) => {
+  // sends the bare slug and lets the route resolve the publisher. `keptData`
+  // is the owner's answer about an uninstalled copy the box still keeps.
+  const handleInstall = useCallback(async (app: StoreApp, ref?: string, keptData?: "restore" | "fresh") => {
     setAsked(null);
     const attempt = (attemptsRef.current.get(app.id) ?? 0) + 1;
     attemptsRef.current.set(app.id, attempt);
@@ -49,7 +50,7 @@ export function useInstall(installedAppIds: string[], onInstall: (app: StoreApp)
         // through ClawHub (src/lib/store-install.ts); the route reads its
         // package and checksum from the Store itself.
         // A plugin installs by its package (`openclaw plugins install <ref>`).
-        body: JSON.stringify(app.source === CLAWBOX_APP_SOURCE ? { appId: app.id, source: CLAWBOX_APP_SOURCE }
+        body: JSON.stringify(app.source === CLAWBOX_APP_SOURCE ? { appId: app.id, source: CLAWBOX_APP_SOURCE, ...(keptData ? { keptData } : {}) }
           : app.plugin ? { appId: app.id, kind: "plugin", ref: app.ref }
           : { appId: ref ?? app.id }),
       });
@@ -63,6 +64,11 @@ export function useInstall(installedAppIds: string[], onInstall: (app: StoreApp)
           : [];
         if (data?.code === "ambiguous" && matches.length > 0) {
           setInstallProgress(prev => ({ ...prev, [app.id]: { appId: app.id, status: "ambiguous", matches } }));
+          return;
+        }
+        // Uninstalled here less than 30 days ago: its data comes back or not, as the owner says.
+        if (data?.code === "kept_data" && typeof data.keptUntil === "number") {
+          setInstallProgress(prev => ({ ...prev, [app.id]: { appId: app.id, status: "kept", keptUntil: data.keptUntil } }));
           return;
         }
         const rateLimited = data?.code === "rate_limited" || !!data?.clawhub?.rateLimited;

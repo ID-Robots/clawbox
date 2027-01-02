@@ -63,7 +63,7 @@ import { listBoards } from "./coding-team-board";
 import { isSettledTeamStatus } from "./coding-team-status";
 import { gitIn, isGeneratedArtifact, withDirLock } from "./coding-team-worktree";
 import { beginProjectRemoval, isProjectBeingRemoved, runStartingIn } from "./coding-project-removal-lock";
-import { directorySize, projectTrashDir, TRASH_RETENTION_MS, trashEntryTime } from "./coding-project-delete";
+import { appTrashDir, directorySize, projectTrashDir, TRASH_RETENTION_MS, trashEntryTime } from "./coding-project-delete";
 import { classifyFolders, readGitPointer, readHeadBranch, readRunMarker } from "./coding-folder-kind";
 import { worktreeProject } from "./coding-worktree-paths";
 import { processStore } from "./process-store";
@@ -1184,9 +1184,15 @@ async function trashCopy(entry: JanitorEntry, projectFolder: string, now: number
   }
 }
 
-/** Copies past the trash's retention go for good, as the owner's deleted projects do. */
+/** Copies and uninstalled apps past the trash's retention go for good, as the owner's deleted projects do. */
 async function expireTrash(projectFolder: string, now: number): Promise<Acted[]> {
-  const shelf = janitorTrashDir(projectFolder);
+  return [
+    ...await expireShelf(janitorTrashDir(projectFolder), now),
+    ...await expireShelf(appTrashDir(projectFolder), now),
+  ];
+}
+
+async function expireShelf(shelf: string, now: number): Promise<Acted[]> {
   let names: string[] = [];
   try {
     names = await fs.promises.readdir(shelf);

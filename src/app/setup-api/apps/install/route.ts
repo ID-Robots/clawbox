@@ -14,7 +14,7 @@ import { refreshSkillsCache } from "@/lib/openclaw-skill-info";
 import { ICONS_DIR, isPng, readIconBytes, safeAppId, webappIconPath } from "@/lib/webapp-icon";
 import { withOpenclawMaintenanceRetry } from "@/lib/openclaw-maintenance";
 import { CLAWBOX_APP_SOURCE } from "@/lib/store-categories";
-import { clawboxStoreAppFrom, installClawboxApp } from "@/lib/store-install";
+import { clawboxStoreAppFrom, installClawboxApp, type KeptDataChoice } from "@/lib/store-install";
 
 const STORE_ICONS_BASE = "https://clawbox.com/store/icons";
 
@@ -68,12 +68,14 @@ const REF = /^@([A-Za-z0-9][A-Za-z0-9._-]{0,39})\/([A-Za-z0-9_-]+)$/;
  * ClawHub's ambiguity answer lists, and what app_search may hand the agent).
  * The owner is only ever the CLI argument; `appId` in the answer is the slug.
  * A plugin is `{ appId: <store slug>, kind: "plugin", ref: <package> }`.
+ * `keptData` answers a ClawBox app's 409 `kept_data`: "restore" or "fresh".
  */
-function parseInstallRequest(body: unknown): { appId: string; owner?: string; clawbox: boolean; plugin?: string } | { error: string } {
-  const { appId, owner, source, kind, ref: pluginRef } = (body && typeof body === "object" ? body : {}) as { appId?: unknown; owner?: unknown; source?: unknown; kind?: unknown; ref?: unknown };
+function parseInstallRequest(body: unknown): { appId: string; owner?: string; clawbox: boolean; plugin?: string; keptData?: KeptDataChoice } | { error: string } {
+  const { appId, owner, source, kind, ref: pluginRef, keptData } = (body && typeof body === "object" ? body : {}) as { appId?: unknown; owner?: unknown; source?: unknown; kind?: unknown; ref?: unknown; keptData?: unknown };
   if (typeof appId !== "string") return { error: "Invalid appId" };
   if (source !== undefined && source !== CLAWBOX_APP_SOURCE && source !== "clawhub") return { error: "Invalid source" };
   if (kind !== undefined && kind !== "skill" && kind !== "plugin") return { error: "Invalid kind" };
+  if (keptData !== undefined && keptData !== "restore" && keptData !== "fresh") return { error: "Invalid keptData" };
   if (kind === "plugin") {
     if (!isPluginRef(pluginRef)) return { error: "Invalid plugin ref" };
     const safeSlug = SLUG.test(appId) ? safeAppId(appId) : null;
@@ -98,7 +100,7 @@ function parseInstallRequest(body: unknown): { appId: string; owner?: string; cl
   if (owner !== undefined && !isClawhubHandle(owner)) return { error: "Invalid owner" };
   if (owner && refOwner && owner.toLowerCase() !== refOwner.toLowerCase()) return { error: "owner does not match appId" };
   if (source === CLAWBOX_APP_SOURCE && (owner !== undefined || refOwner)) return { error: "A ClawBox app has no ClawHub publisher" };
-  return { appId: safeSlug, owner: owner || refOwner, clawbox: source === CLAWBOX_APP_SOURCE };
+  return { appId: safeSlug, owner: owner || refOwner, clawbox: source === CLAWBOX_APP_SOURCE, keptData };
 }
 
 /**
@@ -109,7 +111,7 @@ function parseInstallRequest(body: unknown): { appId: string; owner?: string; cl
  * taken from the caller, so the package and the digest it is checked against
  * both come from the Store.
  */
-async function installFromStore(appId: string): Promise<NextResponse> {
+async function installFromStore(appId: string, keptData?: KeptDataChoice): Promise<NextResponse> {
   let raw: unknown = null;
   // The record comes from the catalogue the Store listed it from
   // (storeApiUrl, CLAWBOX_STORE_API_URL or clawbox.com), so the slug never
@@ -135,9 +137,9 @@ async function installFromStore(appId: string): Promise<NextResponse> {
   if (!app || app.slug !== appId) {
     return NextResponse.json({ ok: false, error: `The Store's record of "${appId}" is not a ClawBox app the box can install.`, code: "invalid_listing", retryable: false, appId, source: CLAWBOX_APP_SOURCE }, { status: 502 });
   }
-  const outcome = await installClawboxApp(app);
+  const outcome = await installClawboxApp(app, keptData);
   if (!outcome.ok) {
-    return NextResponse.json({ ok: false, error: outcome.error, code: outcome.code, retryable: outcome.retryable, appId, source: CLAWBOX_APP_SOURCE }, { status: outcome.status });
+    return NextResponse.json({ ok: false, error: outcome.error, code: outcome.code, retryable: outcome.retryable, appId, source: CLAWBOX_APP_SOURCE, ...(outcome.keptUntil ? { keptUntil: outcome.keptUntil } : {}) }, { status: outcome.status });
   }
   // Files in the owner's projects are not an app on the desktop: only a
   // registered one is in installed_apps (its server listening, for a server
@@ -484,7 +486,7 @@ export async function POST(req: Request) {
     if ("error" in parsed) return NextResponse.json({ error: parsed.error }, { status: 400 });
     const { appId } = parsed;
     let owner = parsed.owner;
-    if (parsed.clawbox) return await installFromStore(appId);
+    if (parsed.clawbox) return await installFromStore(appId, parsed.keptData);
 
     const openclawBin = findOpenclawBin();
     // The SAME expression the uninstall route deletes under. Two spellings of
@@ -569,7 +571,7 @@ export async function POST(req: Request) {
       } else if (lookup.status === "not_found") {
         // Not a skill — but it may be a ClawBox app, named by a caller that
         // did not say so (the agent's app_install, a script).
-        if (clawboxStoreAppFrom(await storeDetail)) return await installFromStore(appId);
+        if (clawboxStoreAppFrom(await storeDetail)) return await installFromStore(appId, parsed.keptData);
         return NextResponse.json(
           { ok: false, error: `ClawHub has no skill named "${appId}".`, code: "not_found", appId },
           { status: 404 },

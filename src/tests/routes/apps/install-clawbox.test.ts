@@ -88,8 +88,19 @@ describe("installing a ClawBox app", () => {
       registered: true, webappUrl: "/setup-api/webapps?app=hello-app", detail: null, alreadyInstalled: false,
       iconPath: "/setup-api/apps/icon/hello-app",
     });
-    expect(installClawboxApp).toHaveBeenCalledWith(expect.objectContaining({ slug: "hello-app", packageUrl: RECORD.packageUrl, sha256: RECORD.sha256 }));
+    expect(installClawboxApp).toHaveBeenCalledWith(expect.objectContaining({ slug: "hello-app", packageUrl: RECORD.packageUrl, sha256: RECORD.sha256 }), undefined);
     expect(lookupClawhubOwner).not.toHaveBeenCalled();
+  });
+
+  it("offers the kept data of an app uninstalled before, and hands the answer on", async () => {
+    fetchMock.mockImplementation(async (url: string) => (url === `${STORE}/hello-app` ? json(200, RECORD) : json(404, {})));
+    installClawboxApp.mockResolvedValueOnce({ ok: false, code: "kept_data", error: "kept", retryable: false, status: 409, keptUntil: 1_800_000_000_000 });
+    const asked = await POST(post({ appId: "hello-app", source: "clawbox" }));
+    expect(asked.status).toBe(409);
+    expect(await asked.json()).toMatchObject({ ok: false, code: "kept_data", keptUntil: 1_800_000_000_000 });
+    expect((await POST(post({ appId: "hello-app", source: "clawbox", keptData: "restore" }))).status).toBe(200);
+    expect(installClawboxApp).toHaveBeenLastCalledWith(expect.objectContaining({ slug: "hello-app" }), "restore");
+    expect((await POST(post({ appId: "hello-app", source: "clawbox", keptData: "both" }))).status).toBe(400);
   });
 
   it("reads the record from the catalogue CLAWBOX_STORE_API_URL names, where the Store listed it", async () => {
@@ -98,7 +109,7 @@ describe("installing a ClawBox app", () => {
       fetchMock.mockImplementation(async (url: string) => (url === "https://dev.example.com/api/store/apps/hello-app" ? json(200, RECORD) : json(404, {})));
       const res = await POST(post({ appId: "hello-app", source: "clawbox" }));
       expect(res.status).toBe(200);
-      expect(installClawboxApp).toHaveBeenCalledWith(expect.objectContaining({ slug: "hello-app", sha256: RECORD.sha256 }));
+      expect(installClawboxApp).toHaveBeenCalledWith(expect.objectContaining({ slug: "hello-app", sha256: RECORD.sha256 }), undefined);
     } finally {
       vi.unstubAllEnvs();
     }
@@ -115,7 +126,7 @@ describe("installing a ClawBox app", () => {
       expect(res.status).toBe(200);
       expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([`${STORE}/hello-app`]);
       // The package address stays relative: the installer resolves it on the portal.
-      expect(installClawboxApp).toHaveBeenCalledWith(expect.objectContaining({ packageUrl: RECORD.packageUrl, sha256: RECORD.sha256 }));
+      expect(installClawboxApp).toHaveBeenCalledWith(expect.objectContaining({ packageUrl: RECORD.packageUrl, sha256: RECORD.sha256 }), undefined);
     } finally {
       vi.unstubAllEnvs();
     }

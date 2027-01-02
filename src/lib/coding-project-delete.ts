@@ -664,6 +664,15 @@ export function projectTrashDir(root: string): string {
   return path.join(path.resolve(root), TRASH_DIR_NAME);
 }
 
+/**
+ * The uninstalled Store apps' own shelf in that trash (store-install-receipt.ts).
+ * Its name carries no stamp, so the count bound below never sees it: an app
+ * takes no slot of the owner's deleted projects, and is not pushed out early.
+ */
+export function appTrashDir(root: string): string {
+  return path.join(projectTrashDir(root), "apps");
+}
+
 /** Every project root on this box, absolute, spelled as the owner spelled it. */
 function configuredRoots(roots: ProjectRoots): string[] {
   return [roots.ownerFolder, roots.codeProjects]
@@ -781,8 +790,7 @@ export function trashEntryTime(name: string): number | null {
  * lose a file outright (see the header). A `rename` that fails now is refused
  * with the project untouched, which is the honest answer and costs nothing.
  */
-export async function moveProjectToTrash(real: string, root: string, at: number): Promise<{ trashPath: string; trashName: string }> {
-  const trash = projectTrashDir(root);
+export async function moveProjectToTrash(real: string, root: string, at: number, trash = projectTrashDir(root)): Promise<{ trashPath: string; trashName: string }> {
   await fs.promises.mkdir(trash, { recursive: true }).catch(() => {});
   const base = path.basename(real);
   const stamp = stampFor(at);

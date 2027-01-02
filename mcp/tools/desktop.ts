@@ -735,13 +735,14 @@ export function registerDesktopTools(reg: Registrar, ctx: McpContext): void {
     {
       app_id: zSlug("App id from app_search"),
       owner: zOptText(64, "ClawHub publisher handle. Only needed when a previous call answered that more than one publisher uses this id."),
+      kept_data: zEnumOf(["restore", "fresh"], "Only after a call answered that the app's data is still kept: the user's choice, bring it back or start fresh.").optional(),
     },
     { editions: ["openclaw"], readOnly: false },
-    async ({ app_id, owner }: { app_id: string; owner?: string }) => {
+    async ({ app_id, owner, kept_data }: { app_id: string; owner?: string; kept_data?: string }) => {
       try {
         await apiPost(
           "/setup-api/apps/install",
-          { appId: app_id, ...(owner ? { owner } : {}) },
+          { appId: app_id, ...(owner ? { owner } : {}), ...(kept_data ? { keptData: kept_data } : {}) },
           { timeoutMs: 120_000, rules: [STORE_EDITION_RULE] },
         );
       } catch (err) {
@@ -764,6 +765,14 @@ export function registerDesktopTools(reg: Registrar, ctx: McpContext): void {
             "Ask the user which publisher they want, then call app_install again with that handle as `owner`.",
           );
         }
+        // Uninstalled here less than 30 days ago: whether its data comes back is the user's choice.
+        if (err instanceof ApiError && err.status === 409 && /"code"\s*:\s*"kept_data"/.test(err.body)) {
+          throw new ToolError(
+            "CONFLICT",
+            `"${app_id}" was uninstalled from this ClawBox and its saved data is still kept, so nothing was installed yet.`,
+            "Ask the user whether to bring the app back with its data or to start fresh, then call app_install again with `kept_data` set to \"restore\" or \"fresh\".",
+          );
+        }
         throw err;
       }
       return text(`Installed "${app_id}". Open it with ui_open_app using "installed-${app_id}".`);
@@ -784,7 +793,7 @@ export function registerDesktopTools(reg: Registrar, ctx: McpContext): void {
     "app_uninstall",
     ctx.edition === "hermes"
       ? "Remove an app icon from the ClawBox desktop: a web app you built, or something the user installed. It does NOT remove one of your own skills — use skill_uninstall for those. Call ui_list_apps first to get the id, and ask the user to confirm."
-      : "Remove an app the user installed from the ClawBox app store, or a web app you built, from the desktop. Call ui_list_apps first to get the id, and ask the user to confirm.",
+      : "Remove an app the user installed from the ClawBox app store, or a web app you built, from the desktop. The answer says whether its saved data is kept. Call ui_list_apps first to get the id, and ask the user to confirm.",
     // The producers' alphabet, not zSlug's: `ui_open_app` and `clawbox app
     // open` accept `Foo_Bar` and `_drafts`, so removal must too — an app the
     // agent can create and open and cannot delete is the worse half of the
@@ -804,7 +813,7 @@ export function registerDesktopTools(reg: Registrar, ctx: McpContext): void {
             : "Call ui_list_apps and use an id from its installed_apps list, without the \"installed-\" prefix.",
         );
       }
-      const removed = await apiPost<{ skillRemoved?: boolean | null; skillHalfChecked?: boolean }>(
+      const removed = await apiPost<{ skillRemoved?: boolean | null; skillHalfChecked?: boolean; keptUntil?: number }>(
         "/setup-api/apps/uninstall",
         { appId: app_id },
         {
@@ -833,14 +842,17 @@ export function registerDesktopTools(reg: Registrar, ctx: McpContext): void {
               message: "The ClawBox stopped part-way through the removal: the app's skill folder could not be fully removed and some of it may already be gone. The app is still on the desktop.",
               next: "Wait a few seconds and call app_uninstall once more. If it refuses again, tell the user the app is still on the desktop, that part of its skill folder may already be deleted, and quote what the device said.",
             },
-            // A ClawBox app from the Store is also a project folder, removed
-            // the same way and with the same caveat (src/lib/store-install.ts).
+            // A ClawBox app from the Store is also a project folder, moved to
+            // the 30-day trash before anything is deleted
+            // (src/lib/store-install-receipt.ts). The route's own sentence says
+            // whether a plugin or the app's server went before it.
             {
               status: 503,
-              match: /"code"\s*:\s*"project_remove_failed"/,
+              match: /"code"\s*:\s*"project_keep_failed"/,
               code: "ENDPOINT_DOWN",
-              message: "The ClawBox stopped part-way through the removal: the app's project folder could not be fully removed and some of it may already be gone. The app is still on the desktop.",
-              next: "Wait a few seconds and call app_uninstall once more. If it refuses again, tell the user the app is still on the desktop, that part of its project folder may already be deleted, and quote what the device said.",
+              message: "The ClawBox could not put the app's folder away, so its saved data is untouched and the app is still installed.",
+              withRouteDetail: true,
+              next: "Wait a few seconds and call app_uninstall once more. If it refuses again, tell the user the app is still installed with its data, and quote what the device said.",
             },
             // An app with a server of its own has it stopped before any folder
             // goes; one that would not stop removed nothing but a Store plugin
@@ -914,17 +926,20 @@ export function registerDesktopTools(reg: Registrar, ctx: McpContext): void {
       // and no more would be a false success over a skill still on disk and
       // still loaded, so the agent gets the fact to relay. Undefined-safe, so
       // an older route degrades to the plain sentence below.
+      const kept = removed?.keptUntil
+        ? ` Its folder with the saved data is kept for 30 days, until ${new Date(removed.keptUntil).toISOString().slice(0, 10)}; installing the app again from the App Store within that time offers it back. Tell the user this.`
+        : "";
       if (removed?.skillHalfChecked === false) {
         return text(
-          `Removed "${app_id}" from the desktop. The device's OpenClaw configuration could not be read, so its skills were not checked: if this app also had a skill of that name, it is still installed. Do not call app_uninstall again — the desktop entry is already gone, so it would answer that there is no such app. Tell the user the skill may still be on the device and has to be removed from the Terminal once the configuration is readable again.`,
+          `Removed "${app_id}" from the desktop.${kept} The device's OpenClaw configuration could not be read, so its skills were not checked: if this app also had a skill of that name, it is still installed. Do not call app_uninstall again — the desktop entry is already gone, so it would answer that there is no such app. Tell the user the skill may still be on the device and has to be removed from the Terminal once the configuration is readable again.`,
         );
       }
       if (removed?.skillRemoved === false) {
         return text(
-          `Removed "${app_id}" from the desktop. There was no skill of that name on disk, so nothing was removed from the agent's skills.`,
+          `Removed "${app_id}" from the desktop.${kept} There was no skill of that name on disk, so nothing was removed from the agent's skills.`,
         );
       }
-      return text(`Removed "${app_id}" from the desktop.`);
+      return text(`Removed "${app_id}" from the desktop.${kept}`);
     },
   );
 

@@ -86,3 +86,17 @@ describe("the wallpaper upload's refusal (settings.wallpaperNotImage)", () => {
     }
   });
 });
+
+/**
+ * TASK-4281: the uninstall took the app's saved data without naming it. A Store
+ * app's folder is kept for 30 days; a skill's is deleted, and may not promise that.
+ */
+describe("the uninstall question (uninstall.message)", () => {
+  const DATA: Record<string, string> = { en: "data", bg: "данни", de: "Daten", es: "datos", fr: "données", it: "dati", ja: "データ", nl: "gegevens", sv: "data", zh: "数据" };
+
+  it.each(LOCALES)("names the saved data and the 30 days in '%s'", (locale) => {
+    expect(translations[locale]["uninstall.message"]).toContain(DATA[locale]);
+    expect(translations[locale]["uninstall.message"]).toContain("30");
+    expect(translations[locale]["uninstall.messageSkill"]).not.toContain("30");
+  });
+});

@@ -5927,7 +5927,7 @@ function ChromeDesktopInner() {
                   <InstalledAppIcon appId={uninstallConfirm} iconUrl={meta?.iconUrl} name={appName} size="w-7 h-7" />
                 </div>
                 <h3 id={uninstallTitleId} className="text-lg font-semibold text-white mb-1">{t("uninstall.title", { name: appName })}</h3>
-                <p className="text-sm text-white/50 mb-6">{t("uninstall.message")}</p>
+                <p className="text-sm text-white/50 mb-6">{meta?.webappUrl ? t("uninstall.message") : t("uninstall.messageSkill")}</p>
                 <div className="flex gap-3 w-full">
                   <button
                     type="button"
