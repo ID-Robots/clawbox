@@ -642,7 +642,7 @@ export interface ChatFailureWords {
    */
   trial?: boolean;
   /** What a turn that failed with no `context` ran on (Hermes, a stored failure): whose plan limit is spent, or whose sign-in was refused. */
-  failedOn?: Pick<ChatRunFailureContext, "model" | "provider" | "clawai">;
+  failedOn?: Pick<ChatRunFailureContext, "model" | "provider" | "clawai" | "reason">;
   /** When a failure read back from the transcript happened: "resets 3pm" counts from then. Absent: now. */
   failedAt?: number;
 }
