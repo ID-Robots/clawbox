@@ -3732,6 +3732,7 @@ const table: Record<string, string> = {
   "files.unsavedAbout": "Промените ви в {name} още не са запазени.",
   "files.unsavedChanges": "Да изхвърля ли незапазеното?",
   "files.upload": "Качи",
+  "files.uploadCut": "Файлът не пристигна цял и не е записан. Опитайте пак.",
   "files.uploadNone": "Нищо не се качи. Опитайте пак.",
   "files.uploadPart": "Качени са само {ok} от {total}. Опитайте пак с останалите.",
   "files.uploadStopped": "Качени преди това: {ok} от {total}.",

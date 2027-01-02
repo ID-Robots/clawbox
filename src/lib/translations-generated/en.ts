@@ -3732,6 +3732,7 @@ const table: Record<string, string> = {
   "files.unsavedAbout": "What you changed in {name} is not saved yet.",
   "files.unsavedChanges": "Discard unsaved changes?",
   "files.upload": "Upload",
+  "files.uploadCut": "The file did not arrive whole and was not saved. Try again.",
   "files.uploadNone": "Nothing was uploaded. Try again.",
   "files.uploadPart": "Only {ok} of {total} were uploaded. Try the others again.",
   "files.uploadStopped": "Uploaded before that: {ok} of {total}.",

@@ -3732,6 +3732,7 @@ const table: Record<string, string> = {
   "files.unsavedAbout": "Quello che hai cambiato in {name} non è ancora salvato.",
   "files.unsavedChanges": "Ignorare le modifiche non salvate?",
   "files.upload": "Carica",
+  "files.uploadCut": "Il file non è arrivato per intero e non è stato salvato. Riprova.",
   "files.uploadNone": "Non è stato caricato nulla. Riprova.",
   "files.uploadPart": "Sono stati caricati solo {ok} di {total}. Riprova con gli altri.",
   "files.uploadStopped": "Caricati prima di allora: {ok} di {total}.",

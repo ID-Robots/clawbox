@@ -560,6 +560,7 @@ export const fr: Record<string, string> = {
   "files.stillUploading": "Il est encore en cours d'envoi. Réessayez quand ce sera fini.",
   "files.chooseHomeOrShared": "Ouvrez d'abord Accueil ou Shared, puis réessayez.",
   "files.diskFull": "Pas assez d'espace disque. Faites de la place sur la box et réessayez.",
+  "files.uploadCut": "Le fichier n'est pas arrivé en entier et n'a pas été enregistré. Réessayez.",
   "files.noAnswer": "La box n'a pas répondu. Réessayez.",
   "files.notDone": "La box n'a pas pu le faire. Réessayez.",
   "files.uploadStopped": "Envoyés avant cela : {ok} sur {total}.",

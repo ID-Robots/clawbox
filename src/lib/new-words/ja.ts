@@ -560,6 +560,7 @@ export const ja: Record<string, string> = {
   "files.stillUploading": "まだアップロード中です。終わってからもう一度お試しください。",
   "files.chooseHomeOrShared": "先に「ホーム」か「Shared」を開いてから、もう一度お試しください。",
   "files.diskFull": "ディスクの空きが足りません。ボックスの空きを増やしてから、もう一度お試しください。",
+  "files.uploadCut": "ファイルが最後まで届かなかったため、保存されませんでした。もう一度お試しください。",
   "files.noAnswer": "ボックスから応答がありませんでした。もう一度お試しください。",
   "files.notDone": "ボックスで実行できませんでした。もう一度お試しください。",
   "files.uploadStopped": "それまでにアップロードされた数：{total}件中{ok}件。",

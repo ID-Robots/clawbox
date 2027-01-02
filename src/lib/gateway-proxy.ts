@@ -7,6 +7,7 @@ import os from "os";
 import net from "net";
 import crypto from "crypto";
 import { statSync } from "node:fs";
+import { bodyIsCut, CUT_BODY_MESSAGE, uncutBody } from "./cut-body";
 import { envPort } from "./port-probe";
 import {
   loadConfiguredOrigins,
@@ -513,6 +514,9 @@ export async function proxyGatewayRequest(request: NextRequest): Promise<NextRes
   const upstream = `http://127.0.0.1:${GATEWAY_PORT}${request.nextUrl.pathname}${request.nextUrl.search}`;
   const method = request.method.toUpperCase();
   const hasBody = method !== "GET" && method !== "HEAD";
+  if (hasBody && bodyIsCut(request)) {
+    return NextResponse.json({ error: CUT_BODY_MESSAGE, code: "too_large" }, { status: 413, headers: { "Cache-Control": "no-store" } });
+  }
   const chatMedia = !hasBody && isChatMediaOutgoingPath(request.nextUrl.pathname);
 
   const upstreamHeaders = gatewayProxyHeaders(request.headers);
@@ -529,7 +533,7 @@ export async function proxyGatewayRequest(request: NextRequest): Promise<NextRes
     res = await fetch(upstream, {
       method,
       headers: upstreamHeaders,
-      body: hasBody ? request.body : undefined,
+      body: hasBody ? uncutBody(request) : undefined,
       // Streaming request bodies need the half-duplex opt-in; it is not in the
       // DOM RequestInit type Next ships, hence the cast.
       ...(hasBody ? { duplex: "half" } : {}),

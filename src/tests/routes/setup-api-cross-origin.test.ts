@@ -21,6 +21,12 @@ vi.mock("@/lib/coding-agent", async (importOriginal) => ({
   getRun: vi.fn(() => ({ id: "run-1", source: "agent", status: "running" })),
 }));
 
+// The upload routes run the proxy, and so its sign-in, themselves (src/lib/behind-proxy.ts).
+vi.mock("@/proxy", async () => {
+  const { NextResponse } = await import("next/server");
+  return { proxy: vi.fn(async () => NextResponse.next()) };
+});
+
 type Handler = (request: Request, context: { params: Promise<Record<string, string[]>> }) => Promise<Response> | Response;
 
 /** Next.js hands a catch-all route its params; the routes without one ignore it. */

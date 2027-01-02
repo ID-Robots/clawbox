@@ -10,6 +10,7 @@ import { chatAttachmentDir, pruneMediaDir, type MediaRetention } from "@/lib/har
 import { isMediaOwnedBy, recordMediaOwner } from "@/lib/chat-media-owners";
 import { personSession } from "@/lib/owner-session";
 import { getActiveHarness } from "@/lib/harness";
+import { behindProxy } from "@/lib/behind-proxy";
 import { capabilitiesFor, UNKNOWN_FACTS } from "@/lib/harness/capabilities";
 import { isImageMedia } from "@/lib/chat-media";
 import { CHAT_ATTACHMENT_MAX_BYTES, CHAT_DROP_BATCH_RE, CHAT_DROP_MAX_DEPTH } from "@/lib/chat-attachments";
@@ -360,7 +361,8 @@ function safeRelativePath(raw: string): string[] | null {
 // and the answer adds `root` — the dropped folder as staged — which is the
 // one path the turn names, so the agent opens the folder with its structure
 // intact instead of a heap of loose files.
-export async function POST(req: NextRequest) {
+export const POST = behindProxy(stageAttachment);
+async function stageAttachment(req: NextRequest) {
   if (!isSameOriginRequest(req)) {
     return NextResponse.json({ error: "This can only be done from this ClawBox's own pages.", code: "cross_origin" }, { status: 403 });
   }

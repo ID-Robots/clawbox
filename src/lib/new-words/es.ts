@@ -560,6 +560,7 @@ export const es: Record<string, string> = {
   "files.stillUploading": "Todavía se está subiendo. Inténtalo de nuevo cuando termine.",
   "files.chooseHomeOrShared": "Abre primero Inicio o Shared y vuelve a intentarlo.",
   "files.diskFull": "No hay bastante espacio en el disco. Haz sitio en la caja e inténtalo de nuevo.",
+  "files.uploadCut": "El archivo no llegó completo y no se guardó. Inténtalo de nuevo.",
   "files.noAnswer": "La caja no respondió. Inténtalo de nuevo.",
   "files.notDone": "La caja no pudo hacerlo. Inténtalo de nuevo.",
   "files.uploadStopped": "Subidos antes de eso: {ok} de {total}.",

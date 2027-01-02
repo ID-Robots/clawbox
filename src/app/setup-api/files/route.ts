@@ -5,7 +5,9 @@ import path from "@/lib/runtime-path";
 import { Readable } from "stream";
 import { pipeline } from "stream/promises";
 import Busboy from "busboy";
+import { behindProxy } from "@/lib/behind-proxy";
 import { boundedBody } from "@/lib/bounded-body";
+import { readJsonObject } from "@/lib/bounded-json";
 import { DISK_FREE_RESERVE_BYTES } from "@/lib/disk-reserve";
 import { filesBrowseRoot } from "@/lib/file-guard";
 import { openInMemberView, unlinkInMemberView, type FilesFence } from "@/lib/files-scope";
@@ -394,7 +396,8 @@ async function moveAction(fence: FilesFence, destAbs: string | null, body: Recor
 }
 
 // GET /setup-api/files?dir=relative/path  (or ?zip=<ticket> — a selection's ZIP)
-export async function GET(req: NextRequest) {
+export const GET = behindProxy(getFiles);
+async function getFiles(req: NextRequest) {
   const scoped = await filesFenceFor(req);
   if (!scoped.ok) return scoped.response;
   const { fence } = scoped;
@@ -492,9 +495,17 @@ export async function GET(req: NextRequest) {
   return NextResponse.json({ files, availableSpace, ...(fence.scope.kind === "member" ? { view: "member" } : {}) });
 }
 
+/** A JSON action's body, held to 10 MB here: a larger one skips the proxy that would cut it there. Anything that is not a plain object carries no action. */
+async function readAction(req: NextRequest): Promise<Record<string, unknown> | NextResponse> {
+  const read = await readJsonObject(req, 10 * 1024 * 1024);
+  if (read.ok) return read.body;
+  return read.reason === "too_long" ? NextResponse.json({ error: "That request body is too large.", code: "too_large" }, { status: 413 }) : {};
+}
+
 // POST /setup-api/files?dir=relative/path
 // Body: multipart (file upload) OR JSON { action: "mkdir", name: "..." }
-export async function POST(req: NextRequest) {
+export const POST = behindProxy(postFiles);
+async function postFiles(req: NextRequest) {
   if (!isSameOriginRequest(req)) {
     return NextResponse.json({ error: "This can only be done from this ClawBox's own pages.", code: "cross_origin" }, { status: 403 });
   }
@@ -510,8 +521,8 @@ export async function POST(req: NextRequest) {
     // The member's top folder holds their two folders and nothing else: a
     // selection's ZIP may be made there, nothing may be written there.
     if (atVirtualRoot && !contentType.includes("multipart/form-data")) {
-      const parsedBody: unknown = await req.json().catch(() => null);
-      const body = (parsedBody && typeof parsedBody === "object" ? parsedBody : {}) as Record<string, unknown>;
+      const body = await readAction(req);
+      if (body instanceof NextResponse) return body;
       if (body.action === "zip") return selectionZipTicket(fence, null, body.paths);
       if (body.action === "resolve") return resolveAction(fence, body.filePath);
       return NextResponse.json({ error: "Choose Home or Shared first", code: "virtual_root" }, { status: 400 });
@@ -755,9 +766,10 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  // JSON action. Anything that is not a plain object carries no action.
-  const parsedBody: unknown = await req.json().catch(() => null);
-  const body = (parsedBody && typeof parsedBody === "object" ? parsedBody : {}) as Record<string, unknown> & { name?: string; filePath?: string };
+  // JSON action.
+  const action = await readAction(req);
+  if (action instanceof NextResponse) return action;
+  const body: Record<string, unknown> & { name?: string; filePath?: string } = action;
   if (body.action === "move") return moveAction(fence, abs, body, limitedUser);
   if (body.action === "zip") return selectionZipTicket(fence, abs, body.paths);
   if (body.action === "mkdir") {
@@ -789,7 +801,8 @@ function resolveAction(fence: FilesFence, filePath: unknown): NextResponse {
 // PUT /setup-api/files?dir=relative/path&name=filename
 // Body: raw binary file (application/octet-stream)
 // Streams directly to disk — handles large files without buffering
-export async function PUT(req: NextRequest) {
+export const PUT = behindProxy(putFile);
+async function putFile(req: NextRequest) {
   if (!isSameOriginRequest(req)) {
     return NextResponse.json({ error: "This can only be done from this ClawBox's own pages.", code: "cross_origin" }, { status: 403 });
   }
@@ -863,6 +876,9 @@ export async function PUT(req: NextRequest) {
       ws.once("open", () => { created = temp; });
     }
     await pipeline(nodeReadable, ws);
+    if (bounded.bytes() < contentLength) {
+      throw new UploadRefused(`The file did not arrive whole (${bounded.bytes()} of ${contentLength} bytes) and was not saved.`, 400, "upload_incomplete");
+    }
     // The whole body was accepted: only now does it replace the destination —
     // into a limited home under the home's lock, and only if the home still
     // has room for it net of the file the rename really replaces.

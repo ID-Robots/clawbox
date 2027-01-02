@@ -560,6 +560,7 @@ export const it: Record<string, string> = {
   "files.stillUploading": "È ancora in caricamento. Riprova quando ha finito.",
   "files.chooseHomeOrShared": "Apri prima Home o Shared, poi riprova.",
   "files.diskFull": "Spazio su disco insufficiente. Fai un po' di posto sul box e riprova.",
+  "files.uploadCut": "Il file non è arrivato per intero e non è stato salvato. Riprova.",
   "files.noAnswer": "Il box non ha risposto. Riprova.",
   "files.notDone": "Il box non è riuscito a farlo. Riprova.",
   "files.uploadStopped": "Caricati prima di allora: {ok} di {total}.",

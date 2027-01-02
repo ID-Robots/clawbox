@@ -12,6 +12,7 @@ export const filesWords = words({
   "files.stillUploading": ["It is still being uploaded. Try again when that is done.", "Още се качва. Опитайте пак, когато свърши."],
   "files.chooseHomeOrShared": ["Open Home or Shared first, then try again.", "Първо отворете „Начало“ или „Shared“ и опитайте пак."],
   "files.diskFull": ["Not enough disk space. Make some room on the box and try again.", "Няма достатъчно място на диска. Освободете малко и опитайте пак."],
+  "files.uploadCut": ["The file did not arrive whole and was not saved. Try again.", "Файлът не пристигна цял и не е записан. Опитайте пак."],
   "files.noAnswer": ["The box did not answer. Try again.", "Кутията не отговори. Опитайте пак."],
   "files.notDone": ["The box could not do that. Try again.", "Кутията не успя. Опитайте пак."],
   "files.uploadStopped": ["Uploaded before that: {ok} of {total}.", "Качени преди това: {ok} от {total}."],

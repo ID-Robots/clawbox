@@ -3732,6 +3732,7 @@ const table: Record<string, string> = {
   "files.unsavedAbout": "Wat je in {name} hebt gewijzigd, is nog niet opgeslagen.",
   "files.unsavedChanges": "Niet-opgeslagen wijzigingen verwerpen?",
   "files.upload": "Uploaden",
+  "files.uploadCut": "Het bestand is niet volledig aangekomen en niet opgeslagen. Probeer het opnieuw.",
   "files.uploadNone": "Er is niets geüpload. Probeer het opnieuw.",
   "files.uploadPart": "Slechts {ok} van {total} zijn geüpload. Probeer de andere opnieuw.",
   "files.uploadStopped": "Daarvoor geüpload: {ok} van {total}.",

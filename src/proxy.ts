@@ -1048,7 +1048,20 @@ export const config = {
     // (/api, /assets, the two favicons) and the update lock (desktop pages,
     // after the session check) all leave it alone. The cost is one mtime-cached
     // config read per font request, which /login already pays.
-    "/((?!_next/static|_next/image).*)",
+    //
+    // The two upload addresses are the exception: a body that can pass the
+    // 10 MB Next keeps of it here (eight digits of Content-Length, or none
+    // declared) goes straight to the route, which runs `proxy` itself
+    // (src/lib/behind-proxy.ts). Exactly these paths, and never one whose route
+    // does not export every method through `behindProxy`.
+    "/((?!_next/static|_next/image|setup-api/files$|setup-api/chat/attachments$).*)",
+    {
+      source: "/(setup-api/files|setup-api/chat/attachments)",
+      missing: [
+        { type: "header", key: "content-length", value: "\\d{8,}" },
+        { type: "header", key: "transfer-encoding" },
+      ],
+    },
   ],
   // No `runtime` key: Next 16's proxy (the file convention that replaced
   // middleware) always runs on the Node.js runtime and refuses the option. This

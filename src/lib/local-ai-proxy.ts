@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { bodyIsCut, uncutBody } from "@/lib/cut-body";
 import { getLlamaCppBaseUrl } from "@/lib/llamacpp";
 import { verifyLocalAiBearer } from "@/lib/local-ai-token";
 import { LOCAL_CODING_HEADER } from "@/lib/local-ai-proxy-url";
@@ -273,8 +274,11 @@ export async function proxyLocalAiRequest(
         init.body = embeddings
           ? await rewriteEmbeddingsRequestBody(raw, request.signal)
           : await rewriteChatBody(provider, raw);
+      } else if (bodyIsCut(request)) {
+        endLocalAiUse(provider, use);
+        return NextResponse.json({ error: "Request body too large for the on-device model" }, { status: 413 });
       } else {
-        init.body = request.body;
+        init.body = uncutBody(request);
         init.duplex = "half";
       }
     }
