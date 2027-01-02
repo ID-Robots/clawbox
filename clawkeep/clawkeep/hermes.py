@@ -45,6 +45,10 @@ Included, and why each is worth the bytes:
                                  is a SYMLINK into it, so backing up the link
                                  target is the only way the restored box is the
                                  same agent rather than a factory one.
+  sessions, memories, session-log of each person who is not the owner, from
+                                 their own profile, `profiles/clawbox-person-*`
+                                 (:data:`PERSON_ASSETS`). The rest of such a
+                                 profile ClawBox writes anew from the owner's.
 
 Deliberately EXCLUDED, and why — every one of these is regenerable, and
 together they are ~99% of the bytes under `~/.hermes`:
@@ -88,12 +92,13 @@ import io
 import json
 import logging
 import os
+import re
 import shutil
 import sqlite3
 import stat
 import tarfile
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -185,6 +190,41 @@ ASSETS: tuple[HermesAsset, ...] = (
 #: with `ASSETS`, because a duplicated kind would make the by-kind match
 #: ambiguous and hand the choice back to the manifest.
 ASSETS_BY_KIND: dict[str, HermesAsset] = {a.kind: a for a in ASSETS}
+
+#: What of a person's own profile travels: the same stores, each as the owner's.
+PERSON_ASSETS: tuple[HermesAsset, ...] = tuple(
+    a for a in ASSETS if a.kind in ("sessions", "memories", "session-log")
+)
+#: Such a profile's folder: `person.profilePrefix` of config/org-staff-policy.json
+#: and a name ClawBox gives (`personProfileId`, src/lib/org-staff-policy.ts).
+_PERSON_PROFILE_RE = re.compile(r"clawbox-person-[a-z_][a-z0-9_-]{0,31}")
+
+
+def person_asset(kind: str) -> HermesAsset | None:
+    """The asset a kind such as `sessions-clawbox-person-maria` names, or None.
+
+    Every profile's stores have kinds of their own, so one kind is still one
+    place. Restore asks here as well, because the box it runs on may not have
+    that person's profile yet: the kind names the person, never the place."""
+    for asset in PERSON_ASSETS:
+        profile = kind.removeprefix(f"{asset.kind}-")
+        if profile != kind and _PERSON_PROFILE_RE.fullmatch(profile):
+            return replace(asset, kind=kind, relative=f"profiles/{profile}/{asset.relative}")
+    return None
+
+
+def person_assets() -> list[HermesAsset]:
+    """The assets of every person's profile on this box; none where there is none."""
+    try:
+        with os.scandir(hermes_home() / "profiles") as entries:
+            profiles = sorted(e.name for e in entries if e.is_dir(follow_symlinks=False))
+    except (FileNotFoundError, NotADirectoryError):
+        return []
+    except OSError as e:
+        raise HermesError(f"could not list the people's profiles: {e}") from e
+    found = (person_asset(f"{asset.kind}-{name}") for name in profiles for asset in PERSON_ASSETS)
+    return [asset for asset in found if asset is not None]
+
 
 #: Only these assets survive `only_config=True` — the "just the settings"
 #: backup the config flag promises. Credentials are NOT among them: a
@@ -508,7 +548,7 @@ def create_archive(
     # derives the manifest's location from the snapshot name.
     archive_root = archive_path.name[: -len(".tar.gz")]
 
-    wanted = [a for a in ASSETS if not only_config or a.kind in ONLY_CONFIG_KINDS]
+    wanted = [a for a in ASSETS if a.kind in ONLY_CONFIG_KINDS] if only_config else [*ASSETS, *person_assets()]
 
     manifest_assets: list[dict[str, object]] = []
     skipped: list[dict[str, str]] = []

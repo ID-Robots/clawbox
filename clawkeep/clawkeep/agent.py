@@ -227,7 +227,9 @@ def restore_roots(cfg: Config) -> RestoreRoots:
 
     Hermes: exactly `{source_path(a) for a in hermes.ASSETS}` — this package is
     the only writer of a Hermes archive, so the set is closed and each root
-    carries the entry shape and sqlite flag its kind was archived with.
+    carries the entry shape and sqlite flag its kind was archived with. The
+    stores of a person's own profile are vetted by `hermes.person_asset`: a new
+    box does not have that profile yet, so it cannot be listed here.
 
     OpenClaw: what `openclaw backup create --dry-run --json` declares it would
     archive today (`openclaw.plan_roots`) — resolved by the CLI under the same
@@ -238,16 +240,7 @@ def restore_roots(cfg: Config) -> RestoreRoots:
     if device_agent() == AGENT_HERMES:
         return RestoreRoots(
             agent=AGENT_HERMES,
-            roots=tuple(
-                RestoreRoot(
-                    path=os.path.normpath(str(hermes.source_path(a))),
-                    kind=a.kind,
-                    entry=a.entry,
-                    sqlite=a.sqlite,
-                    pin_kind=True,
-                )
-                for a in hermes.ASSETS
-            ),
+            roots=tuple(_hermes_root(a) for a in hermes.ASSETS),
         )
     planned = openclaw.plan_roots(cfg.openclaw.binary)
     return RestoreRoots(
@@ -262,6 +255,16 @@ def restore_roots(cfg: Config) -> RestoreRoots:
             )
             for root in planned
         ),
+    )
+
+
+def _hermes_root(asset: hermes.HermesAsset) -> RestoreRoot:
+    return RestoreRoot(
+        path=os.path.normpath(str(hermes.source_path(asset))),
+        kind=asset.kind,
+        entry=asset.entry,
+        sqlite=asset.sqlite,
+        pin_kind=True,
     )
 
 
@@ -314,11 +317,13 @@ def assert_destination_allowed(
         )
 
     if roots.agent == AGENT_HERMES:
+        person = hermes.person_asset(kind)
+        own = (*roots.roots, _hermes_root(person)) if person else roots.roots
         matched = next(
-            (r for r in roots.roots if r.kind == kind and r.path == target), None,
+            (r for r in own if r.kind == kind and r.path == target), None,
         )
         if matched is None:
-            known = next((r for r in roots.roots if r.kind == kind), None)
+            known = next((r for r in own if r.kind == kind), None)
             if known is None:
                 raise DestinationRefusedError(
                     f"refusing to restore the {where}: {kind!r} is not something "
