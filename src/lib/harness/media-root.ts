@@ -51,8 +51,7 @@ export async function chatSpokenReplyDir(): Promise<string> {
 /**
  * How long a spoken reply is kept.
  *
- * The same 30 days as a picture, for the same reason — the clip and the bubble
- * naming it must age out together — but a much smaller cap: a clip is a few
+ * The same 30 days as a picture, but a much smaller cap: a clip is a few
  * seconds of WAV, every reply can have one, and they are re-playable rather
  * than precious. 100 MB is thousands of them and still bounded on a device
  * whose disk is shared with the models.
@@ -70,9 +69,9 @@ export const SPOKEN_REPLY_RETENTION: MediaRetention = {
  * beside it, so a retention that lived with only one of them would leave the
  * tree unbounded the moment the other became the box's way of drawing.
  *
- * 30 days matches the transcript sweep, so a picture and the bubble naming it
- * age out together instead of leaving a transcript full of broken thumbnails;
- * 500 MB is roughly 350 pictures at the size the proxy returns.
+ * The conversation naming a picture is kept longer than these 30 days
+ * (`transcript-store.ts` removes none for its age), so an older bubble can
+ * outlive its picture; 500 MB is roughly 350 pictures at the size the proxy returns.
  */
 export const GENERATED_IMAGE_RETENTION: MediaRetention = {
   maxAgeMs: 30 * 24 * 60 * 60 * 1000,

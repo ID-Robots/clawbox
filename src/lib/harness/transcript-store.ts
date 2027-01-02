@@ -83,8 +83,8 @@ const MAX_RECORDS = 500;
 const recordCounts = new Map<string, number>();
 const MAX_BYTES = 2 * 1024 * 1024;
 
-/** A transcript nobody has touched for this long is swept on the next boot. */
-const MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+/** A trim's temp file a crash left behind goes at the next boot once it is this old. Never a conversation. */
+const TMP_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 
 /**
  * A record can only be so long. A single 600-second agentic turn can print a
@@ -353,11 +353,9 @@ async function trimIfOversized(file: string): Promise<void> {
     const stat = await handle.stat();
     // The RECORD cap needs enforcing too, and the byte cap alone never reached
     // it: 500 short turns is far under 2 MB, so a long conversation of small
-    // messages was never compacted — and because every append refreshes the
-    // file's mtime, the retention sweep never reached that older content
-    // either. Counting lines per append is the read the size trigger exists to
-    // avoid, so the count is carried in memory and only re-derived when this
-    // process has not seen the file before.
+    // messages was never compacted. Counting lines per append is the read the
+    // size trigger exists to avoid, so the count is carried in memory and only
+    // re-derived when this process has not seen the file before.
     let records = recordCounts.get(file);
     if (records === undefined) {
       records = await countRecords(file);
@@ -568,13 +566,14 @@ export async function clearTranscript(key: string = DESKTOP_TRANSCRIPT_KEY, { ke
 }
 
 /**
- * Delete transcripts nobody has touched in a month.
+ * Delete the temp files a crash mid-trim left behind, once they are old enough
+ * that no trim can still be writing them.
  *
- * Age, not size: the per-file caps already bound how big any one conversation
- * gets, so what is left to bound is how many stale ones accumulate. Best
- * effort and never throws — this runs at boot and must not be able to stop it.
+ * ONLY those. A conversation is never removed for its age: it stays until the
+ * person clears it or closes its tab ({@link clearTranscript}). Best effort and
+ * never throws — this runs at boot and must not be able to stop it.
  */
-export async function sweepTranscripts(now = Date.now()): Promise<number> {
+export async function sweepTranscriptTemps(now = Date.now()): Promise<number> {
   let removed = 0;
   let entries: string[];
   try {
@@ -583,13 +582,12 @@ export async function sweepTranscripts(now = Date.now()): Promise<number> {
     return 0;
   }
   for (const entry of entries) {
-    if (!entry.endsWith(".jsonl") && !entry.endsWith(".jsonl.tmp")) continue;
+    if (!entry.endsWith(".jsonl.tmp")) continue;
     const file = path.join(TRANSCRIPT_DIR, entry);
     try {
       const stat = await fsp.stat(file);
-      if (now - stat.mtimeMs <= MAX_AGE_MS) continue;
+      if (now - stat.mtimeMs <= TMP_MAX_AGE_MS) continue;
       await fsp.rm(file, { force: true });
-      recordCounts.delete(file);
       removed += 1;
     } catch {
       // A file that vanished under us, or one we cannot stat. Either way there
@@ -603,7 +601,7 @@ export async function sweepTranscripts(now = Date.now()): Promise<number> {
 export const TRANSCRIPT_LIMITS = {
   MAX_RECORDS,
   MAX_BYTES,
-  MAX_AGE_MS,
+  TMP_MAX_AGE_MS,
   MAX_TEXT_BYTES,
   MAX_MEDIA_REFS,
   MAX_TOOL_CALLS,

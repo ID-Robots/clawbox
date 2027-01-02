@@ -517,22 +517,19 @@ export async function register() {
     console.error('[instrumentation] Could not look for calls left behind:', err instanceof Error ? err.message : err)
   }
   try {
-    // Old chat transcripts. Age is the only thing left to bound here -- the
-    // per-conversation caps already decide how big any ONE of them gets, so
-    // what accumulates is stale ones. Boot is the right moment because these
-    // are the customer's own words: the sweep should run even on a box nobody
-    // has opened the chat on since the last update.
+    // Temp files a crash left beside the chat transcripts. Never a transcript:
+    // a chat stays, however old, until the person clears it or closes its tab.
     // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const { sweepTranscripts } = require('./lib/harness/transcript-store')
-    void sweepTranscripts()
+    const { sweepTranscriptTemps } = require('./lib/harness/transcript-store')
+    void sweepTranscriptTemps()
       .then((removed: number) => {
-        if (removed > 0) console.log(`[instrumentation] Swept ${removed} stale chat transcript(s)`)
+        if (removed > 0) console.log(`[instrumentation] Swept ${removed} leftover chat transcript temp file(s)`)
       })
       .catch((err: unknown) => {
-        console.error('[instrumentation] Chat transcript sweep failed:', err instanceof Error ? err.message : err)
+        console.error('[instrumentation] Chat transcript temp file sweep failed:', err instanceof Error ? err.message : err)
       })
   } catch (err) {
-    console.error('[instrumentation] Could not load the chat transcript sweep:', err instanceof Error ? err.message : err)
+    console.error('[instrumentation] Could not load the chat transcript temp file sweep:', err instanceof Error ? err.message : err)
   }
   try {
     // Coding runs the previous web server was still babysitting died with it
