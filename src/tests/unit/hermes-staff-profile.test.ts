@@ -3,6 +3,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import yaml from "js-yaml";
 import {
   STAFF_GUARD_RELOAD_COOLDOWN_MS,
@@ -24,6 +25,14 @@ const asks = vi.hoisted(() => ({ who: null as { username: string; isOwner: boole
 vi.mock("@/lib/chat-scope-server", () => ({ chatPrincipalOf: async () => asks.who }));
 vi.mock("@/lib/org-mode-server", () => ({ readOrgModeStrict: async () => asks.organisation }));
 vi.mock("@/lib/hermes-plugin-reload", () => ({ reloadHermesPlugins: reloadMock }));
+// The dashboard's socket: what was asked of it, and the sessions it has open.
+const dashboard = vi.hoisted(() => ({ calls: [] as Array<{ method: string; params: unknown }>, open: [] as unknown[] }));
+vi.mock("@/lib/hermes-dashboard-rpc", () => ({
+  dashboardRpc: async (method: string, params: unknown) => {
+    dashboard.calls.push({ method, params });
+    return method === "session.active_list" ? { sessions: dashboard.open } : { status: "reloaded" };
+  },
+}));
 
 // A member of staff's own Hermes profile (src/lib/hermes-staff-profile.ts) and
 // the pre_tool_call hook that guards it (scripts/hermes-plugins/
@@ -194,6 +203,13 @@ describe("the profile of a person who is not the owner of a home box (TASK-4301)
     expect(cfg).not.toHaveProperty("quick_commands");
     // A toolset the owner took out of the box's own list is out of theirs.
     expect((personHermesConfig({ platform_toolsets: { cli: ["web", "terminal"] } }, "/p", "/s") as typeof cfg).platform_toolsets).toEqual({ cli: ["web"] });
+    // An empty list, as a list or as the text `hermes config set` leaves, is a choice; no list is none.
+    for (const cli of [[], "[]"]) {
+      expect((personHermesConfig({ platform_toolsets: { cli } }, "/p", "/s") as typeof cfg).platform_toolsets, JSON.stringify(cli)).toEqual({ cli: [] });
+    }
+    for (const platform_toolsets of [{ cli: null }, {}, undefined]) {
+      expect((personHermesConfig({ platform_toolsets }, "/p", "/s") as typeof cfg).platform_toolsets, JSON.stringify(platform_toolsets)).toEqual({ cli: [...PERSON_HERMES_TOOLS.toolsets] });
+    }
   });
 
   it("is made at their first turn, holds nothing of the owner's, and goes with them", async () => {
@@ -208,6 +224,42 @@ describe("the profile of a person who is not the owner of a home box (TASK-4301)
     await forgetStaffHermesProfile("maria", root);
     expect(fs.existsSync(made.home)).toBe(false);
     expect(fs.readFileSync(path.join(root, "state.db"), "utf-8")).toBe("the owner's chats");
+  });
+
+  it("reloads the MCP servers of their own open chat when the owner switches ClawBox's tools, and of nobody else's", async () => {
+    installed();
+    const reloads = () => dashboard.calls.filter((call) => call.method === "reload.mcp").map((call) => call.params);
+    const switched = (on: boolean) => {
+      const owner = yaml.load(fs.readFileSync(path.join(root, "config.yaml"), "utf-8")) as Record<string, unknown>;
+      fs.writeFileSync(path.join(root, "config.yaml"), yaml.dump({ ...owner, mcp_servers: on ? { clawbox: { command: "bun" } } : {} }));
+    };
+    const session = (home: string, id: string) => {
+      const db = new DatabaseSync(path.join(home, "state.db"));
+      db.exec("CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY)");
+      db.prepare("INSERT INTO sessions VALUES (?)").run(id);
+      db.close();
+    };
+    dashboard.calls.length = 0;
+    session(root, "20270101_100000_aaaaaa");
+    const { home } = (await ensurePersonHermesProfile("maria", root))!;
+    session(home, "20270101_110000_bbbbbb");
+    dashboard.open = [{ id: "live-owner", session_key: "20270101_100000_aaaaaa" }, { id: "live-maria", session_key: "20270101_110000_bbbbbb" }];
+    // A profile just made has no chat open, and one that did not change needs nothing.
+    await ensurePersonHermesProfile("maria", root);
+    expect(dashboard.calls).toEqual([]);
+
+    // Off, then on again: a call that names no session would reload the owner's profile alone.
+    switched(false);
+    await ensurePersonHermesProfile("maria", root);
+    expect(reloads()).toEqual([{ confirm: true, session_id: "live-maria" }]);
+    switched(true);
+    await ensurePersonHermesProfile("maria", root);
+    expect(reloads()).toHaveLength(2);
+    // With no chat of theirs open there is nothing to reload: the next one starts with the new tools.
+    dashboard.open = [{ id: "live-owner", session_key: "20270101_100000_aaaaaa" }];
+    switched(false);
+    expect(await ensurePersonHermesProfile("maria", root)).not.toBeNull();
+    expect(reloads()).toHaveLength(2);
   });
 
   it("is not had while the installed guard is missing, off, or one from before it knew such a profile", async () => {

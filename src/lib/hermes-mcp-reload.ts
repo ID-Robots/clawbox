@@ -63,8 +63,32 @@ const ACTED_STATUSES = new Set(["ok", "reloaded", "success", "completed", "done"
  * and only a frame that names a state is allowed to contradict it — a dashboard
  * that answers `{}` must not start reporting a refusal that never happened.
  */
-export async function reloadMcpServers(): Promise<boolean> {
-  const result = await dashboardRpc("reload.mcp", RELOAD_PARAMS).catch(() => null);
+export function reloadMcpServers(): Promise<boolean> {
+  return reload(RELOAD_PARAMS);
+}
+
+/**
+ * The same for a profile the dashboard was not started on (TASK-4301). A call
+ * that names no session reloads the owner's profile alone; one that names an
+ * open session reloads the profile THAT session runs in, and then every open
+ * session of it (tui_gateway/methods_tools.py `reload.mcp`). Hermes' list of
+ * open sessions does not say their profile, so `isTheirs` does, by the stored id.
+ * True also with none open: the next one reads the new config as it opens.
+ */
+export async function reloadMcpServersOfProfile(isTheirs: (storedId: string) => Promise<boolean>): Promise<boolean> {
+  const open = await dashboardRpc("session.active_list", {}, { timeoutMs: 5_000 }).catch(() => null);
+  const rows = (open as { sessions?: unknown } | null)?.sessions;
+  if (!Array.isArray(rows)) return false;
+  for (const row of rows as Array<{ id?: unknown; session_key?: unknown } | null>) {
+    if (typeof row?.id === "string" && typeof row.session_key === "string" && (await isTheirs(row.session_key))) {
+      return reload({ ...RELOAD_PARAMS, session_id: row.id });
+    }
+  }
+  return true;
+}
+
+async function reload(params: Record<string, unknown>): Promise<boolean> {
+  const result = await dashboardRpc("reload.mcp", params).catch(() => null);
   if (result === null || result === undefined) return false;
   const status = (result as { status?: unknown }).status;
   if (typeof status !== "string") return true;

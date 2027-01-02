@@ -114,8 +114,8 @@ export async function ownHermesProfileOf(request: Request): Promise<StaffHermesP
   return (organisation ? staffHermesProfilePaths(who.username) : personHermesProfilePaths(who.username)) ?? "unknown";
 }
 
-/** `plugins.enabled` / `plugins.disabled` as a list of names: a YAML list, or the JSON text `hermes config set` leaves. */
-function pluginNames(value: unknown): string[] {
+/** A list the config holds, a YAML one or the JSON text `hermes config set` leaves; null when it holds none. */
+function savedList(value: unknown): unknown[] | null {
   let names: unknown = value;
   if (typeof value === "string") {
     try {
@@ -124,7 +124,12 @@ function pluginNames(value: unknown): string[] {
       names = null;
     }
   }
-  return Array.isArray(names) ? names.filter((n): n is string => typeof n === "string") : [];
+  return Array.isArray(names) ? names : null;
+}
+
+/** `plugins.enabled` / `plugins.disabled` as a list of names. */
+function pluginNames(value: unknown): string[] {
+  return (savedList(value) ?? []).filter((n): n is string => typeof n === "string");
 }
 
 /**
@@ -189,10 +194,11 @@ export function personHermesConfig(ownerConfig: unknown, folder: string, ownerSk
   const cfg = ownProfileConfig(ownerConfig, folder);
   // What the owner chose for the box holds for them: a toolset the owner's own
   // list leaves out, or switches off, is out here too. A list of whole bundles
-  // (Hermes' `hermes-cli`), or none, leaves nothing out.
+  // (Hermes' `hermes-cli`), or no list at all, leaves nothing out; an empty one
+  // leaves out everything, as Hermes reads it.
   const platforms = isRecord(cfg.platform_toolsets) ? cfg.platform_toolsets : {};
   const chosen = pluginNames(platforms.cli);
-  const bundles = chosen.length === 0 || chosen.some((name) => name.startsWith("hermes"));
+  const bundles = savedList(platforms.cli) === null || chosen.some((name) => name.startsWith("hermes"));
   const given = (names: readonly string[]) => names.filter((name) => chosen.includes(name));
   cfg.platform_toolsets = { cli: [...(bundles ? PERSON_HERMES_TOOLS.toolsets : given(PERSON_HERMES_TOOLS.toolsets)), ...given(PERSON_HERMES_TOOLS.optionalToolsets)] };
   const agent = isRecord(cfg.agent) ? cfg.agent : {};
@@ -430,11 +436,23 @@ async function preparePersonHermesProfile(username: string, root: string): Promi
       if (/^[A-Za-z0-9_][\w.-]*$/.test(folder)) names.add(folder);
     }
     for (const name of names) await linkTo(path.join(paths.home, "plugins", name), path.join(root, "plugins", name));
+    const config = personHermesConfig(owner, paths.folder, path.join(root, "skills"));
+    const configPath = path.join(paths.home, "config.yaml");
+    const made = !fs.existsSync(configPath);
+    const mcpBefore = await readMcpServersOf(configPath);
     await writeIfChanged(
-      path.join(paths.home, "config.yaml"),
-      `# Written by ClawBox for a person who is not the owner (src/lib/hermes-staff-profile.ts).\n# The owner's config with their own tools and memory laid over it; rewritten from it.\n${yaml.dump(personHermesConfig(owner, paths.folder, path.join(root, "skills")), { noRefs: true, lineWidth: -1 })}`,
+      configPath,
+      `# Written by ClawBox for a person who is not the owner (src/lib/hermes-staff-profile.ts).\n# The owner's config with their own tools and memory laid over it; rewritten from it.\n${yaml.dump(config, { noRefs: true, lineWidth: -1 })}`,
     );
     await shareWithProfile(paths.home, root);
+    if (!made && JSON.stringify(mcpBefore) !== JSON.stringify(config.mcp_servers ?? null)) {
+      // As for a member of staff below: the owner switched ClawBox's tools, and
+      // a chat of theirs that is open would keep the ones it has. Waited for,
+      // so the turn this is for has them already.
+      const [{ reloadMcpServersOfProfile }, { hermesSessionStored, withHermesStateHome }] = await Promise.all([import("@/lib/hermes-mcp-reload"), import("@/lib/harness/hermes-turn-record")]);
+      const reloaded = await reloadMcpServersOfProfile(async (id) => (await withHermesStateHome(paths.home, () => hermesSessionStored(id))) === true).catch(() => false);
+      if (!reloaded) console.error(`[user-chats] Hermes did not reload ${username}'s MCP servers after the owner's changed; an open chat keeps its old tools until the dashboard reloads`);
+    }
     return paths;
   } catch (err) {
     console.error(`[user-chats] could not prepare ${username}'s Hermes profile:`, err instanceof Error ? err.message : err);
