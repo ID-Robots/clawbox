@@ -88,7 +88,7 @@ import {
   isSessionExpiredResponse,
 } from '@/lib/session-expiry'
 import { describeChatSwap, reportAnthropicChatFailure, TurnLedger } from '@/lib/anthropic-chat-swap'
-import { modelFallbackNotice, ModelFallbackWatch, openProvidersSettings, reportModelFallback, type ModelFallbackSignal } from '@/lib/model-fallback-chat'
+import { modelFallbackNotice, ModelFallbackWatch, openProvidersSettings, reportModelFallback, signInToClawaiAgain, type ModelFallbackSignal } from '@/lib/model-fallback-chat'
 import { RunFailureLedger, withFailureNote } from '@/lib/chat-run-failure'
 import { NEW_APP_EVENT, CHAT_MESSAGE_EVENT, FIX_ERROR_EVENT, OPEN_CHAT_EVENT, CHAT_ATTACH_EVENT, VOICE_SETTINGS_CHANGED_EVENT, buildFixErrorPrompt, dispatchOpenChat, dispatchOpenSettingsSection, onProvidersChanged, type ChatAttachDetail, type ChatMessageDetail, type FixErrorContext, type OpenChatDetail } from '@/lib/ui-events'
 import { speechTextFor } from '@/lib/speech-text'
@@ -7114,17 +7114,18 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
       // sentence, not of the `timeout` code alone, which the adapter also puts
       // on any gateway refusal that merely mentions a timeout.
       const unacknowledged = err instanceof HarnessError && err.code === 'timeout' && isUnacknowledgedTurn(err)
+      const note = chatFailureNote(err instanceof Error ? err.message : undefined, undefined, {
+        ...failureWordsRef.current,
+        // What the Hermes route says the turn ran on.
+        ...(err instanceof HarnessError && err.cause ? { failedOn: err.cause } : {}),
+      })
       const failure = err instanceof HarnessError && err.code === 'aborted'
         ? undefined
         : unacknowledged
           ? UNACKNOWLEDGED_TURN_TEXT
           : err instanceof TrialClawaiNotReadyError
             ? TRIAL_CLAWAI_NOT_READY_TEXT
-            : describeChatFailure(err instanceof Error ? err.message : undefined, undefined, {
-                ...failureWordsRef.current,
-                // What the Hermes route says the turn ran on.
-                ...(err instanceof HarnessError && err.cause ? { failedOn: err.cause } : {}),
-              })
+            : note.text
       settleRun(keyAtSend, failure)
       // It failed in a tab the owner has left: the composer, the caret and
       // the pills on screen belong to the tab they are looking at now, and
@@ -7195,6 +7196,7 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
         text: failure,
         timestamp: Date.now(),
         ...(neverSent ? { failedRun: idempotencyKey } : {}),
+        ...(note.actions ? { actions: note.actions } : {}),
       }])
       // The gateway never acknowledged the turn: the conversation is busy
       // behind something else on the box (TASK-1158 — held for 40 minutes on a
@@ -8029,6 +8031,7 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
     if (onOpenSettingsSection) openFromChat(() => onOpenSettingsSection('ai'))
     else openProvidersSettings()
   }, [onOpenSettingsSection, openFromChat])
+  const signInClawaiFromNotice = useCallback(() => openFromChat(signInToClawaiAgain), [openFromChat])
   // Through a ref: `switchChatModel` changes with the header's state, and a
   // new callback would draw every row of the transcript again.
   const switchChatModelRef = useRef(switchChatModel)
@@ -9405,6 +9408,7 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
               cloudSpoken={hasAudio ? cloudSpoken : NO_AUDIO_NOTES}
               autoplayBlocked={hasAudio ? autoplayBlocked : NO_AUDIO_NOTES}
               onOpenProviders={openProvidersFromNotice}
+              onSignInClawai={signInClawaiFromNotice}
               onSwitchTo={switchFromNotice}
               terminal={terminal}
             />

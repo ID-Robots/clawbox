@@ -1793,6 +1793,7 @@ export const ja: Record<string, string> = {
   "chat.modelUnavailableAccountNoQuota": "お使いの {provider} アカウントには現在 API クォータがありません（{provider} は利用額に応じて設定します）。{console} でクレジットを追加するか、プロバイダーを切り替えてください。",
   "chat.modelUnavailableOpenProviders": "設定 → AI",
   "chat.modelUnavailableClawaiSignIn": "ClawBox AI にもう一度サインイン",
+  "chat.modelUnavailableClawaiRefused": "メッセージを送信できませんでした — ClawBox AI がこのボックスのサインインを受け付けなくなりました。「設定」の「AI」で ClawBox AI にもう一度サインインしてから、送信し直してください。",
   "chat.modelUnavailableSwitchTo": "{provider} に切り替える",
   "chat.modelUnavailableSwitchedTo": "チャットを {provider} に切り替えました — メッセージをもう一度送信してください。",
   "chat.modelUnavailableSwitchFailed": "チャットを {provider} に切り替えられませんでした — もう一度試すか、設定 → AIで選んでください。",

@@ -138,11 +138,22 @@ export function extractText(msg: unknown): string {
 }
 
 
+/** What a stored failure ran on: on the row itself, or in its run error when the run ended before any reply. */
+function storedFailedOn(m: Record<string, unknown>): ChatFailureWords["failedOn"] {
+  const cause = (m.openclawRunError as { cause?: Record<string, unknown> } | null | undefined)?.cause;
+  const { model, provider } = cause ?? m;
+  if (typeof model !== "string" || typeof provider !== "string") return undefined;
+  return { model, provider, ...(typeof cause?.failoverReason === "string" ? { reason: cause.failoverReason } : {}) };
+}
+
 /** The words for a stored failure: the model it names, and when it happened ("resets 3pm" counts from then). */
-const wordsAsOf = (m: Record<string, unknown>, words: ChatFailureWords | undefined): ChatFailureWords | undefined => words && {
-  ...words,
-  ...(typeof m.timestamp === "number" ? { failedAt: m.timestamp } : {}),
-  ...(typeof m.model === "string" && typeof m.provider === "string" ? { failedOn: { model: m.model, provider: m.provider } } : {}),
+const wordsAsOf = (m: Record<string, unknown>, words: ChatFailureWords | undefined): ChatFailureWords | undefined => {
+  const failedOn = storedFailedOn(m);
+  return words && {
+    ...words,
+    ...(typeof m.timestamp === "number" ? { failedAt: m.timestamp } : {}),
+    ...(failedOn ? { failedOn } : {}),
+  };
 };
 
 /** The gateway's `customType` for a run that ended in an error before any reply. */

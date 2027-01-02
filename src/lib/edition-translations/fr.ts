@@ -1792,6 +1792,7 @@ export const fr: Record<string, string> = {
   "chat.modelUnavailableAccountNoQuota": "Votre compte {provider} n'a pas de quota d'API pour le moment ({provider} le fixe selon vos dépenses). Ajoutez du crédit sur {console} ou changez de fournisseur.",
   "chat.modelUnavailableOpenProviders": "Paramètres → IA",
   "chat.modelUnavailableClawaiSignIn": "Se reconnecter à ClawBox AI",
+  "chat.modelUnavailableClawaiRefused": "Ce message n'est pas passé — ClawBox AI n'accepte plus la connexion de ce boîtier. Reconnectez-vous à ClawBox AI dans Paramètres, rubrique IA, puis renvoyez-le.",
   "chat.modelUnavailableSwitchTo": "Passer à {provider}",
   "chat.modelUnavailableSwitchedTo": "Le chat est passé à {provider} — renvoyez votre message.",
   "chat.modelUnavailableSwitchFailed": "Impossible de passer le chat à {provider} — réessayez ou choisissez-le dans Paramètres → IA.",

@@ -229,6 +229,29 @@ describe("a provider's refusal stored as the assistant's row (TASK-2261)", () =>
     expect(page.messages[0].text).toMatch(/claude-opus-4-8 has reached its weekly limit with Anthropic/);
   });
 
+  it("keeps the ClawBox AI sign-in button of a refused turn after a reload, and gives another provider's none (TASK-4319)", async () => {
+    const { projectGatewayHistory: project } = await import("@/lib/harness/openclaw-gateway-adapter");
+    const refused = (provider: string) => project([{
+      role: "assistant", content: [], stopReason: "error", timestamp: 4, provider, model: "deepseek-v4-flash", errorMessage: "403 Invalid token",
+    }], null, { failureWords: { t: (key) => key, locale: "en" } }).messages[0];
+    expect(refused("deepseek")).toMatchObject({ text: expect.stringMatching(/ClawBox AI is not accepting this box's sign-in/), actions: { signInClawai: true } });
+    expect(refused("openai").text).not.toMatch(/ClawBox AI/);
+    expect(refused("openai").actions).toBeUndefined();
+  });
+
+  it("keeps them for a turn refused before any reply, whose row names the provider in its run error (TASK-4319)", async () => {
+    const { projectGatewayHistory: project } = await import("@/lib/harness/openclaw-gateway-adapter");
+    const summary = "⚠️ Couldn't sign in to the AI service. Sign in again under Models in the OpenClaw app or run `openclaw configure`.\n\nError details: Invalid token";
+    const refused = (provider: string, failoverReason = "auth") => project([{
+      role: "custom", customType: "run-failed-before-reply", display: true, timestamp: 4, content: summary, __openclaw: { runId: "run-1" },
+      openclawRunError: { runId: "run-1", summary, cause: { provider, model: "deepseek-v4-flash", failoverReason } },
+    }], null, { failureWords: { t: (key) => key, locale: "en" } }).messages[0];
+    expect(refused("deepseek")).toMatchObject({ text: expect.stringMatching(/ClawBox AI is not accepting this box's sign-in/), actions: { signInClawai: true }, failedRun: "run-1" });
+    expect(refused("openai").text).not.toMatch(/ClawBox AI/);
+    expect(refused("openai").actions).toBeUndefined();
+    expect(refused("deepseek", "timeout").actions).toBeUndefined();
+  });
+
   it("reads the gateway's escaped copy the same way when the row carries no errorMessage", async () => {
     const { projectGatewayHistory: project } = await import("@/lib/harness/openclaw-gateway-adapter");
     const page = project([{

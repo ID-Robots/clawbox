@@ -1,7 +1,10 @@
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@/tests/helpers/test-utils";
+import AIModelsStep from "@/components/AIModelsStep";
 import HermesProviderConfig from "@/components/HermesProviderConfig";
+import { providerEn } from "@/lib/edition-translations/en-provider";
+import { notifyProvidersChanged } from "@/lib/ui-events";
 
 // The Hermes edition's AI-provider step. AIModelsStep hands the whole step to
 // this panel on a Hermes box, so the wizard's auto-advance has to live here too
@@ -266,4 +269,99 @@ describe("HermesProviderConfig under the wizard's external engine (TASK-2376)", 
     // A provider save landing after Continue would take the chat from the engine.
     expect(screen.queryByRole("button", { name: "Use echo-1 (external engine) instead" })).toBeNull();
   }, 10_000);
+});
+
+// A refused ClawBox AI token is still a token: the panel drew the greyed "in
+// use" button over it, and the owner sent here to sign in had nothing to press.
+describe("HermesProviderConfig when ClawBox AI refused the box's sign-in (TASK-4319)", () => {
+  beforeEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  /** A box that holds a token and runs on ClawBox AI, whose row reads `state`. */
+  function stubClawaiBox(state: string) {
+    const row = { id: "clawai", label: "ClawBox AI", state, isDefault: true };
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/setup-api/providers/status") {
+        return { ok: true, json: async () => ({ harness: "hermes", defaultProvider: "clawai", degraded: false, providers: [row] }) } as Response;
+      }
+      if (url === "/setup-api/hermes/clawai") {
+        return {
+          ok: true,
+          json: async () => ({ hasToken: true, tier: "flash", tierStored: "flash", active: true, model: "deepseek-v4-flash" }),
+        } as Response;
+      }
+      if (url === "/setup-api/hermes/oauth") return { ok: true, json: async () => ({ providers: [] }) } as Response;
+      if (url === "/setup-api/ai-models/clawai/start") {
+        return { ok: true, json: async () => ({ user_code: "ABCD-1234", verification_url: "https://clawbox.com/portal/connect", interval: 5 }) } as Response;
+      }
+      if (url === "/setup-api/hermes/models") {
+        return { ok: true, json: async () => ({ provider: "clawai", current: "deepseek-v4-flash", providers: [] }) } as Response;
+      }
+      return { ok: true, json: async () => ({}) } as Response;
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    return { fetchMock, row };
+  }
+
+  async function openClawai(embedded: boolean) {
+    render(<HermesProviderConfig embedded={embedded} testId="hermes-ai" requestedProviderId="clawai" providerSelectionRequest={1} />);
+    // The token's own answer is on screen before anything is concluded from it.
+    await screen.findByText("deepseek-v4-flash");
+  }
+
+  // Settings says "Sign in", the wizard "Get device code".
+  const SIGN_IN = /^(Sign in|Get device code)$/;
+  const signIn = () => screen.queryByRole("button", { name: SIGN_IN });
+  const inUse = () => screen.queryByRole("button", { name: providerEn["hermesProvider.clawai.inUse"] });
+
+  it.each([["Settings", true], ["the wizard", false]])("shows the sign-in in %s when the row needs a new one", async (_where, embedded) => {
+    stubClawaiBox("needs-reauth");
+    render(<HermesProviderConfig embedded={embedded} testId="hermes-ai" requestedProviderId="clawai" providerSelectionRequest={1} />);
+    expect(await screen.findByRole("button", { name: SIGN_IN })).toBeEnabled();
+    expect(inUse()).toBeNull();
+  });
+
+  it.each([
+    ["connected", true], ["connected", false],
+    ["unknown", true], ["unknown", false],
+    ["checking", true],
+  ])("keeps a %s account as it is (embedded: %s)", async (state, embedded) => {
+    const { fetchMock } = stubClawaiBox(state);
+    await openClawai(embedded);
+    await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => url === "/setup-api/providers/status")).toBe(true));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(inUse()).toBeInTheDocument();
+    expect(signIn()).toBeNull();
+  });
+
+  it("starts the sign-in over the refused token, and keeps the code up when the row is read again", async () => {
+    const { fetchMock, row } = stubClawaiBox("needs-reauth");
+    render(<HermesProviderConfig embedded testId="hermes-ai" requestedProviderId="clawai" providerSelectionRequest={1} />);
+    fireEvent.click(await screen.findByRole("button", { name: SIGN_IN }));
+    expect(await screen.findByText("ABCD-1234")).toBeInTheDocument();
+    // The box forgets a refusal between two checks of it (30 s).
+    row.state = "connected";
+    const reads = () => fetchMock.mock.calls.filter(([url]) => url === "/setup-api/providers/status").length;
+    const before = reads();
+    act(() => notifyProvidersChanged());
+    await waitFor(() => expect(reads()).toBeGreaterThan(before));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+    expect(screen.getByText("ABCD-1234")).toBeInTheDocument();
+  });
+
+  it("opens the code when the chat asked for the sign-in, whatever the row says by then", async () => {
+    const { fetchMock } = stubClawaiBox("connected");
+    const box = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input) => String(input) === "/setup-api/harness/active"
+      ? { ok: true, json: async () => ({ active: "hermes", edition: "hermes", activeKnown: true }) } as Response
+      : box(input));
+    render(<AIModelsStep embedded startExpanded defaultProviderId="clawai" currentProviderId="clawai" openClawAIOfferRequest={1} testId="hermes-ai" />);
+    // The Hermes panel, not the OpenClaw one.
+    await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => url === "/setup-api/hermes/clawai")).toBe(true));
+    expect(await screen.findByText("ABCD-1234")).toBeInTheDocument();
+    expect(inUse()).toBeNull();
+    expect(fetchMock.mock.calls.filter(([url]) => url === "/setup-api/ai-models/clawai/start")).toHaveLength(1);
+  });
 });

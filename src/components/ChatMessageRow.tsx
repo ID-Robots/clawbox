@@ -69,6 +69,8 @@ export interface ChatMessageRowProps {
   autoplayBlocked: readonly string[]
   /** A notice's "Settings → Providers". Stable, like the other callbacks. */
   onOpenProviders?: () => void
+  /** A notice's "Sign in to ClawBox AI again". Stable. */
+  onSignInClawai?: () => void
   /** A notice's one-click switch to another provider. Stable. */
   onSwitchTo?: (target: { model: string; label: string; provider: string | null }) => void
   /** Whether a Terminal can be opened here; false: command cards offer Copy alone. */
@@ -98,7 +100,7 @@ function sameRowProps(prev: ChatMessageRowProps, next: ChatMessageRowProps): boo
 }
 
 function ChatMessageRowImpl({
-  msg, longKey, expanded, onToggleExpand, served, t, onPreview, onOpenEmail, cloudSpoken, autoplayBlocked, onOpenProviders, onSwitchTo, terminal = true,
+  msg, longKey, expanded, onToggleExpand, served, t, onPreview, onOpenEmail, cloudSpoken, autoplayBlocked, onOpenProviders, onSignInClawai, onSwitchTo, terminal = true,
 }: ChatMessageRowProps) {
   const isSuccess = msg.variant === 'success';
   // A fact about the owner's account (no API quota right now), not a fault:
@@ -148,7 +150,7 @@ function ChatMessageRowImpl({
         <span className="material-symbols-rounded" aria-hidden="true">{isNotice ? 'info' : 'error'}</span>
         <div className="chat-notice-body">
           <div style={{ color: 'var(--chat-ink)' }}>{renderText(bodyText, t("chat.table"), t("chat.detailsSummary"))}</div>
-          {msg.actions && <ChatNoticeActions actions={msg.actions} t={t} onOpenProviders={onOpenProviders} onSwitchTo={onSwitchTo} />}
+          {msg.actions && <ChatNoticeActions actions={msg.actions} t={t} onOpenProviders={onOpenProviders} onSignInClawai={onSignInClawai} onSwitchTo={onSwitchTo} />}
         </div>
       </div>
     );
