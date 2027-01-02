@@ -262,6 +262,12 @@ describe("the profile of a person who is not the owner of a home box (TASK-4301)
     recordedOf["20261201_100000_cccccc"] = recordedOf["20270101_120000_dddddd"] = "maria";
     session(root, "20261201_100000_cccccc");
     dashboard.open = [{ id: "live-before", session_key: "20261201_100000_cccccc" }, { id: "live-command", session_key: "20270101_120000_dddddd" }];
+    // And one from an organisation's time, in the staff profile of the same name.
+    const staff = staffHermesProfilePaths("maria", root)!.home;
+    fs.mkdirSync(staff, { recursive: true });
+    recordedOf["20261202_100000_eeeeee"] = "maria";
+    session(staff, "20261202_100000_eeeeee");
+    dashboard.open.unshift({ id: "live-staff", session_key: "20261202_100000_eeeeee" });
     switched(false);
     await ensurePersonHermesProfile("maria", root);
     expect(reloads().slice(2)).toEqual([{ confirm: true, session_id: "live-command" }]);

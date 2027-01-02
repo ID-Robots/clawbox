@@ -458,9 +458,13 @@ async function preparePersonHermesProfile(username: string, root: string): Promi
       // so the turn this is for has them already.
       const [{ reloadMcpServersOfProfile }, { hermesSessionStored, withHermesStateHome }, { hermesSessionIsOf }] = await Promise.all([import("@/lib/hermes-mcp-reload"), import("@/lib/harness/hermes-turn-record"), import("@/lib/chat-scope-server")]);
       const storedIn = (home: string, id: string) => withHermesStateHome(home, () => hermesSessionStored(id));
-      const reloaded = await reloadMcpServersOfProfile(async (id) => (await storedIn(paths.home, id)) === true
-        // Opened by a command alone it is in no store yet; one from before this profile is in the owner's.
-        || (hermesSessionIsOf(username, id) && (await storedIn(root, id)) === false)).catch(() => false);
+      const staffHome = staffHermesProfilePaths(username, root)?.home;
+      const reloaded = await reloadMcpServersOfProfile(
+        async (id) => (await storedIn(paths.home, id)) === true,
+        // Opened by a command alone it is in no store yet. One from before this profile is in the owner's, and
+        // one from the time the box was an organisation's in the staff profile of the same name.
+        async (id) => hermesSessionIsOf(username, id) && (await storedIn(root, id)) === false && (!staffHome || (await storedIn(staffHome, id)) === false),
+      ).catch(() => false);
       if (reloaded) reloadsOwed.delete(username);
       else console.error(`[user-chats] Hermes did not reload ${username}'s MCP servers after the owner's changed; their next turn asks again`);
     }

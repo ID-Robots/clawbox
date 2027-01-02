@@ -72,19 +72,25 @@ export function reloadMcpServers(): Promise<boolean> {
  * that names no session reloads the owner's profile alone; one that names an
  * open session reloads the profile THAT session runs in, and then every open
  * session of it (tui_gateway/methods_tools.py `reload.mcp`). Hermes' list of
- * open sessions does not say their profile, so `isTheirs` does, by the stored id.
+ * open sessions does not say their profile, so `isTheirs` does, by the stored
+ * id; where none is surely theirs, every one that `mayBeTheirs` is asked.
  * True also with none open: the next one reads the new config as it opens.
  */
-export async function reloadMcpServersOfProfile(isTheirs: (storedId: string) => Promise<boolean>): Promise<boolean> {
+export async function reloadMcpServersOfProfile(isTheirs: (storedId: string) => Promise<boolean>, mayBeTheirs: (storedId: string) => Promise<boolean>): Promise<boolean> {
   const open = await dashboardRpc("session.active_list", {}, { timeoutMs: 5_000 }).catch(() => null);
   const rows = (open as { sessions?: unknown } | null)?.sessions;
   if (!Array.isArray(rows)) return false;
-  for (const row of rows as Array<{ id?: unknown; session_key?: unknown } | null>) {
-    if (typeof row?.id === "string" && typeof row.session_key === "string" && (await isTheirs(row.session_key))) {
-      return reload({ ...RELOAD_PARAMS, session_id: row.id });
-    }
+  const named = (rows as Array<{ id?: unknown; session_key?: unknown } | null>).flatMap((row) => (
+    typeof row?.id === "string" && typeof row.session_key === "string" ? [{ id: row.id, key: row.session_key }] : []
+  ));
+  for (const { id, key } of named) {
+    if (await isTheirs(key)) return reload({ ...RELOAD_PARAMS, session_id: id });
   }
-  return true;
+  let done = true;
+  for (const { id, key } of named) {
+    if ((await mayBeTheirs(key)) && !(await reload({ ...RELOAD_PARAMS, session_id: id }))) done = false;
+  }
+  return done;
 }
 
 async function reload(params: Record<string, unknown>): Promise<boolean> {

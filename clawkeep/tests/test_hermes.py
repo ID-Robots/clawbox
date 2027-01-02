@@ -111,9 +111,10 @@ def test_archive_carries_the_state_that_matters(box: Path, tmp_path: Path) -> No
         "hooks", "cron", "session-log", "plugins", "pairing", "identity",
     }
     # `pets/` does not exist on this box: recorded as skipped, not silently
-    # dropped and not an error.
+    # dropped and not an error. So is the record of other people's sessions,
+    # which a box with one person has none of.
     skipped = {s["kind"] for s in _manifest(out.path)["skipped"]}
-    assert skipped == {"pets"}
+    assert skipped == {"pets", "session-owners"}
 
 
 @pytest.mark.parametrize(

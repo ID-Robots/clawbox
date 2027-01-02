@@ -156,7 +156,8 @@ class HermesAsset:
     #: in the manifest so restore and the UI can say so rather than guess.
     credential_bearing: bool = False
     #: `"hermes"` (default) resolves under `~/.hermes`; `"clawbox"` resolves
-    #: under `~/.clawbox`, which is where the shared identity bridge lives.
+    #: under `~/.clawbox`, which is where the shared identity bridge lives;
+    #: `"data"` under ClawBox's own data folder.
     root: str = "hermes"
     #: Copy through sqlite's online-backup API instead of reading the bytes.
     #: A live agent holds `state.db` open in WAL mode, and a plain file copy of
@@ -178,6 +179,9 @@ ASSETS: tuple[HermesAsset, ...] = (
     HermesAsset("pets", "pets"),
     HermesAsset("pairing", "pairing", credential_bearing=True),
     HermesAsset("identity", "agent-identity", root="clawbox"),
+    # Whose each Hermes session is, on a box with more people (src/lib/chat-scope-server.ts). Without it the
+    # owner's restored store would hold other people's old chats as the owner's, and nobody could go on with theirs.
+    HermesAsset("session-owners", "hermes-chat-sessions.json", entry="file", root="data"),
 )
 
 #: The same allowlist keyed by kind — a TEST-ONLY mirror of :data:`ASSETS`,
@@ -251,7 +255,17 @@ def clawbox_home() -> Path:
     return Path(os.environ.get("HOME", "/home/clawbox")) / ".clawbox"
 
 
+def clawbox_data() -> Path:
+    """ClawBox's own data folder, which the web server names (`buildSpawnEnv`, src/lib/clawkeep.ts)."""
+    override = os.environ.get("CLAWBOX_DATA_DIR", "").strip()
+    if override:
+        return Path(override)
+    return Path(os.environ.get("HOME", "/home/clawbox")) / "clawbox" / "data"
+
+
 def _root_for(asset: HermesAsset) -> Path:
+    if asset.root == "data":
+        return clawbox_data()
     return clawbox_home() if asset.root == "clawbox" else hermes_home()
 
 

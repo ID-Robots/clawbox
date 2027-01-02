@@ -1,3 +1,4 @@
+import { BASELINE_BEHIND, hermesBounceState } from "@/lib/hermes-bounce-claim";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { saveEnv } from "@/tests/helpers/env";
 
@@ -871,6 +872,22 @@ describe("the shared bounce claim", () => {
     clock.ms += HERMES_PLUGIN_DEBOUNCE_MS * 4;
     expect(await watcher.tick()).toBe("waiting");
     clock.ms += HERMES_PLUGIN_DEBOUNCE_MS * 4;
+    expect(await watcher.tick()).toBe("restarted");
+    expect(bounceMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a debt that arrives while the watcher reads what the dashboard loaded", async () => {
+    const clock = { ms: 0 };
+    const watcher = watcherAtTop(clock);
+    await watcher.tick();
+    declarationMock.mockResolvedValue(declared(["superpowers", "weather"]));
+    bounceMock.mockResolvedValue("restarted");
+    await watcher.tick();
+    clock.ms += HERMES_PLUGIN_DEBOUNCE_MS * 4;
+    stateMock.mockImplementationOnce(async () => {
+      hermesBounceState().baseline = BASELINE_BEHIND;
+      return { declared: ["superpowers", "weather"], loaded: ["superpowers", "weather"], stale: false, changedAfterStart: false, signature: "sig:superpowers,weather" };
+    });
     expect(await watcher.tick()).toBe("restarted");
     expect(bounceMock).toHaveBeenCalledTimes(1);
   });

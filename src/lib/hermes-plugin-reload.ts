@@ -485,7 +485,8 @@ export function createHermesPluginWatcher(
         if (unit === "starting" || unit === "restarting") return "waiting";
         const state =
           unit === "down" || shared.baseline === BASELINE_BEHIND ? null : await readHermesPluginState().catch(() => null);
-        if (unit === "down" || (state?.changedAfterStart === false && state.stale !== true)) {
+        // Asked again: the restart can have come to be owed while the state was read.
+        if (unit === "down" || (shared.baseline !== BASELINE_BEHIND && state?.changedAfterStart === false && state.stale !== true)) {
           shared.baseline = acted;
           pending = null;
           retryDelayMs = 0;

@@ -22,7 +22,7 @@ edition-agnostic:
 | Edition | Archiver | Captures |
 |---|---|---|
 | `openclaw` | shells out to [`openclaw backup create`](https://docs.openclaw.ai/cli/backup) | OpenClaw state, config, credentials, sessions, workspaces |
-| `hermes` | built in — `clawkeep/hermes.py`, no second CLI to install | `~/.hermes`: `config.yaml`, `.env`, `state.db` (via sqlite's online-backup API), `memories/`, `skills/`, `plugins/`, `hooks/`, `cron/`, `pairing/`, `pets/`, the `state.db`, `memories/` and `sessions/` of each person's own profile (`profiles/clawbox-person-*`), plus the shared identity at `~/.clawbox/agent-identity/` |
+| `hermes` | built in — `clawkeep/hermes.py`, no second CLI to install | `~/.hermes`: `config.yaml`, `.env`, `state.db` (via sqlite's online-backup API), `memories/`, `skills/`, `plugins/`, `hooks/`, `cron/`, `pairing/`, `pets/`, the `state.db`, `memories/` and `sessions/` of each person's own profile (`profiles/clawbox-person-*`), plus the shared identity at `~/.clawbox/agent-identity/` and the record of whose each session is, `data/hermes-chat-sessions.json` |
 
 The Hermes archiver works from an explicit **allowlist**, so the ~1.5 GB
 `hermes-agent/` checkout, the `bin/` virtualenv, and every cache and log stay

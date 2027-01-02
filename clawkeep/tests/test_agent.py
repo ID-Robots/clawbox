@@ -186,6 +186,7 @@ def _hermes_box(edition_file: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPa
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("HERMES_HOME", str(home / ".hermes"))
     monkeypatch.setenv("CLAWBOX_HOME", str(home / ".clawbox"))
+    monkeypatch.delenv("CLAWBOX_DATA_DIR", raising=False)
     return home
 
 
@@ -431,6 +432,9 @@ def test_a_person_gets_their_chats_and_memory_back_also_on_a_box_that_never_had_
     (maria / "memories").mkdir(parents=True)
     (maria / "memories" / "MEMORY.md").write_text("maria's fact\n", encoding="utf-8")
     _say(maria / "state.db", "maria asks")
+    owners = home / "clawbox" / "data" / "hermes-chat-sessions.json"
+    owners.parent.mkdir(parents=True)
+    owners.write_text('{"20270101_100000_aaaaaa": "desktop-user-maria"}', encoding="utf-8")
     made = agent.create_archive(_cfg(), output_dir=tmp_path / "out").path
 
     (maria / "memories" / "MEMORY.md").write_text("gone\n", encoding="utf-8")
@@ -448,7 +452,11 @@ def test_a_person_gets_their_chats_and_memory_back_also_on_a_box_that_never_had_
     shutil.rmtree(home / ".hermes")
     shutil.rmtree(home / ".clawbox")
     (home / ".hermes").mkdir()
+    shutil.rmtree(owners.parent)
+    owners.parent.mkdir()
     _restore(made)
+    # Whose each session is comes too: they go on with theirs, and the owner's search leaves them out.
+    assert owners.read_text() == '{"20270101_100000_aaaaaa": "desktop-user-maria"}'
     assert _said(maria / "state.db") == ["maria asks"]
     assert (maria / "memories" / "MEMORY.md").read_text() == "maria's fact\n"
     assert maria.stat().st_mode & 0o777 == 0o700
