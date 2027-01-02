@@ -589,11 +589,13 @@ function drawIconFile(id: string, target: string, hints: WebappIconHints, hooks:
         await rememberFailure(id);
         return "skipped";
       }
-      // The app may have been uninstalled while the picture was drawn.
+      // The app may have been uninstalled, or have got another picture, while this one was drawn.
+      const gotOtherIcon = await hasOtherIcon(id);
       if (!(await hooks.stillWanted())) {
         await forgetGoneIcon(id, hooks);
         return "skipped";
       }
+      if (gotOtherIcon) return "skipped";
       const outcome = await placeIcon(target, await shrinkIcon(bytes));
       if (outcome === "exists") {
         await forgetWaitingIcon(id);
@@ -907,7 +909,9 @@ async function hasOtherIcon(appId: string): Promise<boolean> {
   const { customIconPath } = await import("@/lib/custom-icons");
   if (await exists(customIconPath(`installed-${appId}`))) return true;
   const meta = (await get("pref:installed_meta")) as Record<string, { iconUrl?: unknown } | undefined> | undefined;
-  return Boolean(meta && Object.hasOwn(meta, appId) && meta[appId]?.iconUrl);
+  const iconUrl = meta && Object.hasOwn(meta, appId) ? meta[appId]?.iconUrl : undefined;
+  // Its own address on the icon route (the desktop saves it) only says that one was drawn before.
+  return typeof iconUrl === "string" && iconUrl !== "" && iconUrl.split("?")[0] !== `/setup-api/apps/icon/${appId}`;
 }
 
 /** The desktop draws an icon at 48 CSS px at most; 256 is crisp on a 4× display. */

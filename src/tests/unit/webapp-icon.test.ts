@@ -729,6 +729,28 @@ describe("an app that got no icon is tried again by itself", () => {
     expect(waiting()).toEqual(left);
   });
 
+  it.each([["calendar-art", 0], ["todo-list?v=1", 1]])("when the saved address is its own, not another app's: %s", async (tail, times) => {
+    await (await import("@/lib/config-store")).set("pref:installed_meta", { "todo-list": { iconUrl: `/setup-api/apps/icon/${tail}` } });
+    await mod.ensureWebappIcon("todo-list", { name: "Todo List" });
+    await pass(5 * MINUTE);
+    expect(mocks.generate).toHaveBeenCalledTimes(times);
+  });
+
+  it.each<[string, () => Promise<unknown>]>([
+    ["the person had one drawn", async () => (await import("@/lib/custom-icons")).saveCustomIcon("installed-todo-list", PNG)],
+    ["it brought its own", async () => (await import("@/lib/config-store")).set("pref:installed_meta", { "todo-list": { iconUrl: "https://example.test/i.png" } })],
+  ])("and the picture is not used when %s during the drawing", async (_, meanwhile) => {
+    const drawing = deferredGeneration();
+    mocks.generate.mockReturnValueOnce(drawing.promise);
+    const icon = mod.ensureWebappIcon("todo-list", { name: "Todo List" });
+    await vi.waitFor(() => expect(mocks.generate).toHaveBeenCalledTimes(1));
+    await meanwhile();
+    drawing.finish(generationOf(PNG));
+    await expect(icon).resolves.toBe("skipped");
+    expect(fs.existsSync(iconPath("todo-list"))).toBe(false);
+    expect(desktopNotices()).toEqual([]);
+  });
+
   it("but not one uninstalled while its picture failed", async () => {
     mocks.generate.mockImplementation(async () => {
       uninstallApp("todo-list");
