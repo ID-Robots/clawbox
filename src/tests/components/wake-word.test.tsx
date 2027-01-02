@@ -658,6 +658,19 @@ describe("the wake phrase", () => {
     expect(wakeMics[0].live).toBe(false);
   });
 
+  it("left with Tab while it waits for a press, it is stopped by the next press of a screen reader, which brings no key", async () => {
+    waiting = true;
+    render(<Desktop />);
+    act(() => switchWakeWord(true));
+    await waitFor(() => expect(screen.getByTestId("wake-word-sign").dataset.state).toBe("press"));
+    screen.getByTestId("wake-word-sign").focus();
+    await userEvent.keyboard("{Tab}");
+    fireEvent.pointerUp(document.body);
+    await waitFor(() => expect(screen.getByTestId("wake-word-sign").dataset.state).toBe("listening"));
+    act(() => screen.getByTestId("wake-word-sign").click());
+    expect(screen.queryByTestId("wake-word-sign")).toBeNull();
+  });
+
   it("does not say that it listens before the microphone is open", async () => {
     let open = () => {};
     opening = () => new Promise<void>((done) => { open = done; });

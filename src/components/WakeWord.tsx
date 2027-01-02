@@ -104,6 +104,8 @@ export default function WakeWord({ phone = false }: { phone?: boolean }) {
         type="button"
         onPointerDown={onPress}
         onKeyDown={onPress}
+        // Left without a press, as with Tab: the next one is for what the sign says then.
+        onBlur={() => { starts.current = false; }}
         onClick={() => { if (!starts.current) switchWakeWord(false); starts.current = false; }}
         title={stop ?? undefined}
         aria-label={[said, stop].filter(Boolean).join(". ")}
