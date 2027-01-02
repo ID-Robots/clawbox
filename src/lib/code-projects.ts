@@ -6,6 +6,7 @@
  * index.html and deploys to data/webapps/<projectId>/.
  */
 
+import { existsSync } from "fs";
 import fs from "fs/promises";
 import path from "./runtime-path";
 import { isProxyablePort } from "./clawbox-manifest";
@@ -853,10 +854,11 @@ export async function deployWebapp(
  * that is drawn stays (nothing redraws it), and the tile stays with it.
  */
 async function settleDeployedColor(appId: string, asked?: string): Promise<string> {
-  const drawn = await fs.stat(webappIconPath(appId)).then(() => true, () => false);
-  const named = drawn ? undefined : asked;
   const file = path.join(webappPath(appId), "meta.json");
   const meta = JSON.parse(await fs.readFile(file, "utf-8").catch(() => "{}")) as { color?: string; icon?: string };
+  // No await from here to the colour's record: an icon that lands later sees the
+  // new colour and is drawn again (webapp-icon.ts), so the two cannot pass each other.
+  const named = existsSync(webappIconPath(appId)) ? undefined : asked;
   // An app with its own icon keeps its tile as it was.
   const color = meta.icon && !named ? meta.color || "#f97316" : iconColorFor(appId, named);
   if (color !== meta.color) {

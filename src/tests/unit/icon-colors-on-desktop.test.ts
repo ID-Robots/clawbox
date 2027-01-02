@@ -15,7 +15,6 @@ const mocks = vi.hoisted(() => ({ generate: vi.fn() }));
 vi.mock("@/lib/harness/clawai-images", () => ({ generateClawaiImage: mocks.generate }));
 vi.mock("@/lib/harness/credentials", () => ({ hasClawaiToken: async () => linked }));
 
-const PNG: Buffer = await sharp({ create: { width: 4, height: 4, channels: 3, background: "#C2410C" } }).png().toBuffer();
 const VIVID: string[] = ICON_COLOR_SETS.vivid.map((c) => c.hex);
 const IDS = Array.from({ length: 12 }, (_, i) => `app-${i}`);
 
@@ -36,9 +35,9 @@ const drawn = () => (mocks.generate.mock.calls as [string][]).map(([prompt]) => 
 /** The colours of the notices pushed to open desktops, newest last. */
 const notices = (id: string) => (JSON.parse(json("kv.json")["ui:pending-actions"]) as { appId: string; color: string }[]).filter((n) => n.appId === id).map((n) => n.color);
 
-function picture(): { path: string } {
+async function picture(background = "#C2410C"): Promise<{ path: string }> {
   const file = path.join(root, `${Math.random()}.png`);
-  fs.writeFileSync(file, PNG);
+  fs.writeFileSync(file, await sharp({ create: { width: 4, height: 4, channels: 3, background } }).png().toBuffer());
   return { path: file };
 }
 async function allDrawn(count: number): Promise<void> {
@@ -106,6 +105,23 @@ describe("a colour named after the app was made", () => {
     await allDrawn(2);
     expect(drawn()[1]).toEqual({ id: "notes", color: NAMED });
     expect([tile("notes"), meta("notes"), notices("notes").at(-1)]).toEqual([NAMED, NAMED, NAMED]);
+  });
+
+  it.each(["rebuild", "create"])("while its picture was being drawn, by a %s: the picture that stays is on the named colour", async (how) => {
+    await projects.initProject("site", "site", { template: "blank" });
+    let letGo!: () => void;
+    const gate = new Promise<void>((resolve) => { letGo = resolve; });
+    mocks.generate.mockImplementationOnce(async () => { await gate; return picture("#000000"); });
+    await projects.buildProject("site");
+    await vi.waitFor(() => expect(mocks.generate).toHaveBeenCalledTimes(1));
+    if (how === "rebuild") await projects.buildProject("site", { color: NAMED });
+    else await deploy("site", NAMED);
+    letGo();
+    await allDrawn(2);
+    expect(drawn()[1].color).toBe(NAMED);
+    expect([tile("site"), meta("site"), notices("site").at(-1)]).toEqual([NAMED, NAMED, NAMED]);
+    const { dominant } = await sharp(path.join(root, "data", "icons", "site.png")).stats();
+    expect(dominant.r).toBeGreaterThan(100);
   });
 
   it("by a rebuild, on a box that could not draw before", async () => {
