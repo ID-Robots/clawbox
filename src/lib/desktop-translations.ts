@@ -240,7 +240,8 @@ export const desktopTranslations: Record<Locale, Record<string, string>> = {
     "desktop.ctx.arrangeIcons": "Arrange icons",
     "desktop.ctx.refresh": "Refresh",
     "uninstall.title": "Uninstall {name}?",
-    "uninstall.message": "This will remove the app from your desktop and launcher. You can reinstall it from the App Store.",
+    "uninstall.message": "This will remove the app from your desktop and launcher. If it came from the App Store, the data saved in its folder goes too and is kept for 30 days: reinstall the app within that time to get it back.",
+    "uninstall.messageSkill": "This will remove the app from your desktop and launcher. Anything saved in its own folder is deleted for good. You can reinstall the app from the App Store.",
 
     // === ChromeWindow ===
     "window.minimize": "Minimize",
@@ -876,6 +877,9 @@ export const desktopTranslations: Record<Locale, Record<string, string>> = {
     "store.viewInStore": "View in ClawBox Store",
     "store.noInstalledApps": "You haven't installed any apps yet — browse the store to add one.",
     "store.choosePublisher": "Several publishers offer this skill — pick one:",
+    "store.keptData": "You uninstalled this app. It is still here with its saved data until {date}.",
+    "store.keptRestore": "Bring it back",
+    "store.keptFresh": "Start fresh",
 
     // === Installed-app window ===
     "installed.active": "Active",

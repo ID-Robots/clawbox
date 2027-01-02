@@ -584,8 +584,8 @@ describe("the pass itself", () => {
     expect(fs.existsSync(lock)).toBe(false);
   });
 
-  it("expires copies past the trash's retention, and only those", async () => {
-    const shelf = janitor.janitorTrashDir(projects);
+  it.each([["copies", "run-copies"], ["uninstalled apps", "apps"]])("expires %s past the trash's retention, and only those", async (_what, name) => {
+    const shelf = path.join(path.dirname(janitor.janitorTrashDir(projects)), name);
     const old = new Date(Date.now() - 40 * DAY).toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z");
     const fresh = new Date(Date.now() - 2 * DAY).toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z");
     for (const name of [`a--${old}`, `b--${fresh}`, "not-ours"]) fs.mkdirSync(path.join(shelf, name), { recursive: true });

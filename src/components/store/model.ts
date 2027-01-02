@@ -149,11 +149,13 @@ export interface PublisherMatch {
 export interface InstallProgress {
   appId: string;
   /** "disabled": a plugin installed but left switched off; `message` says how to turn it on. */
-  status: "installing" | "success" | "error" | "ambiguous" | "disabled";
+  status: "installing" | "success" | "error" | "ambiguous" | "disabled" | "kept";
   message?: string;
   rateLimited?: boolean;
   /** False when retrying the same request cannot succeed (Retry is hidden). */
   retryable?: boolean;
   /** The publishers to choose between when the slug is ambiguous on ClawHub. */
   matches?: PublisherMatch[];
+  /** "kept": an uninstalled copy with its data is still on the box, until this moment (ms). */
+  keptUntil?: number;
 }

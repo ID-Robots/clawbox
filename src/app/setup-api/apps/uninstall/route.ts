@@ -14,7 +14,7 @@ import { WEBAPPS_DIR } from "@/lib/code-projects";
 import { safeAppId, webappIconPath } from "@/lib/webapp-icon";
 import { customIconPath } from "@/lib/custom-icons";
 import { disablePublicLink } from "@/lib/public-app-links";
-import { removeStoreInstalledFolder } from "@/lib/store-install-receipt";
+import { keepStoreInstalledFolder } from "@/lib/store-install-receipt";
 import { registeredServer } from "@/lib/app-proxy";
 import { disableUserUnits, stopServerApp } from "@/lib/app-server-start";
 import { clearAppStartFailure } from "@/lib/app-start-failure";
@@ -326,7 +326,7 @@ export async function POST(req: Request) {
     // retry from — the contract of the two refusals around it.
     let serverStopped = false;
     // The app's own user `.service` units the stop went through: disabled
-    // below only if the app's folder is removed (a Store app), never for an
+    // below only if the app's folder is put away (a Store app), never for an
     // app whose project stays.
     let serverUnits: string[] = [];
     const server = await registeredServer(appId);
@@ -345,6 +345,30 @@ export async function POST(req: Request) {
       serverStopped = stop.stopped;
       serverUnits = stop.units ?? [];
     }
+
+    // A ClawBox app installed from the Store is also a project folder in the
+    // owner's project folder (src/lib/store-install.ts), and what the app
+    // saved is in it. Only a folder that carries the Store's receipt for
+    // exactly this id goes — never one of the same name the owner made — and
+    // it is not deleted: it is moved to the box's 30-day trash, where an
+    // install of the same app finds it. FIRST of everything below, because a
+    // folder that will not move must leave the whole app as it was.
+    let keptUntil: number | null = null;
+    try {
+      keptUntil = (await keepStoreInstalledFolder(appId))?.keptUntil ?? null;
+    } catch (err) {
+      console.warn("[uninstall] Failed to put the app's project folder away:", err instanceof Error ? err.message : err);
+      return NextResponse.json({
+        ok: false,
+        error: `The app's folder with its saved data could not be put away for safe keeping, so ${pluginRef ? `nothing but the plugin ${pluginRef} was removed` : "nothing was deleted"} and the app is still installed.${serverStopped ? " Its server was stopped and starts again when the box restarts." : ""} Check that the disk is not full, then try again.`,
+        code: "project_keep_failed",
+        retryable: true,
+        appId,
+      }, { status: 503 });
+    }
+    // Its folder is gone: a unit of its own left enabled would start a server
+    // from nowhere at the next boot.
+    if (keptUntil !== null) await disableUserUnits(serverUnits);
 
     // What actually happened to the skill half, so the answer can say it.
     //   true  — a skill directory was there and is gone
@@ -397,30 +421,6 @@ export async function POST(req: Request) {
         skillRemoved = false;
       }
     }
-
-    // A ClawBox app installed from the Store is also a project folder in the
-    // owner's project folder (src/lib/store-install.ts). Only a folder that
-    // carries the Store's receipt for exactly this id is removed — never one
-    // of the same name the owner made — and it goes BEFORE the web app and the
-    // desktop entry, for the reason the skill folder does: a removal that
-    // stops part-way must leave the owner the entry to retry from.
-    let projectRemoved = false;
-    try {
-      projectRemoved = await removeStoreInstalledFolder(appId);
-    } catch (err) {
-      console.warn("[uninstall] Failed to remove the app's project folder:", err instanceof Error ? err.message : err);
-      return NextResponse.json({
-        ok: false,
-        error: "The app's project folder could not be fully removed, so the uninstall was stopped and part of the folder may already be gone. Try again; if it keeps failing, remove the folder from the Files app.",
-        code: "project_remove_failed",
-        retryable: true,
-        appId,
-        skillRemoved,
-      }, { status: 503 });
-    }
-    // Its folder is gone: a unit of its own left enabled would start a server
-    // from nowhere at the next boot.
-    if (projectRemoved) await disableUserUnits(serverUnits);
 
     // Remove the deployed webapp, if this app is one. `webapp_create`,
     // `webapp_update` and `code_project_build` all deploy to
@@ -562,7 +562,7 @@ export async function POST(req: Request) {
       appId,
       skillRemoved,
       ...(skillHalfChecked ? {} : { skillHalfChecked: false }),
-      ...(projectRemoved ? { projectRemoved: true } : {}),
+      ...(keptUntil !== null ? { projectRemoved: true, keptUntil } : {}),
       ...(serverStopped ? { serverStopped: true } : {}),
     });
   } catch (err) {

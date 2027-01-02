@@ -100,6 +100,17 @@ describe("ClawBox Apps in the Store", () => {
     expect(onInstall.mock.calls[0][0]).toMatchObject({ id: "tinder-clone", source: "clawbox", webappUrl: "/setup-api/webapps?app=tinder-clone" });
   });
 
+  it.each([["store.keptRestore", "restore"], ["store.keptFresh", "fresh"]])("asks about the data of an app uninstalled before, and posts the answer: %s", async (button, keptData) => {
+    installAnswer = { ok: false, code: "kept_data", error: "kept", retryable: false, keptUntil: Date.now() + 86_400_000 };
+    const onInstall = await installTinder();
+    expect(await screen.findByTestId("store-kept-data")).toHaveTextContent("store.keptData");
+    expect(onInstall).not.toHaveBeenCalled();
+    installAnswer = { ok: true, appId: "tinder-clone", source: "clawbox", registered: true, webappUrl: "/setup-api/webapps?app=tinder-clone" };
+    fireEvent.click(screen.getByRole("button", { name: button }));
+    await waitFor(() => expect(onInstall).toHaveBeenCalledTimes(1));
+    expect(posts[1]).toEqual({ appId: "tinder-clone", source: "clawbox", keptData });
+  });
+
   it("does not report an app whose server would not start as installed", async () => {
     installAnswer = { ok: true, appId: "tinder-clone", source: "clawbox", registered: false, webappUrl: null, detail: "Its server could not be put on the desktop." };
     const onInstall = await installTinder();

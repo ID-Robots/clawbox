@@ -57,9 +57,9 @@ vi.mock("@/lib/store-install-receipt", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/store-install-receipt")>();
   return {
     ...actual,
-    removeStoreInstalledFolder: vi.fn(async (appId: string) => {
+    keepStoreInstalledFolder: vi.fn(async (appId: string) => {
       if (removeFailure.error) throw removeFailure.error;
-      return actual.removeStoreInstalledFolder(appId);
+      return actual.keepStoreInstalledFolder(appId);
     }),
   };
 });
@@ -254,7 +254,7 @@ describe("the app's own user unit, on uninstall", () => {
     expect(appUnits.disabled).toEqual([]);
   });
 
-  it("stays enabled when the folder could not be removed", async () => {
+  it("stays enabled when the folder could not be put away", async () => {
     const port = await freePort();
     const { dir, manifest } = storeServerApp(port);
     expect(await start.registerOrStartServerApp({ id: APP_ID, directory: dir, manifest, searchPath, noScope: true })).toEqual({ ok: true });
@@ -264,7 +264,7 @@ describe("the app's own user unit, on uninstall", () => {
     const res = await POST(post(APP_ID));
 
     expect(res.status).toBe(503);
-    expect(await res.json()).toMatchObject({ ok: false, code: "project_remove_failed" });
+    expect(await res.json()).toMatchObject({ ok: false, code: "project_keep_failed" });
     expect(appUnits.disabled).toEqual([]);
   });
 });

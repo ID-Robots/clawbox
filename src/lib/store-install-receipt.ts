@@ -59,10 +59,30 @@ export async function storeInstalledFolder(appId: string): Promise<string | null
   return marker?.slug === id ? directory : null;
 }
 
-/** Remove the project folder a Store install made. False when there is none; throws when it is there and will not go. */
-export async function removeStoreInstalledFolder(appId: string): Promise<boolean> {
+/**
+ * Put the project folder a Store install made away in the box's 30-day trash,
+ * on the apps' own shelf, with everything the app saved in it. Null when there
+ * is none; throws, with the folder untouched, when it will not move.
+ */
+export async function keepStoreInstalledFolder(appId: string, now = Date.now()): Promise<{ keptUntil: number } | null> {
   const directory = await storeInstalledFolder(appId);
-  if (!directory) return false;
-  await fs.promises.rm(directory, { recursive: true, force: true });
-  return true;
+  if (!directory) return null;
+  const { appTrashDir, moveProjectToTrash, TRASH_RETENTION_MS } = await import("./coding-project-delete");
+  const root = path.dirname(directory);
+  await moveProjectToTrash(directory, root, now, appTrashDir(root));
+  return { keptUntil: now + TRASH_RETENTION_MS };
+}
+
+/** The newest folder of `appId` an uninstall put away in `root` and still inside its 30 days, told by the Store's receipt in it. */
+export async function keptStoreFolder(appId: string, root: string, now = Date.now()): Promise<{ directory: string; keptUntil: number } | null> {
+  const { appTrashDir, trashEntryTime, TRASH_RETENTION_MS } = await import("./coding-project-delete");
+  const shelf = appTrashDir(root);
+  const kept = (await fs.promises.readdir(shelf).catch(() => [] as string[]))
+    .map((name) => ({ directory: path.join(shelf, name), keptUntil: (trashEntryTime(name) ?? 0) + TRASH_RETENTION_MS }))
+    .filter((entry) => entry.keptUntil > now)
+    .sort((a, b) => b.keptUntil - a.keptUntil);
+  for (const entry of kept) {
+    if ((await readStoreMarker(entry.directory))?.slug === appId) return entry;
+  }
+  return null;
 }

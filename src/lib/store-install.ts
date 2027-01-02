@@ -24,8 +24,9 @@
  *
  * `.clawbox/store-app.json` inside the folder records that the Store put it
  * there. It is what lets an install be repeated (the files stay, only the
- * registration is retried) and what lets the uninstall remove the folder: a
- * folder of the same name the owner made themselves is never touched.
+ * registration is retried) and what lets the uninstall put the folder away: a
+ * folder of the same name the owner made themselves is never touched. For 30
+ * days an install of the same app offers that folder, and the data in it, back.
  */
 import crypto from "crypto";
 import fs from "fs";
@@ -34,7 +35,7 @@ import { CLAWBOX_MANIFEST_FILE, MANIFEST_KINDS, parseClawboxManifest, readClawbo
 import { readTarGz, TarError, type TarEntry } from "./tar-gz";
 import { storePortalBase } from "./store-publish";
 import { CLAWBOX_APP_SOURCE } from "./store-categories";
-import { readStoreMarker, STORE_MARKER, type StoreMarker } from "./store-install-receipt";
+import { keptStoreFolder, readStoreMarker, STORE_MARKER, type StoreMarker } from "./store-install-receipt";
 import { isPng, placeIcon, readIconBytes, safeAppId, webappIconPath } from "./webapp-icon";
 import { ensureProjectFolder } from "./coding-agent";
 import { ensureRepository, freeBytes, IMPORT_FREE_RESERVE_BYTES } from "./project-import";
@@ -92,6 +93,8 @@ export function clawboxStoreAppFrom(raw: unknown): ClawboxStoreApp | null {
 export type StoreInstallFailureCode =
   | "invalid_listing"
   | "exists"
+  | "kept_data"
+  | "kept_data_gone"
   | "download_failed"
   | "package_too_large"
   | "sha256_mismatch"
@@ -105,7 +108,12 @@ export interface StoreInstallFailure {
   error: string;
   retryable: boolean;
   status: number;
+  /** With `kept_data`: when the uninstalled copy goes for good (ms). */
+  keptUntil?: number;
 }
+
+/** What to do with an uninstalled copy of the app that is still kept: bring it back with its data, or leave it there and install anew. */
+export type KeptDataChoice = "restore" | "fresh";
 
 export interface StoreInstallSuccess {
   ok: true;
@@ -388,8 +396,8 @@ async function desktopIdTaken(appId: string): Promise<boolean> {
   }
 }
 
-/** Install one ClawBox app the Store listed. */
-export async function installClawboxApp(app: ClawboxStoreApp): Promise<StoreInstallOutcome> {
+/** Install one ClawBox app the Store listed. Refused with `kept_data` while an uninstalled copy is kept and `keptData` does not say what to do with it. */
+export async function installClawboxApp(app: ClawboxStoreApp, keptData?: KeptDataChoice): Promise<StoreInstallOutcome> {
   const appId = safeAppId(app.slug);
   if (!appId) return failure("invalid_listing", "The Store listed this app under an id the box cannot use.", 502);
   // The owner's project folder, or ~/Projects made on the spot when they
@@ -413,6 +421,27 @@ export async function installClawboxApp(app: ClawboxStoreApp): Promise<StoreInst
   }
   if (await desktopIdTaken(appId)) {
     return failure("exists", `There is already an app called "${appId}" on this desktop. Uninstall it first, then install this one.`, 409);
+  }
+
+  const kept = keptData === "fresh" ? null : await keptStoreFolder(appId, root);
+  if (keptData === "restore") {
+    if (!kept || !(await readClawboxManifest(kept.directory))) {
+      return failure("kept_data_gone", `The uninstalled copy of ${app.name} can no longer be brought back. Install it again to start fresh.`, 410);
+    }
+    try {
+      await fs.promises.rename(kept.directory, directory);
+    } catch (err) {
+      return failure("failed", `The uninstalled copy of ${app.name} could not be brought back: ${err instanceof Error ? err.message : String(err)}`.slice(0, 300), 500, true);
+    }
+    await saveListingIcon(appId, app.iconUrl);
+    // The Store's own folder is in place again: only its registration is left.
+    return installClawboxApp(app);
+  }
+  if (kept) {
+    return {
+      ...failure("kept_data", `${app.name} was uninstalled from this box and its saved data is still kept. Choose whether to bring it back or to start fresh.`, 409),
+      keptUntil: kept.keptUntil,
+    };
   }
 
   const downloaded = await downloadPackage(app);
