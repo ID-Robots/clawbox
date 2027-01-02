@@ -103,7 +103,7 @@ export { bounceHermesDashboardShared, _resetHermesPluginReloadStateForTests };
  */
 export const HERMES_PLUGIN_DEBOUNCE_MS = 8_000;
 
-/** How often the declaration is read. Two small local file reads. */
+/** How often the declaration is read. A few small local file reads. */
 export const HERMES_PLUGIN_POLL_MS = 5_000;
 
 /**
@@ -116,7 +116,8 @@ export const HERMES_PLUGIN_POLL_MS = 5_000;
  * SIGTERM every few seconds against a process that is already failing to start,
  * for the life of the web server. The same shape, and the same answer, as the
  * two child supervisors in `src/instrumentation-node.ts`: double the wait, cap
- * it, and keep trying — because the plugin really is still not loaded.
+ * it, and keep trying — because the plugin really is still not loaded. Once
+ * systemd says the unit is down there is nothing left to retry (see `tick`).
  */
 export const HERMES_PLUGIN_RETRY_MAX_MS = 5 * 60_000;
 
@@ -461,6 +462,16 @@ export function createHermesPluginWatcher(
       if (now() - pending.since < windowMs()) return "waiting";
 
       const acted = pending.signature;
+
+      // NO DASHBOARD RUNS, so nothing holds the old files and the next start reads
+      // these. A bounce could not start it, and a retry left open would stop it
+      // the moment somebody did.
+      if (shared.awaiting !== acted && (await hermesDashboardUnitState().catch(() => "unknown")) === "down") {
+        shared.baseline = acted;
+        pending = null;
+        retryDelayMs = 0;
+        return "unchanged";
+      }
 
       // A BOUNCE ALREADY TAKEN FOR THIS SIGNATURE IS RECONCILED, NOT REPEATED.
       // `pending` from `bounceHermesDashboard` means the stop landed and

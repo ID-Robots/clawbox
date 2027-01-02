@@ -150,6 +150,18 @@ d("register-mcp.sh — the staff guard", () => {
     run();
     expect(JSON.parse(fs.readFileSync(record, "utf-8"))).toEqual({ ...first, apartSince: 1_790_000_000 });
   });
+
+  it("leaves an identical file alone, so its time says when the guard last changed, and replaces a changed one", () => {
+    run();
+    const code = path.join(pluginsDir, STAFF, "staff_guard.py");
+    const table = path.join(pluginsDir, STAFF, "org-staff-policy.json");
+    fs.appendFileSync(table, " ");
+    for (const file of [code, table]) fs.utimesSync(file, 1_000, 1_000);
+    expect(run().status).toBe(0);
+    expect(fs.statSync(code).mtimeMs).toBe(1_000_000);
+    expect(fs.statSync(table).mtimeMs).toBeGreaterThan(1_000_000);
+    expect(fs.readFileSync(table, "utf-8")).toBe(fs.readFileSync(path.join(REPO, "config/org-staff-policy.json"), "utf-8"));
+  });
 });
 
 // The spend-cap gate (scripts/hermes-plugins/clawbox_spend_cap, TASK-3706):

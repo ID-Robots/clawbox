@@ -41,6 +41,31 @@ function installLedgerPath(): string {
   return path.join(hermesHome(), "plugins", ".install-metadata.json");
 }
 
+/**
+ * What Hermes keeps in memory of ClawBox's own guard plugin once it is loaded
+ * (scripts/register-mcp.sh, step 2c). No install ledger row names its version,
+ * so an update that ships a new guard is seen by these files alone. The records
+ * beside them are read at every call and are not the guard.
+ */
+const GUARD_FILES = ["__init__.py", "plugin.yaml", "staff_guard.py", "org-staff-policy.json"];
+
+/**
+ * The guard's content hash, and when that content was put there: register-mcp.sh
+ * leaves an identical file alone. A guard that is not whole (a copy that failed
+ * takes it away) keeps the last hash seen: nothing newer is there to load, and a
+ * restart would only lose the guard that is running.
+ */
+async function readInstalledGuard(): Promise<{ hash: string; changedAt: number | null }> {
+  const last = processStore("clawbox.hermes-guard-hash", () => ({ hash: "" }));
+  const files = await Promise.all(
+    GUARD_FILES.map((name) => readIfPresent(path.join(hermesHome(), "plugins", "clawbox_staff_guard", name))),
+  );
+  const mtimes = files.map((f) => f.mtimeMs).filter((m): m is number => m !== null);
+  if (mtimes.length < files.length) return { hash: last.hash, changedAt: null };
+  last.hash = crypto.createHash("sha256").update(JSON.stringify(files.map((f) => f.text))).digest("hex");
+  return { hash: last.hash, changedAt: Math.max(...mtimes) };
+}
+
 function hermesConfigPath(): string {
   return path.join(hermesHome(), "config.yaml");
 }
@@ -144,11 +169,14 @@ export interface HermesPluginDeclaration {
    * restarted to load the plugin …" over a set that had not moved by one name.
    * So the sorted `enabled` and `disabled` names and the install ledger's
    * name→revision rows are what is hashed: a re-serialisation of the same set
-   * is the same signature, and a real change to any of the three is not.
+   * is the same signature, and a real change to any of the three is not. The
+   * content of ClawBox's own guard is hashed beside them ({@link GUARD_FILES}).
    */
   readonly signature: string;
   /** Newest mtime of the inputs, for reporting only. Null when unreadable. */
   readonly changedAt: number | null;
+  /** When the installed guard's content last changed. Null when it is not whole. */
+  readonly guardChangedAt: number | null;
 }
 
 /** A file's text and mtime, or nulls. NEVER THROWS: see `readHermesPluginDeclaration`. */
@@ -315,14 +343,15 @@ function listedNames(block: string, wanted: "enabled" | "disabled"): string[] {
  * Read what `~/.hermes` declares, cheaply enough to poll.
  *
  * NEVER THROWS, and answers an empty set for a box with no plugins at all —
- * which is most boxes, and is not an error. Two small local file reads; nothing
+ * which is most boxes, and is not an error. A few small local file reads; nothing
  * here spawns Hermes, because the caller is a loop that runs for the life of the
  * web server and a Python CLI cold start is seconds.
  */
 export async function readHermesPluginDeclaration(): Promise<HermesPluginDeclaration> {
-  const [ledger, config] = await Promise.all([
+  const [ledger, config, guard] = await Promise.all([
     readIfPresent(installLedgerPath()),
     readIfPresent(hermesConfigPath()),
+    readInstalledGuard(),
   ]);
   const block = hermesPluginsBlock(config.text);
   const enabled = [...new Set(listedNames(block, "enabled"))].sort();
@@ -347,17 +376,19 @@ export async function readHermesPluginDeclaration(): Promise<HermesPluginDeclara
         installed: Object.keys(installed)
           .sort()
           .map((name) => [name, installed[name]]),
+        guard: guard.hash,
       }),
     )
     .digest("hex")
     .slice(0, 32);
-  const mtimes = [ledger.mtimeMs, config.mtimeMs].filter((m): m is number => m !== null);
+  const mtimes = [ledger.mtimeMs, config.mtimeMs, guard.changedAt].filter((m): m is number => m !== null);
   return {
     names,
     enabled,
     disabled,
     signature,
     changedAt: mtimes.length ? Math.max(...mtimes) : null,
+    guardChangedAt: guard.changedAt,
   };
 }
 
@@ -677,6 +708,10 @@ export interface HermesPluginState {
    * behind the files — the plugin is NOT loaded yet". The registry answers the
    * real question, so it is what answers.
    *
+   * THE ONE EXCEPTION is ClawBox's own guard: the registry names a plugin and not
+   * its version, so a guard whose content changed after the process started makes
+   * this true as well. Nothing but an update moves those files' times.
+   *
    * ONE-DIRECTIONAL on purpose: a name the box declares that the process does
    * not have. A plugin the process carries that the declaration no longer names
    * (a bundled one, one the owner just disabled) does NOT make this true —
@@ -763,7 +798,9 @@ export async function readHermesPluginState(): Promise<HermesPluginState> {
     if (has === false) missing = true;
     else if (has === null) unknown = true;
   }
-  const stale = running === null ? null : missing ? true : unknown ? null : false;
+  const guardIsNewer =
+    run.startedAtMs !== null && declaration.guardChangedAt !== null && declaration.guardChangedAt > run.startedAtMs;
+  const stale = guardIsNewer ? true : running === null ? null : missing ? true : unknown ? null : false;
   return {
     declared: declaration.names,
     loaded,

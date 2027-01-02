@@ -364,11 +364,20 @@ STAFF_GUARD_SRC="$PROJECT_DIR/scripts/hermes-plugins/$STAFF_GUARD_PLUGIN"
 STAFF_GUARD_DST="$HERMES_PLUGINS_DIR/$STAFF_GUARD_PLUGIN"
 STAFF_GUARD_SOURCES=("$STAFF_GUARD_SRC/__init__.py" "$STAFF_GUARD_SRC/plugin.yaml" "$STAFF_GUARD_SRC/staff_guard.py" "$PROJECT_DIR/config/org-staff-policy.json")
 STAFF_GUARD_INSTALLED=0
+# A file that is already the same is left alone: its time then says when the guard
+# last changed, and a dashboard started before that is restarted to load it
+# (src/lib/hermes-plugin-set.ts).
+install_staff_guard() {
+  local file
+  for file in "${STAFF_GUARD_SOURCES[@]}"; do
+    cmp -s "$file" "$STAFF_GUARD_DST/${file##*/}" || cp -f "$file" "$STAFF_GUARD_DST/" || return 1
+  done
+}
 
 if [ "${1:-}" = "--config-only" ]; then :
 elif ! cat "${STAFF_GUARD_SOURCES[@]}" >/dev/null 2>&1; then
   log "WARNING: $STAFF_GUARD_SRC is not a complete, readable plugin — leaving whatever is already installed in place; a member of staff's file tools are held only by their profile's toolsets"
-elif mkdir -p "$STAFF_GUARD_DST" 2>/dev/null && cp -f "${STAFF_GUARD_SOURCES[@]}" "$STAFF_GUARD_DST/" 2>/dev/null \
+elif mkdir -p "$STAFF_GUARD_DST" 2>/dev/null && install_staff_guard 2>/dev/null \
   && python3 -c '
 import json, os, sys, time
 file, attachments, owners, checkout = sys.argv[1:]
