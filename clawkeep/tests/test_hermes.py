@@ -111,9 +111,10 @@ def test_archive_carries_the_state_that_matters(box: Path, tmp_path: Path) -> No
         "hooks", "cron", "session-log", "plugins", "pairing", "identity",
     }
     # `pets/` does not exist on this box: recorded as skipped, not silently
-    # dropped and not an error.
+    # dropped and not an error. So is the record of other people's sessions,
+    # which a box with one person has none of.
     skipped = {s["kind"] for s in _manifest(out.path)["skipped"]}
-    assert skipped == {"pets"}
+    assert skipped == {"pets", "session-owners"}
 
 
 @pytest.mark.parametrize(
@@ -297,6 +298,55 @@ def test_two_backups_in_the_same_second_do_not_collide(
     for made in (first, second):
         assert _manifest(made.path)["archiveRoot"] == made.archive_root
         hermes.verify_archive(made.path)
+
+
+def test_each_persons_own_chats_and_memory_travel_and_nothing_else_of_their_profile(
+    box: Path, tmp_path: Path,
+) -> None:
+    """A person who is not the owner has a profile of their own (TASK-4301).
+    Its database goes through sqlite as the root one does: here it is open in
+    WAL mode, with a write that is only in the sidecar."""
+    profiles = box / ".hermes" / "profiles"
+    maria = profiles / "clawbox-person-maria"
+    (maria / "memories").mkdir(parents=True)
+    (maria / "memories" / "MEMORY.md").write_text("maria's fact\n", encoding="utf-8")
+    (maria / "config.yaml").write_text("model: x\n", encoding="utf-8")
+    (maria / ".env").symlink_to(box / ".hermes" / ".env")
+    (maria / "cache").mkdir()
+    (maria / "cache" / "a.png").write_bytes(b"x")
+    # Not one of theirs: another kind of profile, a name ClawBox never gives, a link.
+    for name in ("work", "clawbox-staff-ivan", "clawbox-person-..x"):
+        (profiles / name / "memories").mkdir(parents=True)
+    (profiles / "clawbox-person-link").symlink_to(maria)
+    live = sqlite3.connect(maria / "state.db")
+    try:
+        live.execute("PRAGMA journal_mode=WAL")
+        live.execute("CREATE TABLE turns (body TEXT)")
+        live.execute("INSERT INTO turns VALUES ('maria asks')")
+        live.commit()
+        assert (maria / "state.db-wal").stat().st_size > 0
+        out = hermes.create_archive(output_dir=tmp_path / "out")
+    finally:
+        live.close()
+
+    theirs = {a["kind"]: a for a in _manifest(out.path)["assets"] if "/profiles/" in a["sourcePath"]}
+    assert set(theirs) == {"sessions-clawbox-person-maria", "memories-clawbox-person-maria"}
+    assert theirs["sessions-clawbox-person-maria"]["sqlite"] is True
+    assert not [n for n in _names(out.path) if "/profiles/" in n and not any(
+        n == a["archivePath"] or n.startswith(a["archivePath"] + "/") for a in theirs.values())]
+    extracted = tmp_path / "maria.db"
+    with tarfile.open(out.path, "r:gz") as tf:
+        member = tf.extractfile(theirs["sessions-clawbox-person-maria"]["archivePath"])
+        assert member is not None
+        extracted.write_bytes(member.read())
+    conn = sqlite3.connect(extracted)
+    try:
+        assert conn.execute("SELECT body FROM turns").fetchall() == [("maria asks",)]
+    finally:
+        conn.close()
+    # "Just the settings" has nobody's chats.
+    config_only = hermes.create_archive(output_dir=tmp_path / "config", only_config=True)
+    assert not [n for n in _names(config_only.path) if "/profiles/" in n]
 
 
 def test_an_empty_directory_asset_survives_the_round_trip(

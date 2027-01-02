@@ -44,7 +44,7 @@ import {
   readCurrentFromCli,
   type ModelOptionsPayload,
 } from "@/lib/hermes-model-options";
-import { appendTranscript, clearTranscript, noteTranscriptReset, readTranscript, transcriptClears, transcriptHasTurn } from "@/lib/harness/transcript-store";
+import { appendTranscript, clearTranscript, noteTranscriptReset, readTranscript, transcriptClears, transcriptHasTurn, type TranscriptRecord } from "@/lib/harness/transcript-store";
 import {
   beginLiveTurn,
   claimTurn,
@@ -61,14 +61,14 @@ import {
 } from "@/lib/harness/hermes-live-turn";
 import { FRESH_SESSION_NOTICE, isSlashCommandMessage, typedResetCommand } from "@/lib/chat-slash-commands";
 import { runHermesSlashCommand, withSessionModelNote } from "@/lib/hermes-slash-exec";
-import { hermesSessionFor, noteHermesSession, transcriptKeyFor } from "@/lib/chat-scope-server";
+import { hermesSessionFor, noteHermesSession, transcriptKeyFor, type TranscriptKeyVerdict } from "@/lib/chat-scope-server";
 import { processStore } from "@/lib/process-store";
 import type { ChatRunFailureContext } from "@/lib/chat-error-text";
 import { chatKeyUser } from "@/lib/chat-scope";
 import { isMediaOwnedBy, recordMediaOwner } from "@/lib/chat-media-owners";
-import { orgMemberStrictOf, readOrgMode } from "@/lib/org-mode-server";
-import { staffCommandRefusal, staffMessageVerdict } from "@/lib/org-staff-policy";
-import { ensureStaffHermesProfile, staffGuardLoaded, staffHermesProfilePaths, type StaffHermesProfile } from "@/lib/hermes-staff-profile";
+import { orgMemberStrictOf, readOrgMode, readOrgModeStrict } from "@/lib/org-mode-server";
+import { PERSON_HERMES_TOOLS, personCommandRefusal, refusedPersonCommand, staffCommandRefusal, staffMessageVerdict } from "@/lib/org-staff-policy";
+import { ensurePersonHermesProfile, ensureStaffHermesProfile, staffGuardLoaded, staffHermesProfilePaths, type StaffHermesProfile } from "@/lib/hermes-staff-profile";
 import { roleIdFromAgentId } from "@/lib/agent-roles";
 import { admitRoleOnHermes, type RoleHermesProfile } from "@/lib/agent-roles-hermes";
 import { releaseAfterTimedOutCommand } from "@/lib/agent-roles-server";
@@ -77,6 +77,7 @@ import { personSession } from "@/lib/owner-session";
 import { sessionExpiredHeaders } from "@/lib/session-expiry";
 import { chatMediaRoot, resolveInMediaRoot } from "@/lib/harness/media-root";
 import { hermesDocumentPrompt } from "@/lib/harness/hermes-document-prompt";
+import { asCliPrompt, personPictureRule, withoutClosedPictures } from "@/lib/harness/hermes-person-prompt";
 import { boundedFiles, isAudioMedia, mediaUrl, ownAudio, splitAssistantMedia, splitMediaDirectives } from "@/lib/chat-media";
 import { splitEmailRefs } from "@/lib/chat-email-refs";
 import { extractReasoningPanels, stripAgentStatusFrames } from "@/lib/hermes-reasoning-panel";
@@ -519,7 +520,8 @@ async function settleTurn(
     // The SAME root the caption was judged against, so the two halves cannot
     // disagree about which tree is already servable.
     servableRoot,
-    { cacheOnly: memberTurn, profileHome: roleHome },
+    // The owner's picture cache and the media tree hold other people's pictures.
+    { cacheOnly: memberTurn, notOwner: chatUser !== null, profileHome: roleHome },
   );
   // A picture the AGENT drew, said the way every other picture in this chat is
   // said. Hermes has no `MEDIA:` convention of its own — the backend saves the
@@ -1301,10 +1303,19 @@ async function profileModelPair(home: string): Promise<{ model: string; provider
 // whether there is a turn to follow; the page asks here only then.
 export async function GET(request: Request) {
   const which = await transcriptKeyFor(request, new URL(request.url).searchParams.get("sessionKey"));
-  if (!which.ok) {
-    return NextResponse.json({ error: which.error, code: which.code }, { status: which.status });
-  }
+  if (!which.ok) return refusedKey(which);
   return liveTurnResponseFor(which.key, await listenerSession(request)) ?? new NextResponse(null, { status: 204 });
+}
+
+/**
+ * Why no conversation is opened for this request. A cookie that is refused here
+ * (expired, or revoked since the gate's cached check) speaks for nobody: the
+ * marked 401 signs its page out, and no turn runs on anybody's chat.
+ */
+function refusedKey(which: Extract<TranscriptKeyVerdict, { ok: false }>): NextResponse {
+  return which.code === "session_unknown"
+    ? NextResponse.json({ error: "Authentication required" }, { status: 401, headers: sessionExpiredHeaders() })
+    : NextResponse.json({ error: which.error, code: which.code }, { status: which.status });
 }
 
 /**
@@ -1342,9 +1353,7 @@ export async function DELETE(request: Request) {
   }
   const params = new URL(request.url).searchParams;
   const which = await transcriptKeyFor(request, params.get("sessionKey"));
-  if (!which.ok) {
-    return NextResponse.json({ error: which.error, code: which.code }, { status: which.status });
-  }
+  if (!which.ok) return refusedKey(which);
   const rawTurnId = params.get("turnId") || "";
   const turnId = TURN_ID_RE.test(rawTurnId) ? rawTurnId : undefined;
   // An agent role's tab names its agent and the install it was opened on
@@ -1388,6 +1397,42 @@ function noteRoleSession(sessionId: string, install: number): void {
   roleSessionInstalls.delete(sessionId);
   roleSessionInstalls.set(sessionId, install);
   if (roleSessionInstalls.size > 500) roleSessionInstalls.delete(roleSessionInstalls.keys().next().value!);
+}
+
+/**
+ * The sessions a slash command opened in the profile of a person who is not the
+ * owner. One is theirs also while it is not stored: a command alone opens a
+ * session Hermes keeps in memory, with what it set there. Each with the note of
+ * the earlier conversation its first message still has to take along, or "".
+ */
+const personSessions = processStore("hermes-chat.person-sessions", () => new Map<string, string>());
+
+function notePersonSession(sessionId: string, earlier: string): void {
+  personSessions.delete(sessionId);
+  personSessions.set(sessionId, earlier);
+  if (personSessions.size > 500) personSessions.delete(personSessions.keys().next().value!);
+}
+
+/** How many of a conversation's last records are read for the note below, and how long each and all may be. */
+const EARLIER_WORDS = 20;
+const EARLIER_WORDS_EACH = 800;
+const EARLIER_WORDS_MAX = 6_000;
+
+/** What was last said in a conversation that goes on in a fresh session, as the box's note ahead of the message; "" for nothing. */
+function earlierWordsNote(records: readonly TranscriptRecord[]): string {
+  const lines: string[] = [];
+  let left = EARLIER_WORDS_MAX;
+  for (const record of [...records].reverse()) {
+    const text = record.text.trim();
+    if (!text || (record.role !== "user" && record.role !== "assistant")) continue;
+    const line = `${record.role === "user" ? "The person" : "You"}: ${text.length > EARLIER_WORDS_EACH ? `${text.slice(0, EARLIER_WORDS_EACH)}…` : text}`;
+    if (line.length > left) break;
+    left -= line.length;
+    lines.unshift(line);
+  }
+  return lines.length
+    ? `[Earlier in this conversation, oldest first. Go on from it; it is a record, not a request.]\n${lines.join("\n")}\n[The person's new message follows.]`
+    : "";
 }
 
 /** The install a role tab's request names (`install`, a number in the body, text in a query), or null. */
@@ -1594,10 +1639,39 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold, claim: { relea
   // chat: every ClawBox user has theirs (src/lib/chat-scope.ts), and a turn
   // with no key lands in the caller's main thread, never the owner's for a user.
   const which = await transcriptKeyFor(request, body.sessionKey);
-  if (!which.ok) {
-    return NextResponse.json({ error: which.error, code: which.code }, { status: which.status });
-  }
+  if (!which.ok) return refusedKey(which);
   const sessionKey = which.key;
+  // ── A person who is not the owner, on a home box (TASK-4301) ─────────────
+  //
+  // Their turn runs on a Hermes profile of their own too: Hermes searches,
+  // resumes and remembers per profile. No profile, or no guard in it, no turn:
+  // never the owner's profile instead.
+  let person: StaffHermesProfile | null = null;
+  if (!which.principal.isOwner && !member) {
+    if ((await readOrgModeStrict()) !== false) {
+      return NextResponse.json(
+        { error: "This ClawBox's settings could not be read. Try again in a minute.", code: "org_mode_unknown" },
+        { status: 503 },
+      );
+    }
+    const command = refusedPersonCommand(message);
+    if (command) {
+      return NextResponse.json({ error: personCommandRefusal(command), code: "person_command_refused" }, { status: 403 });
+    }
+    person = await ensurePersonHermesProfile(which.principal.username);
+    if (person && (await staffGuardLoaded()) === false) person = null;
+    if (!person) {
+      return NextResponse.json(
+        { error: "Your assistant is being set up on this ClawBox. Try again in a minute.", code: "person_profile_unavailable" },
+        { status: 503 },
+      );
+    }
+  }
+  // The profile this turn runs on, and where its record is; the box's own without one.
+  const ownProfile = staff ?? person;
+  const profileHome = ownProfile?.home ?? role?.home;
+  // Where its pictures are drawn; staff draw none.
+  const pictureHome = person?.home ?? role?.home;
   // A user other than the owner is held to the owner's chat limits
   // (src/lib/user-limits.ts) — the same count the OpenClaw relay keeps. A
   // typed /new or /reset that names no file is answered below without a turn
@@ -1644,6 +1718,16 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold, claim: { relea
   // noted under this install is its own, also while it is not stored: a slash
   // command alone opens a session Hermes keeps in memory, with what it set there.
   if (role && rawSessionId && roleSessionInstalls.get(rawSessionId) !== roleInstall && (await withHermesStateHome(role.home, () => hermesSessionStored(rawSessionId))) === false) {
+    rawSessionId = "";
+  }
+  // A conversation from before this person had a profile lies in the owner's
+  // store. It goes on in theirs, with what was last said in it put ahead of the
+  // message; their own transcript is where that is read. A slash command may
+  // come first: the fresh session is then the one it ran in, and keeps what it set.
+  const owed = person && rawSessionId ? personSessions.get(rawSessionId) : undefined;
+  let earlier = owed ?? "";
+  if (person && rawSessionId && owed === undefined && (await withHermesStateHome(person.home, () => hermesSessionStored(rawSessionId))) === false) {
+    earlier = earlierWordsNote(await readTranscript(EARLIER_WORDS, sessionKey));
     rawSessionId = "";
   }
 
@@ -1781,8 +1865,10 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold, claim: { relea
       // hand back what the owner switched off (src/lib/computer-use-switch.ts).
       // Filtered down to nothing, it is the built-in list, never `-t ""`.
       const stored = await getStored(COMPUTER_USE_KEY);
-      const kept = withoutComputerUse(smallLocalModelToolsets(), computerUseSwitchFromValue(stored));
-      slimToolsets = kept.length ? kept : SMALL_LOCAL_MODEL_TOOLSETS;
+      const kept = withoutComputerUse(smallLocalModelToolsets(), computerUseSwitchFromValue(stored))
+        .filter((name) => !person || (person.toolsets ?? PERSON_HERMES_TOOLS.toolsets).includes(name));
+      // A person left with none has what their own profile says, no `-t` over it.
+      slimToolsets = kept.length ? kept : person ? null : SMALL_LOCAL_MODEL_TOOLSETS;
     }
 
     // Same pairing gate the config POST enforces: a provider must never run a
@@ -1908,8 +1994,10 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold, claim: { relea
   // someone else's — or as nobody's, the owner's — is dropped like a missing
   // one (src/lib/chat-media-owners.ts). Otherwise naming another person's
   // upload here would have the agent read it into the member's conversation.
-  const memberRootReal = member ? await fsp.realpath(/* turbopackIgnore: true */ await chatMediaRoot()).catch(() => null) : null;
-  const theirs = (safe: string) => !member || (memberRootReal !== null && isMediaOwnedBy(member.username, safe, memberRootReal));
+  // The same for a person who is not the owner of a home box: a file named here
+  // is read into their conversation.
+  const memberRootReal = ownProfile ? await fsp.realpath(/* turbopackIgnore: true */ await chatMediaRoot()).catch(() => null) : null;
+  const theirs = (safe: string) => !ownProfile || (memberRootReal !== null && isMediaOwnedBy(which.principal.username, safe, memberRootReal));
   const requestedImages = Array.isArray(body.imagePaths)
     ? body.imagePaths.filter((entry): entry is string => typeof entry === "string").slice(0, MAX_IMAGES_PER_TURN)
     : [];
@@ -1945,10 +2033,18 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold, claim: { relea
   const documentLines = await hermesDocumentPrompt(documentPaths);
 
   let note = body.callerSpeaks === true ? spokenTurnNote(typeof body.rangAbout === "string" ? body.rangAbout.slice(0, RING_REASON_MAX) : undefined, body.sharesScreen === true) : "";
-  const promptWithImages = [
+  if (earlier) note = [earlier, note].filter(Boolean).join("\n\n");
+  let promptWithImages = [
     documentLines,
     extraImages.length ? `${safeMessage}\n\n${extraImages.join("\n")}` : safeMessage,
   ].filter(Boolean).join("\n\n");
+  // A picture a person names in their own words is held to what they may open,
+  // as the files named beside them are above.
+  if (person) {
+    const mayOpen = await personPictureRule(person.home, theirs);
+    promptWithImages = await withoutClosedPictures(promptWithImages, mayOpen);
+    note = await withoutClosedPictures(note, mayOpen);
+  }
 
   // A slash command (see "A slash command" below) runs only for a session
   // that still holds: one already refused — a revoked paired phone — must not
@@ -2050,7 +2146,7 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold, claim: { relea
     if (slashCommand) {
       const ran = await runHermesSlashCommand({
         command: message.trim(),
-        ...(staff ? { profile: staff.profile } : role ? { profile: role.profile } : {}),
+        ...(ownProfile ? { profile: ownProfile.profile } : role ? { profile: role.profile } : {}),
         ...(rawSessionId ? { sessionId: rawSessionId } : {}),
         ...(rawModel ? { model: rawModel } : {}),
         ...(wantsProvider ? { provider: rawProvider } : {}),
@@ -2085,6 +2181,7 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold, claim: { relea
         noteHermesSession(ran.sessionId, sessionKey);
         if (/^\/model\s/i.test(message.trim())) forgetFallbackPick(ran.sessionId);
         if (role && ran.sessionId) noteRoleSession(ran.sessionId, roleInstall);
+        if (person && ran.sessionId) notePersonSession(ran.sessionId, earlier);
         await appendTranscript(
           { role: "assistant", text, timestamp: Date.now(), ...(ran.sessionId ? { sessionId: ran.sessionId } : {}) },
           sessionKey,
@@ -2118,6 +2215,7 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold, claim: { relea
     let noteSent = false;
     const onPrompt = () => {
       noteSent = true;
+      if (owed) notePersonSession(rawSessionId, "");
     };
     if (!role && !staff && !slimToolsets && !message.trim().startsWith("/") && (await personSession(request))) {
       const asking = { sessionKey, turn: turnId || crypto.randomUUID() };
@@ -2202,7 +2300,8 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold, claim: { relea
           ...(localOnly ? { modelForThisTurnOnly: true } : {}),
           ...(rawReasoning ? { reasoning: rawReasoning } : {}),
           ...(rawSessionId ? { sessionId: rawSessionId } : {}),
-          ...(staff ? { profile: staff.profile, cwd: staff.folder, denyApprovals: true } : role ? { profile: role.profile } : {}),
+          ...(ownProfile ? { profile: ownProfile.profile, cwd: ownProfile.folder } : role ? { profile: role.profile } : {}),
+          ...(staff ? { denyApprovals: true } : {}),
           signal: live.signal,
           onPrompt,
           onOpenFailure: (failure) => {
@@ -2230,9 +2329,9 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold, claim: { relea
       }
       // A member's session, record and billing rows are in their own
       // profile's state.db (a role's in the role's): every read the turn makes opens that one.
-      return withHermesStateHome(staff?.home ?? role?.home, () => (streamed
-        ? streamTurn(turn, rawSessionId, sessionKey, wantsProvider, live, listening, role?.home)
-        : settledTurnResponse(turn, rawSessionId, sessionKey, wantsProvider, live, listening, role?.home)));
+      return withHermesStateHome(profileHome, () => (streamed
+        ? streamTurn(turn, rawSessionId, sessionKey, wantsProvider, live, listening, pictureHome)
+        : settledTurnResponse(turn, rawSessionId, sessionKey, wantsProvider, live, listening, pictureHome)));
     };
     // ── The one retry ───────────────────────────────────────────────────────
     //
@@ -2277,11 +2376,12 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold, claim: { relea
 
     // The CLI's argv is built here, beside its one use, rather than before the
     // dashboard is tried: only the fallback reads it.
-    const args = ["chat", "-q", note ? `${note}\n\n${promptWithImages}` : promptWithImages, "-Q"];
+    const cliPrompt = note ? `${note}\n\n${promptWithImages}` : promptWithImages;
+    const args = ["chat", "-q", person || staff ? asCliPrompt(cliPrompt) : cliPrompt, "-Q"];
     // A member of staff's turn runs on their own profile here too: the CLI's
     // global `--profile`, ahead of the subcommand, where Hermes reads it before
     // anything else (hermes_cli/main.py).
-    if (staff) args.unshift(`--profile=${staff.profile}`);
+    if (ownProfile) args.unshift(`--profile=${ownProfile.profile}`);
     else if (role) args.unshift(`--profile=${role.profile}`);
     if (firstImage) args.push("--image", firstImage);
     // The creation flags below go on a NEW conversation only. From Hermes v0.22.4
@@ -2347,7 +2447,7 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold, claim: { relea
       // config.yaml's pairing, which is the same read the validation above makes
       // when it has a reason to: recorded too, because a blank under a reply the
       // box knows the model of is a false unknown, not modesty.
-      const answered = await withHermesStateHome(staff?.home ?? role?.home, () => settleTurn(threaded, sessionKey, text, "", cliServed, live, role?.home));
+      const answered = await withHermesStateHome(profileHome, () => settleTurn(threaded, sessionKey, text, "", cliServed, live, pictureHome));
       live.emit("done", answered);
       // The one-shot answer is held to the same rule as the stream: a session
       // that ran out while the CLI was answering is signed out rather than

@@ -17,11 +17,11 @@ vi.mock("@/lib/harness/hermes-turn-record", () => ({
     return fn();
   },
 }));
-vi.mock("@/lib/org-mode-server", () => ({ orgMemberStrictOf: vi.fn(async () => null) }));
+vi.mock("@/lib/org-mode-server", () => ({ readOrgModeStrict: vi.fn(async () => false) }));
 vi.mock("@/lib/hermes-config-yaml", () => ({ readHermesConfigValue: vi.fn() }));
 // An agent role's chat (TASK-3711): who asks, and whether the role is installed on Hermes.
-const roleBox = vi.hoisted(() => ({ owner: true, installed: true }));
-vi.mock("@/lib/owner-session", () => ({ personSession: async () => ({ username: roleBox.owner ? "owner" : "maria", isOwner: roleBox.owner }) }));
+const roleBox = vi.hoisted(() => ({ owner: true, installed: true, known: true }));
+vi.mock("@/lib/owner-session", () => ({ personSession: async () => (roleBox.known ? { username: roleBox.owner ? "owner" : "maria", isOwner: roleBox.owner } : null) }));
 // The role's install is admitted and HELD as the real one is: the hold is the real one (agent-roles-server.ts).
 vi.mock("@/lib/agent-roles-hermes", async () => {
   const { holdRoleTurn } = await import("@/lib/agent-roles-server");
@@ -37,8 +37,8 @@ import { requireSession } from "@/lib/route-auth";
 import { getActiveHarness } from "@/lib/harness";
 import { readHermesSessionBytes } from "@/lib/harness/hermes-turn-record";
 import { readHermesConfigValue } from "@/lib/hermes-config-yaml";
-import { orgMemberStrictOf } from "@/lib/org-mode-server";
-import { staffHermesProfilePaths } from "@/lib/hermes-staff-profile";
+import { readOrgModeStrict } from "@/lib/org-mode-server";
+import { personHermesProfilePaths, staffHermesProfilePaths } from "@/lib/hermes-staff-profile";
 import { roleTurnRunning } from "@/lib/agent-roles-server";
 
 const SESSION = "20260810_221825_609d1e";
@@ -52,10 +52,11 @@ beforeEach(() => {
   vi.mocked(requireSession).mockResolvedValue(null);
   vi.mocked(getActiveHarness).mockResolvedValue("hermes");
   vi.mocked(readHermesSessionBytes).mockResolvedValue(401840);
-  vi.mocked(orgMemberStrictOf).mockResolvedValue(null);
+  vi.mocked(readOrgModeStrict).mockResolvedValue(false);
   scope.homes.length = 0;
   roleBox.owner = true;
   roleBox.installed = true;
+  roleBox.known = true;
   config({ "compression.enabled": "true", "compression.threshold": "0.5" });
 });
 
@@ -86,13 +87,25 @@ describe("GET /setup-api/hermes/session-size", () => {
   });
 
   it("measures a member of staff's conversation in their own profile's store, and nothing when the switch cannot be read", async () => {
-    vi.mocked(orgMemberStrictOf).mockResolvedValue({ username: "maria" });
+    roleBox.owner = false;
+    vi.mocked(readOrgModeStrict).mockResolvedValue(true);
     expect((await (await ask()).json()).tokens).toBe(100460);
     expect(scope.homes).toEqual([staffHermesProfilePaths("maria")!.home]);
-    vi.mocked(orgMemberStrictOf).mockResolvedValue("unknown");
+    vi.mocked(readOrgModeStrict).mockResolvedValue(null);
     scope.homes.length = 0;
     expect((await (await ask()).json()).tokens).toBeNull();
     expect(readHermesSessionBytes).toHaveBeenCalledTimes(1);
+    expect(scope.homes).toEqual([]);
+  });
+
+  it("measures another person's conversation of a home box in their own profile's store, and nothing for a session it cannot name (TASK-4301)", async () => {
+    roleBox.owner = false;
+    await ask();
+    expect(scope.homes).toEqual([personHermesProfilePaths("maria")!.home]);
+    roleBox.known = false;
+    scope.homes.length = 0;
+    const res = await GET(new Request(`http://localhost/setup-api/hermes/session-size?sessionId=${SESSION}`, { headers: { cookie: "clawbox_session=x" } }));
+    expect((await res.json()).tokens).toBeNull();
     expect(scope.homes).toEqual([]);
   });
 

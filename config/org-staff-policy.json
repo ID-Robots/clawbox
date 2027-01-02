@@ -8,8 +8,9 @@
     "  scripts/openclaw-plugins/clawbox-staff-guard    a before_tool_call hook (JavaScript, ESM)",
     "  scripts/hermes-plugins/clawbox_staff_guard      a pre_tool_call hook (Python)",
     "An ALLOW-list on both runtimes, like org-mode.ts: a tool the core or a plugin",
-    "adds later is the owner's until it is named here. The owner keeps everything;",
-    "a home box (org_mode off) never reads this file."
+    "adds later is the owner's until it is named here. The owner keeps everything.",
+    "`person` is the same for a home box (org_mode off) with more people than the",
+    "owner, on Hermes only (TASK-4301); a box with one person never reads it."
   ],
 
   "_agentPrefix": [
@@ -80,5 +81,87 @@
     "allowTools": ["read_file", "write_file", "patch", "search_files", "vision_analyze", "clarify", "todo_list", "memory", "session_search"],
     "writeTools": ["write_file", "patch"],
     "readTools": ["read_file", "search_files", "vision_analyze"]
+  },
+
+  "_person": [
+    "A person who is not the owner, on a home box that runs Hermes. Their chat has a",
+    "profile of its own (~/.hermes/profiles/<profilePrefix><name>,",
+    "src/lib/hermes-staff-profile.ts): their own sessions, memory and search. Every",
+    "program on the box runs on one account, so no rule about a command line could",
+    "keep a shell out of the files that hold another person's chats: what can run a",
+    "program, drive the shared browser or start a helper is the owner's. So is the",
+    "Vault, as its page is (src/lib/non-owner-scope.ts).",
+    "toolsets: platform_toolsets.cli, without what the owner switched off;",
+    "optionalToolsets join only when the owner's own list names them.",
+    "allowTools: Hermes' own tools. mcpTools: ClawBox's (mcp__clawbox__<name>).",
+    "writeFiles / readFiles: the arguments that name a file. A file tool reaches the",
+    "box's shared files and the person's own chat files, never a hidden folder nor",
+    "where ClawBox keeps its data. searchTools walk a whole folder, so they never",
+    "start above such a place. urlTools may also be handed a web address.",
+    "slashCommands: a command that lists or opens sessions, runs a program or changes",
+    "the box is the owner's."
+  ],
+  "person": {
+    "profilePrefix": "clawbox-person-",
+    "toolsets": ["web", "file", "vision", "image_gen", "tts", "skills", "todo", "memory", "session_search", "clarify"],
+    "optionalToolsets": ["x_search"],
+    "disabledToolsets": [
+      "terminal", "code_execution", "browser", "computer_use", "delegation", "cronjob", "kanban", "connections",
+      "video", "video_gen", "discord", "discord_admin", "project", "desktop_ui", "catalog", "onboarding"
+    ],
+    "allowTools": [
+      "web_search", "web_extract", "x_search", "read_file", "write_file", "patch", "search_files", "vision_analyze",
+      "image_generate", "text_to_speech", "clarify", "todo_list", "memory", "session_search", "skills_list", "skill_view"
+    ],
+    "mcpTools": [
+      "device_status", "clawbox_health", "clawbox_context", "docs_search", "docs_read",
+      "skill_search", "skill_list", "skill_info", "skill_install", "skill_uninstall",
+      "memory_shard_status", "memory_shard_reindex", "memory_shard_reindex_stop", "memory_shard_sources_list",
+      "memory_shard_sources_add", "memory_shard_sources_remove", "memory_shard_schedule_get", "memory_shard_schedule_set",
+      "memory_shard_provider_get", "memory_shard_provider_set", "memory_shard_enable", "memory_shard_reset",
+      "memory_shard_ram_get", "memory_shard_ram_set", "memory_shard_search",
+      "prime_radiant_status", "prime_radiant_pages", "prime_radiant_page", "prime_radiant_search", "prime_radiant_map",
+      "prime_radiant_lint", "prime_radiant_costs", "prime_radiant_settings", "prime_radiant_review_list",
+      "prime_radiant_history", "prime_radiant_diff", "prime_radiant_ingest_status", "prime_radiant_page_create",
+      "prime_radiant_page_edit", "prime_radiant_page_delete", "prime_radiant_page_merge", "prime_radiant_pages_bulk_edit",
+      "prime_radiant_claim_add", "prime_radiant_claim_edit", "prime_radiant_claim_delete", "prime_radiant_claim_verify",
+      "prime_radiant_review_resolve", "prime_radiant_review_answer", "prime_radiant_review_raise", "prime_radiant_undo",
+      "prime_radiant_ingest_preview", "prime_radiant_ingest_start", "prime_radiant_ingest_stop", "prime_radiant_ingest_retry",
+      "prime_radiant_nightly_run", "prime_radiant_nightly_merge", "prime_radiant_connect_run", "prime_radiant_settings_update",
+      "prime_radiant_golden_list", "prime_radiant_golden_add", "prime_radiant_golden_edit", "prime_radiant_golden_delete",
+      "prime_radiant_daily_questions", "prime_radiant_window", "prime_radiant_window_look",
+      "ai_list_models", "ai_set_provider", "ai_set_model", "anthropic_accounts", "clawbox_ai_usage", "image_generate",
+      "local_ai_status", "system_stats", "system_info", "system_power", "disk_usage", "disk_cleanup", "update_check",
+      "wifi_scan", "wifi_status", "vnc_status", "preferences_get", "preferences_set", "backup_status", "backup_list",
+      "backup_now", "telegram_status",
+      "ui_open_app", "ui_desktop_state", "ui_desktop_arrange", "ui_open_card", "ui_list_apps", "ui_notify", "ui_mascot_move",
+      "call_end", "call_pause", "call_screen", "call_ring", "call_state",
+      "app_search", "app_install", "app_uninstall", "webapp_create", "webapp_update",
+      "code_project_init", "code_project_list", "code_project_build", "code_project_delete",
+      "clawdle_list", "clawdle_open", "clawdle_view", "clawdle_draw", "clawdle_update", "clawdle_erase", "clawdle_undo",
+      "clawdle_page", "clawdle_image", "clawdle_export", "describe_image",
+      "email_connect", "email_draft_card", "email_send", "email_list", "email_read",
+      "microsoft_mail_search", "microsoft_mail_read", "microsoft_events_list", "microsoft_event_add",
+      "microsoft_file_find", "microsoft_file_read", "slack_search", "slack_channels", "slack_read", "slack_post",
+      "coding_agent_status", "coding_agent_stop", "coding_run_list", "coding_secret_list", "coding_project_status",
+      "coding_team_status", "coding_team_stop"
+    ],
+    "writeFiles": { "write_file": ["path"], "patch": ["path"], "text_to_speech": ["output_path"] },
+    "readFiles": {
+      "read_file": ["path"], "search_files": ["path"], "vision_analyze": ["image_url"],
+      "image_generate": ["image_url", "reference_image_urls"],
+      "describe_image": ["path"], "clawdle_image": ["path"], "memory_shard_sources_add": ["path"],
+      "prime_radiant_ingest_preview": ["folders", "files"], "prime_radiant_ingest_start": ["folders", "files"],
+      "prime_radiant_settings_update": ["nightly_folders"]
+    },
+    "searchTools": [
+      "search_files", "memory_shard_sources_add", "prime_radiant_ingest_preview", "prime_radiant_ingest_start",
+      "prime_radiant_settings_update"
+    ],
+    "urlTools": ["vision_analyze", "image_generate"],
+    "slashCommands": [
+      "new", "reset", "help", "status", "context", "usage", "model", "reasoning", "fast", "compress", "title",
+      "undo", "retry", "history", "version", "whoami"
+    ]
   }
 }

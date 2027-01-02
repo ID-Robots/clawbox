@@ -85,6 +85,7 @@ vi.mock("@/lib/chat-reply-media", async (importOriginal) => ({
 const guardLoadedMock = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/hermes-staff-profile", () => ({
   ensureStaffHermesProfile: profileMock,
+  ensurePersonHermesProfile: async (username: string) => ({ profile: `clawbox-person-${username}`, home: "/h/person", folder: "/h/person/workspace" }),
   staffGuardLoaded: guardLoadedMock,
   staffHermesProfilePaths: vi.fn(() => ({ folder: org.folder })),
 }));

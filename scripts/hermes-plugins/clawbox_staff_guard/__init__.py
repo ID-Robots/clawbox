@@ -24,24 +24,43 @@ when that cannot be told; the desktop chat and the CLI are not. A scheduled job
 counts as a chat app when it was made in one or reports to one: a contact can
 approve a job of their own, and change one made elsewhere.
 
+A PERSON WHO IS NOT THE OWNER (TASK-4301). On a home box with more people each
+has a profile of their own, and the same hook holds its tools to the table's
+``person`` section. Sessions from before that lie in the owner's store: the
+``transform_tool_result`` hook takes them out of what the owner's search finds,
+and other people's chats out of a file search that starts above their stores.
+A scheduled job from before does not say who made it, so on such a box it does
+not search past chats; neither does a turn whose profile cannot be told.
+
 Hook failures never block in Hermes, so this one judges defensively: a call it
-cannot judge on a staff profile is refused.
+cannot judge on a staff or a person's profile is refused.
 """
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
 
 from .staff_guard import (
+    OLD_JOB_REFUSAL,
+    OTHERS_CHATS_REFUSAL,
     PAST_CHATS_REFUSAL,
+    UNKNOWN_PERSON_REFUSAL,
     block,
+    block_person,
+    job_is_the_owners,
     job_places,
     judge,
     only_one_contact,
+    person_of,
+    searches_files,
     searches_past_chats,
+    several_people,
     staff_member_of,
+    without_others_files,
+    without_others_sessions,
 )
 
 logger = logging.getLogger(__name__)
@@ -102,38 +121,64 @@ def _from_chat_app(home, session_id, task_id):
     return any(str(surface or "").strip().lower() not in others for surface in surfaces)
 
 
-def _refuses_past_chats(tool_name, args, home, session_id, task_id):
+def _past_chats_refusal(tool_name, args, home, session_id, task_id):
+    """Why this turn may not search past chats, or None. What a staff or a person's profile may search is judge()'s."""
     try:
-        if not searches_past_chats(tool_name, args) or staff_member_of(home) is not None:
-            return False
+        if not searches_past_chats(tool_name, args):
+            return None
+        if home is None:
+            return UNKNOWN_PERSON_REFUSAL
+        if staff_member_of(home) is not None or person_of(home) is not None:
+            return None
+        job = _scheduled_job(session_id, task_id)
+        if job is not None and several_people() and not job_is_the_owners(home, job):
+            return OLD_JOB_REFUSAL
         try:
             asked_in_chat_app = _from_chat_app(home, session_id, task_id)
         except Exception:
             asked_in_chat_app = True
-        return asked_in_chat_app and not only_one_contact(home, os.environ)
+        return PAST_CHATS_REFUSAL if asked_in_chat_app and not only_one_contact(home, os.environ) else None
     except Exception as err:
         # The kind only: these files name the people who may write.
         logger.warning("clawbox_staff_guard: could not count the contacts (%s)", type(err).__name__)
-        return True
+        return PAST_CHATS_REFUSAL
 
 
 def pre_tool_call(tool_name=None, args=None, session_id=None, task_id=None, **kwargs):
     home = _current_home()
-    if _refuses_past_chats(str(tool_name or ""), args, home, session_id, task_id):
-        return PAST_CHATS_REFUSAL
+    refusal = _past_chats_refusal(str(tool_name or ""), args, home, session_id, task_id)
+    if refusal is not None:
+        return refusal
     try:
         return judge(str(tool_name or ""), args, home)
     except Exception:
         logger.warning("clawbox_staff_guard: could not judge a tool call", exc_info=True)
-        try:
-            if staff_member_of(home) is not None:
-                return block("the staff policy could not be applied to this call")
-        except Exception:
-            # The table itself would not load; a staff profile still looks like one.
-            if home is not None and "clawbox-staff-" in str(home):
-                return block("the staff policy could not be read")
+        # The table itself may not load; such a profile still looks like one.
+        if "clawbox-staff-" in str(home):
+            return block("the staff policy could not be applied to this call")
+        if "clawbox-person-" in str(home):
+            return block_person("the rules for this person's assistant could not be applied to this call")
         return None
+
+
+def transform_tool_result(tool_name=None, args=None, result=None, **kwargs):
+    """The owner's searches without other people's chats: of past chats, what others wrote before each had a
+    store of their own; of files, what lies in the stores they have now."""
+    past_chats, files = (searches(str(tool_name or ""), args) for searches in (searches_past_chats, searches_files))
+    if not past_chats and not files:
+        return None
+    home = _current_home()
+    try:
+        if staff_member_of(home) is not None or person_of(home) is not None:
+            return None
+        kept = without_others_sessions(result, home) if past_chats else None
+        found = without_others_files(result if kept is None else kept, home) if files else None
+        return kept if found is None else found
+    except Exception as err:
+        logger.warning("clawbox_staff_guard: could not tell whose the found chats are (%s)", type(err).__name__)
+        return json.dumps({"error": OTHERS_CHATS_REFUSAL["message"]})
 
 
 def register(ctx) -> None:
     ctx.register_hook("pre_tool_call", pre_tool_call)
+    ctx.register_hook("transform_tool_result", transform_tool_result)

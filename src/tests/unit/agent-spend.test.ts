@@ -200,6 +200,11 @@ describe("the scan: the runtimes' own records, read-only", () => {
       ["c", "deepseek-v4-flash", "clawai", 1, 100, s(MONTH + 86_400_000), s(MONTH + 90_000_000)],
     ]);
     make(path.join(home, "profiles", "clawbox-staff-ivan", "state.db"), [["d", "gemma", "clawlocal", 4, 40, s(DAY + 60_000), s(DAY + 120_000)]]);
+    // A person who is not the owner talks to the box's own assistant, from a store of their own (TASK-4301).
+    fs.mkdirSync(path.join(home, "profiles", "clawbox-person-maria"), { recursive: true });
+    fs.writeFileSync(path.join(home, "profiles", "clawbox-person-maria", "state.db"), "");
+    expect(hermesAgents(home).map((a) => a.agentId).sort()).toEqual(["clawbox-staff-ivan", "default", "default"]);
+    fs.rmSync(path.join(home, "profiles", "clawbox-person-maria"), { recursive: true });
     const agents = hermesAgents(home);
     expect(agents.map((a) => a.agentId)).toEqual(["default", "clawbox-staff-ivan"]);
     const out = scan({ runtime: "hermes", agents, windows: [

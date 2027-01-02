@@ -43,6 +43,7 @@ import { CONFIG_ROOT } from "@/lib/config-store";
 import { getActiveHarness } from "@/lib/harness";
 import { hermesHome } from "@/lib/hermes-env";
 import { configuredAgentIds } from "@/lib/openclaw-default-agent";
+import { isPersonProfile } from "@/lib/org-staff-policy";
 
 /** What one scan window answered. */
 export interface ScanWindow {
@@ -155,7 +156,11 @@ export function openclawClassifier(config: unknown, urls: readonly string[] = cl
   return { clawaiProviders: clawai, clawaiUrls: urls };
 }
 
-/** Hermes' agents: `default` (the root home) and every profile, each with its state.db. */
+/**
+ * Hermes' agents: `default` (the root home) and every profile, each with its
+ * state.db. A person who is not the owner talks to the box's own assistant,
+ * only with a store of their own: their database is `default`'s too.
+ */
 export function hermesAgents(home: string): Array<{ agentId: string; dbPath: string }> {
   const agents = [{ agentId: "default", dbPath: path.join(home, "state.db") }];
   let names: string[] = [];
@@ -167,7 +172,7 @@ export function hermesAgents(home: string): Array<{ agentId: string; dbPath: str
   } catch {
     // No profiles: the root home alone.
   }
-  for (const name of names) agents.push({ agentId: name, dbPath: path.join(home, "profiles", name, "state.db") });
+  for (const name of names) agents.push({ agentId: isPersonProfile(name) ? "default" : name, dbPath: path.join(home, "profiles", name, "state.db") });
   return agents;
 }
 
@@ -250,8 +255,10 @@ export function createAgentSpendReader(deps: AgentSpendDeps = DEFAULT_DEPS) {
       const windows = agents.length
         ? await deps.runScan({ runtime, agents, windows: [{ ...today, endMs: dayEnd }, { key: "month", startMs: periods.monthStartMs, endMs: monthEnd }] })
         : {};
-      todayWin = windows.today ?? { rows: [], notes: [], complete: true };
-      monthWin = windows.month ?? { rows: [], notes: [], complete: true };
+      // `default` may have several stores (hermesAgents): one row per model again.
+      const merged = (window: ScanWindow | undefined): ScanWindow => (window ? { ...window, rows: addRawRows(window.rows, []) } : { rows: [], notes: [], complete: true });
+      todayWin = merged(windows.today);
+      monthWin = merged(windows.month);
     } else {
       const config = await deps.readOpenclawConfig();
       agentIds = configuredAgentIds(config);

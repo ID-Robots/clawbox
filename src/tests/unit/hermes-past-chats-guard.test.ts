@@ -11,7 +11,7 @@ import path from "node:path";
 
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 
-const PLUGINS_ROOT = path.resolve(__dirname, "../../../scripts/hermes-plugins");
+const REPO = path.resolve(__dirname, "../../..");
 const hasPython3 = spawnSync("python3", ["--version"], { stdio: "ignore" }).status === 0;
 
 const SESSION_CONTEXT = `
@@ -77,7 +77,7 @@ interface Turn {
 }
 
 function call({ tool = "session_search", args = { query: "x" }, session = TELEGRAM, sessionId = "20261231_100000_abcdef", taskId = "t", job = null, helper = false, home: at = home, env = {} }: Turn = {}) {
-  return JSON.parse(execFileSync("python3", ["-I", "-c", PROGRAM, PLUGINS_ROOT, stubs], {
+  return JSON.parse(execFileSync("python3", ["-I", "-c", PROGRAM, path.join(root, "plugins"), stubs], {
     input: JSON.stringify({ tool, args, session, sessionId, taskId, job, helper }),
     encoding: "utf-8",
     stdio: ["pipe", "pipe", "ignore"],
@@ -97,6 +97,13 @@ beforeEach(() => {
   home = path.join(root, ".hermes");
   stubs = path.join(root, "stubs");
   fs.mkdirSync(home);
+  // The plugin as register-mcp.sh installs it, on a box with one person.
+  const installed = path.join(root, "plugins", "clawbox_staff_guard");
+  fs.cpSync(path.join(REPO, "scripts/hermes-plugins/clawbox_staff_guard"), installed, { recursive: true });
+  fs.copyFileSync(path.join(REPO, "config/org-staff-policy.json"), path.join(installed, "org-staff-policy.json"));
+  fs.mkdirSync(path.join(root, "clawbox", "data"), { recursive: true });
+  fs.writeFileSync(path.join(root, "clawbox", "data", "config.json"), "{}");
+  fs.writeFileSync(path.join(installed, "clawbox-paths.json"), JSON.stringify({ checkout: path.join(root, "clawbox"), apartSince: 1_790_000_000 }));
   fs.mkdirSync(path.join(stubs, "gateway"), { recursive: true });
   fs.writeFileSync(path.join(stubs, "gateway", "__init__.py"), "");
   fs.writeFileSync(path.join(stubs, "gateway", "session_context.py"), SESSION_CONTEXT);

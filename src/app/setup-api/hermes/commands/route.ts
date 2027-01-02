@@ -5,8 +5,9 @@ import { commandsFromHermesCatalog } from "@/lib/chat-slash-commands";
 import { getActiveHarness } from "@/lib/harness";
 import { dashboardRpc } from "@/lib/hermes-dashboard-rpc";
 import { requireSession } from "@/lib/route-auth";
+import { chatPrincipalOf } from "@/lib/chat-scope-server";
 import { orgMemberStrictOf } from "@/lib/org-mode-server";
-import { isStaffCatalogueCommand } from "@/lib/org-staff-policy";
+import { isPersonCatalogueCommand, isStaffCatalogueCommand } from "@/lib/org-staff-policy";
 
 /**
  * Hermes' own slash-command catalogue, for the chat composer's popover.
@@ -48,12 +49,15 @@ export async function GET(request: Request) {
   }
   // A member of staff on an organisation box is offered what they may send:
   // /new and /reasoning (config/org-staff-policy.json; the chat route refuses
-  // the rest).
+  // the rest), and a person who is not the owner of a home box their own list.
   const commands = commandsFromHermesCatalog(catalog);
   // An unreadable switch is read as an organisation box here: fail closed.
   const member = await orgMemberStrictOf(request);
+  const owner = member ? false : (await chatPrincipalOf(request))?.isOwner === true;
   return NextResponse.json({
-    commands: member ? commands.filter((command) => isStaffCatalogueCommand(command.id)) : commands,
+    commands: member
+      ? commands.filter((command) => isStaffCatalogueCommand(command.id))
+      : owner ? commands : commands.filter((command) => isPersonCatalogueCommand(command.id)),
     available: true,
   });
 }

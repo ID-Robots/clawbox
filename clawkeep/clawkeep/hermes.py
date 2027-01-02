@@ -45,6 +45,10 @@ Included, and why each is worth the bytes:
                                  is a SYMLINK into it, so backing up the link
                                  target is the only way the restored box is the
                                  same agent rather than a factory one.
+  sessions, memories, session-log of each person who is not the owner, from
+                                 their own profile, `profiles/clawbox-person-*`
+                                 (:data:`PERSON_ASSETS`). The rest of such a
+                                 profile ClawBox writes anew from the owner's.
 
 Deliberately EXCLUDED, and why — every one of these is regenerable, and
 together they are ~99% of the bytes under `~/.hermes`:
@@ -88,12 +92,13 @@ import io
 import json
 import logging
 import os
+import re
 import shutil
 import sqlite3
 import stat
 import tarfile
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -151,7 +156,8 @@ class HermesAsset:
     #: in the manifest so restore and the UI can say so rather than guess.
     credential_bearing: bool = False
     #: `"hermes"` (default) resolves under `~/.hermes`; `"clawbox"` resolves
-    #: under `~/.clawbox`, which is where the shared identity bridge lives.
+    #: under `~/.clawbox`, which is where the shared identity bridge lives;
+    #: `"data"` under ClawBox's own data folder.
     root: str = "hermes"
     #: Copy through sqlite's online-backup API instead of reading the bytes.
     #: A live agent holds `state.db` open in WAL mode, and a plain file copy of
@@ -159,6 +165,9 @@ class HermesAsset:
     #: history, which the customer only discovers when they need it.
     sqlite: bool = False
 
+
+#: The record of whose each Hermes session is.
+SESSION_OWNERS_KIND = "session-owners"
 
 ASSETS: tuple[HermesAsset, ...] = (
     HermesAsset("config", "config.yaml", entry="file"),
@@ -173,6 +182,9 @@ ASSETS: tuple[HermesAsset, ...] = (
     HermesAsset("pets", "pets"),
     HermesAsset("pairing", "pairing", credential_bearing=True),
     HermesAsset("identity", "agent-identity", root="clawbox"),
+    # Whose each Hermes session is, on a box with more people (src/lib/chat-scope-server.ts). Without it the
+    # owner's restored store would hold other people's old chats as the owner's, and nobody could go on with theirs.
+    HermesAsset(SESSION_OWNERS_KIND, "hermes-chat-sessions.json", entry="file", root="data"),
 )
 
 #: The same allowlist keyed by kind — a TEST-ONLY mirror of :data:`ASSETS`,
@@ -185,6 +197,41 @@ ASSETS: tuple[HermesAsset, ...] = (
 #: with `ASSETS`, because a duplicated kind would make the by-kind match
 #: ambiguous and hand the choice back to the manifest.
 ASSETS_BY_KIND: dict[str, HermesAsset] = {a.kind: a for a in ASSETS}
+
+#: What of a person's own profile travels: the same stores, each as the owner's.
+PERSON_ASSETS: tuple[HermesAsset, ...] = tuple(
+    a for a in ASSETS if a.kind in ("sessions", "memories", "session-log")
+)
+#: Such a profile's folder: `person.profilePrefix` of config/org-staff-policy.json
+#: and a name ClawBox gives (`personProfileId`, src/lib/org-staff-policy.ts).
+_PERSON_PROFILE_RE = re.compile(r"clawbox-person-[a-z_][a-z0-9_-]{0,31}")
+
+
+def person_asset(kind: str) -> HermesAsset | None:
+    """The asset a kind such as `sessions-clawbox-person-maria` names, or None.
+
+    Every profile's stores have kinds of their own, so one kind is still one
+    place. Restore asks here as well, because the box it runs on may not have
+    that person's profile yet: the kind names the person, never the place."""
+    for asset in PERSON_ASSETS:
+        profile = kind.removeprefix(f"{asset.kind}-")
+        if profile != kind and _PERSON_PROFILE_RE.fullmatch(profile):
+            return replace(asset, kind=kind, relative=f"profiles/{profile}/{asset.relative}")
+    return None
+
+
+def person_assets() -> list[HermesAsset]:
+    """The assets of every person's profile on this box; none where there is none."""
+    try:
+        with os.scandir(hermes_home() / "profiles") as entries:
+            profiles = sorted(e.name for e in entries if e.is_dir(follow_symlinks=False))
+    except (FileNotFoundError, NotADirectoryError):
+        return []
+    except OSError as e:
+        raise HermesError(f"could not list the people's profiles: {e}") from e
+    found = (person_asset(f"{asset.kind}-{name}") for name in profiles for asset in PERSON_ASSETS)
+    return [asset for asset in found if asset is not None]
+
 
 #: Only these assets survive `only_config=True` — the "just the settings"
 #: backup the config flag promises. Credentials are NOT among them: a
@@ -211,12 +258,37 @@ def clawbox_home() -> Path:
     return Path(os.environ.get("HOME", "/home/clawbox")) / ".clawbox"
 
 
+def clawbox_data() -> Path:
+    """ClawBox's own data folder, which the web server names (`buildSpawnEnv`, src/lib/clawkeep.ts)."""
+    override = os.environ.get("CLAWBOX_DATA_DIR", "").strip()
+    if override:
+        return Path(override)
+    return Path(os.environ.get("HOME", "/home/clawbox")) / "clawbox" / "data"
+
+
 def _root_for(asset: HermesAsset) -> Path:
+    if asset.root == "data":
+        return clawbox_data()
     return clawbox_home() if asset.root == "clawbox" else hermes_home()
 
 
 def source_path(asset: HermesAsset) -> Path:
     return _root_for(asset) / asset.relative
+
+
+def keep_session_owners(restored: Path, current: Path) -> None:
+    """Add what this box's record says to the restored one, before it takes its place.
+
+    A person the snapshot does not have keeps their profile, so their sessions
+    must stay theirs; and one who was removed since stays removed. A record
+    that cannot be read adds nothing."""
+    try:
+        now = json.loads(current.read_text(encoding="utf-8"))
+        then = json.loads(restored.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    if isinstance(now, dict) and isinstance(then, dict):
+        restored.write_text(json.dumps({**then, **now}), encoding="utf-8")
 
 
 def _tar_name(target: Path) -> str:
@@ -508,7 +580,7 @@ def create_archive(
     # derives the manifest's location from the snapshot name.
     archive_root = archive_path.name[: -len(".tar.gz")]
 
-    wanted = [a for a in ASSETS if not only_config or a.kind in ONLY_CONFIG_KINDS]
+    wanted = [a for a in ASSETS if a.kind in ONLY_CONFIG_KINDS] if only_config else [*ASSETS, *person_assets()]
 
     manifest_assets: list[dict[str, object]] = []
     skipped: list[dict[str, str]] = []

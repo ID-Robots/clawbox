@@ -42,13 +42,21 @@ def _paths() -> dict:
     return found
 
 
+# config/org-staff-policy.json `person.profilePrefix`.
+PERSON_PREFIX = "clawbox-person-"
+
+
 def agent_id_of(home: Any) -> str:
     """The agent a Hermes home is: ``default`` for the root HERMES_HOME, else
-    the profile's directory name under ``<HERMES_HOME>/profiles``."""
+    the profile's directory name under ``<HERMES_HOME>/profiles``. A person who
+    is not the owner talks to the box's own assistant, only with a store of their
+    own (src/lib/hermes-staff-profile.ts): their turns count as ``default``."""
     if not home:
         return "default"
     path = Path(str(home))
-    return path.name if path.parent.name == "profiles" and path.name else "default"
+    if path.parent.name != "profiles" or not path.name or path.name.startswith(PERSON_PREFIX):
+        return "default"
+    return path.name
 
 
 def agent_has_cap(caps_file: Any, agent_id: str) -> bool:

@@ -5,9 +5,8 @@ import { roleIdFromAgentId } from "@/lib/agent-roles";
 import { getActiveHarness } from "@/lib/harness";
 import { runHermesSlashCommand } from "@/lib/hermes-slash-exec";
 import { requireSession } from "@/lib/route-auth";
-import { chatPrincipalOf, hermesSessionFor } from "@/lib/chat-scope-server";
-import { orgMemberStrictOf } from "@/lib/org-mode-server";
-import { staffHermesProfilePaths } from "@/lib/hermes-staff-profile";
+import { chatPrincipalOf, hermesSessionFor, SESSION_UNKNOWN } from "@/lib/chat-scope-server";
+import { ownHermesProfileOf } from "@/lib/hermes-staff-profile";
 import { isSameOriginRequest } from "@/lib/same-origin";
 
 /**
@@ -53,7 +52,9 @@ export async function POST(request: Request) {
   }
   // Only the caller's own conversation (src/lib/chat-scope-server.ts): a
   // ClawBox user may not compress the owner's, nor another user's.
-  if (hermesSessionFor(await chatPrincipalOf(request), sessionId) !== sessionId) {
+  const who = await chatPrincipalOf(request);
+  if (!who) return NextResponse.json(SESSION_UNKNOWN, { status: 503 });
+  if (hermesSessionFor(who, sessionId) !== sessionId) {
     return NextResponse.json({ error: "That conversation belongs to someone else on this ClawBox.", code: "not_your_chat" }, { status: 403 });
   }
   // An agent role's conversation (TASK-3711) lives in the role's own profile:
@@ -75,11 +76,11 @@ export async function POST(request: Request) {
   }
   let ran: Awaited<ReturnType<typeof runHermesSlashCommand>>;
   try {
-    // A member of staff's conversation lives in their own Hermes profile on an
-    // organisation box (src/lib/hermes-staff-profile.ts).
-    const member = await orgMemberStrictOf(request);
-    const profile = roleProfile ?? (member && member !== "unknown" ? staffHermesProfilePaths(member.username)?.profile : undefined);
-    if (member && !profile) return NextResponse.json({ error: "Hermes could not be reached." }, { status: 503 });
+    // The conversation of anyone who is not the owner lives in their own Hermes
+    // profile (src/lib/hermes-staff-profile.ts).
+    const own = roleProfile ? null : await ownHermesProfileOf(request);
+    const profile = roleProfile ?? (own && own !== "unknown" ? own.profile : undefined);
+    if (own === "unknown") return NextResponse.json({ error: "Hermes could not be reached." }, { status: 503 });
     ran = await runHermesSlashCommand({ command: "/compress", sessionId, rpc: "session.compress", signal: request.signal, ...(profile ? { profile } : {}) });
     // A compression ClawBox stopped waiting for may still be running in the role's profile.
     if (ran?.stillRunning) release = (await import("@/lib/agent-roles-server")).releaseAfterTimedOutCommand(release);

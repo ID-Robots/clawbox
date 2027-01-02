@@ -227,18 +227,13 @@ describe("a Hermes answer streaming past the session that asked for it", () => {
     turn.release();
   });
 
-  it("refuses a stream to a cookie already refused when it asks — a paired phone whose device is gone (TASK-3791)", async () => {
-    const turn = gatedTurn();
-    // No paired device is listed, so the device this cookie names was revoked.
+  it("runs no turn for a cookie already refused when it asks — a paired phone whose device is gone (TASK-3791, TASK-4301)", async () => {
+    // No paired device is listed, so the device this cookie names was revoked:
+    // whose turn it is cannot be told, and it is not run as the owner's.
     const res = await POST(post(mint(nowS() + 600, 0, "ab".repeat(16))));
-    const reader = res.body!.getReader();
-    const first = await Promise.race([reader.read(), new Promise<"open">((r) => setTimeout(() => r("open"), 200))]);
-    expect(first).toEqual({ done: true, value: undefined });
-    // Its listener is not left on the turn, which runs on and writes its answer down.
-    expect(attachedListeners.size).toBe(0);
-    expect(hasLiveTurn("desktop")).toBe(true);
-    turn.release();
-    await vi.waitFor(() => expect(records().some((r) => r.role === "assistant" && r.text === "The first half, and the rest.")).toBe(true));
+    expect(res.status).toBe(401);
+    expect(hasLiveTurn("desktop")).toBe(false);
+    expect(records()).toEqual([]);
   });
 
   it("leaves a stream with no session behind it — the assistant's bearer — to run to its end", async () => {
@@ -322,11 +317,9 @@ describe("the JSON answer of a turn the dashboard carried (TASK-2152)", () => {
   });
 
   it("is the marked 401 for a cookie already refused when it asked (TASK-3791)", async () => {
-    const turn = gatedTurn();
-    const pending = POST(postJson(mint(nowS() + 600, 0, "ab".repeat(16))));
-    await vi.waitFor(() => expect(openTurnMock).toHaveBeenCalled());
-    turn.release();
-    const res = await pending;
+    const res = await POST(postJson(mint(nowS() + 600, 0, "ab".repeat(16))));
+    // Nor is the turn run, as the owner's or as anybody's (TASK-4301).
+    expect(openTurnMock).not.toHaveBeenCalled();
     expect(res.status).toBe(401);
     expect(res.headers.get("x-clawbox-session")).toBe("expired");
   });

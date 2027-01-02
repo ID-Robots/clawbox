@@ -345,25 +345,93 @@ fi
 # scripts/hermes-plugins/clawbox_staff_guard: a `pre_tool_call` hook that, on a
 # member of staff's own profile (~/.hermes/profiles/clawbox-staff-<name>,
 # src/lib/hermes-staff-profile.ts), refuses every tool config/org-staff-policy.json
-# does not allow and holds the file tools to that member's folder. On every other
-# profile — the owner's — it only keeps one chat-app contact from searching
-# another's chats (TASK-4152). Installed on every box, so turning
+# does not allow and holds the file tools to that member's folder. On a home box
+# with more people it does the same for each person's own profile
+# (~/.hermes/profiles/clawbox-person-<name>, TASK-4301). On every other
+# profile — the owner's — it keeps one chat-app contact from searching
+# another's chats (TASK-4152) and other people's chats out of the owner's
+# assistant; `apartSince` is the first time that guard was put here, kept from
+# then on: an automation older than it does not say who made it. Installed on every box, so turning
 # the organisation switch on needs no restart; the policy table is copied in
 # beside it, and the chat's staging directory and attachment owner record
 # (src/lib/chat-media-owners.ts) are recorded for it, because the dashboard
 # process does not know where ClawBox keeps its data. The same rules as
 # the plugins above: sources read first, half-written copies removed, never fatal.
+# The record comes last: `checkout` in it says this whole guard is in place, and
+# a person's turn waits for that (src/lib/hermes-staff-profile.ts).
 STAFF_GUARD_PLUGIN="clawbox_staff_guard"
 STAFF_GUARD_SRC="$PROJECT_DIR/scripts/hermes-plugins/$STAFF_GUARD_PLUGIN"
 STAFF_GUARD_DST="$HERMES_PLUGINS_DIR/$STAFF_GUARD_PLUGIN"
 STAFF_GUARD_SOURCES=("$STAFF_GUARD_SRC/__init__.py" "$STAFF_GUARD_SRC/plugin.yaml" "$STAFF_GUARD_SRC/staff_guard.py" "$PROJECT_DIR/config/org-staff-policy.json")
 STAFF_GUARD_INSTALLED=0
+# A file that is already the same is left alone. Once every different one is replaced,
+# the record beside them says when the last one was: this boot's id, milliseconds on the
+# clock systemd uses, and the content's hash. A dashboard started before that is
+# restarted to load the new guard (src/lib/hermes-plugin-set.ts). The clock is read right
+# after the file is in place; file times are not used: an earlier ClawBox copied the same
+# files anew at every boot, and a box without a clock battery steps its wall clock. The
+# record is empty until then; one that a cut-off copy left so gets the time of this run.
+# A dashboard started between the replacement and that reading is restarted once although
+# it has the new guard, on purpose: read before, the clock could keep an old guard running.
+install_staff_guard() {
+  python3 -c '
+import hashlib, os, sys, time
+folder, sources = sys.argv[1], sys.argv[2:]
+record = os.path.join(folder, "clawbox-changed-at")
+def read(file):
+    try:
+        with open(file, "rb") as data:
+            return data.read()
+    except OSError:
+        return None
+def put(file, content):
+    with open(file + ".new", "wb") as out:
+        out.write(content)
+    os.replace(file + ".new", file)
+guard = [read(source) for source in sources]
+changed = None
+for source, content in zip(sources, guard):
+    file = os.path.join(folder, os.path.basename(source))
+    if read(file) != content:
+        open(record, "w").close()
+        put(file, content)
+        changed = time.monotonic_ns()
+if read(record) == b"":
+    boot = read("/proc/sys/kernel/random/boot_id").decode().strip()
+    at = (changed or time.monotonic_ns()) / 1e6
+    digest = hashlib.sha256(b"".join(guard)).hexdigest()
+    put(record, f"{boot} {at} {digest}\n".encode())
+' "$STAFF_GUARD_DST" "${STAFF_GUARD_SOURCES[@]}"
+}
 
 if [ "${1:-}" = "--config-only" ]; then :
 elif ! cat "${STAFF_GUARD_SOURCES[@]}" >/dev/null 2>&1; then
   log "WARNING: $STAFF_GUARD_SRC is not a complete, readable plugin — leaving whatever is already installed in place; a member of staff's file tools are held only by their profile's toolsets"
-elif mkdir -p "$STAFF_GUARD_DST" 2>/dev/null && cp -f "${STAFF_GUARD_SOURCES[@]}" "$STAFF_GUARD_DST/" 2>/dev/null \
-  && python3 -c 'import json,sys; print(json.dumps({"attachments": sys.argv[1], "mediaOwners": sys.argv[2]}))' "$PROJECT_DIR/data/chat-media/chat-attachments" "$PROJECT_DIR/data/chat-media-owners.json" > "$STAFF_GUARD_DST/clawbox-paths.json" 2>/dev/null; then
+elif mkdir -p "$STAFF_GUARD_DST" 2>/dev/null && install_staff_guard 2>/dev/null \
+  && python3 -c '
+import json, os, sys, time
+from datetime import datetime
+file, attachments, owners, checkout = sys.argv[1:]
+try:
+    since = json.load(open(file, encoding="utf-8")).get("apartSince")
+except (OSError, ValueError, AttributeError):
+    since = None
+if isinstance(since, bool) or not isinstance(since, (int, float)):
+    since = int(time.time())
+    # A box with no clock battery may be behind here: no automation there already is newer than this.
+    try:
+        jobs = json.load(open(os.path.join(os.path.dirname(file), "../../cron/jobs.json"), encoding="utf-8"))["jobs"]
+    except (OSError, ValueError, KeyError, TypeError):
+        jobs = []
+    for job in jobs if isinstance(jobs, list) else []:
+        try:
+            since = max(since, int(datetime.fromisoformat(job["created_at"].replace("Z", "+00:00")).timestamp()) + 1)
+        except (ValueError, KeyError, TypeError, AttributeError):
+            pass
+with open(file + ".new", "w", encoding="utf-8") as out:
+    json.dump({"attachments": attachments, "mediaOwners": owners, "checkout": checkout, "apartSince": since}, out)
+os.replace(file + ".new", file)
+' "$STAFF_GUARD_DST/clawbox-paths.json" "$PROJECT_DIR/data/chat-media/chat-attachments" "$PROJECT_DIR/data/chat-media-owners.json" "$PROJECT_DIR" 2>/dev/null; then
   rm -rf "$STAFF_GUARD_DST/__pycache__" 2>/dev/null || true
   STAFF_GUARD_INSTALLED=1
 elif rm -rf "$STAFF_GUARD_DST" 2>/dev/null; then

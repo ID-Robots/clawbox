@@ -7,13 +7,15 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  * owner's session or another user's by naming its id.
  */
 const h = vi.hoisted(() => ({
-  principal: vi.fn(async () => ({ username: "alice", isOwner: false })),
+  principal: vi.fn(async (): Promise<{ username: string; isOwner: boolean } | null> => ({ username: "alice", isOwner: false })),
   sessionFor: vi.fn((_p: unknown, requested: string) => requested),
 }));
 vi.mock("@/lib/route-auth", () => ({ requireSession: vi.fn(async () => null) }));
 vi.mock("@/lib/harness", () => ({ getActiveHarness: vi.fn(async () => "hermes") }));
 vi.mock("@/lib/hermes-slash-exec", () => ({ runHermesSlashCommand: vi.fn() }));
-vi.mock("@/lib/chat-scope-server", () => ({ chatPrincipalOf: h.principal, hermesSessionFor: h.sessionFor }));
+vi.mock("@/lib/chat-scope-server", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/chat-scope-server")>()), chatPrincipalOf: h.principal, hermesSessionFor: h.sessionFor }));
+const organisation = vi.hoisted(() => ({ on: false as boolean | null }));
+vi.mock("@/lib/org-mode-server", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/org-mode-server")>()), readOrgModeStrict: async () => organisation.on }));
 // An agent role's chat (TASK-3711): who asks, and whether the role is installed on Hermes.
 const roleBox = vi.hoisted(() => ({ owner: true, installed: true }));
 vi.mock("@/lib/owner-session", () => ({ personSession: async () => ({ username: roleBox.owner ? "owner" : "maria", isOwner: roleBox.owner }) }));
@@ -59,7 +61,17 @@ describe("POST /setup-api/hermes/compress — whose conversation", () => {
     vi.mocked(runHermesSlashCommand).mockResolvedValue({ output: "", sessionId: SESSION, sessionModel: "", sessionProvider: "", result: { compressed: true, status: "compressed", before_tokens: 9000, after_tokens: 3000 } } as never);
     const res = await post();
     expect(res.status).toBe(200);
-    expect(runHermesSlashCommand).toHaveBeenCalled();
+    // Which lies in a Hermes profile of their own (TASK-4301).
+    expect(vi.mocked(runHermesSlashCommand).mock.calls[0][0]).toMatchObject({ profile: "clawbox-person-alice" });
+  });
+
+  it("runs on nobody's when whose it is cannot be told", async () => {
+    h.principal.mockResolvedValueOnce(null);
+    expect((await post()).status).toBe(503);
+    organisation.on = null;
+    expect((await post()).status).toBe(503);
+    organisation.on = false;
+    expect(runHermesSlashCommand).not.toHaveBeenCalled();
   });
 
   it("shortens an agent role's conversation on the role's own profile, for the owner of an installed role only", async () => {

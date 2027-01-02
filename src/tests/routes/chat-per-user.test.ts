@@ -96,6 +96,23 @@ describe("/setup-api/chat/spoken-history per person", () => {
   });
 });
 
+describe("a session whose person cannot be told", () => {
+  it("opens nobody's chat: the owner's least of all", async () => {
+    const signedIn = { cookie: "a=b; clawbox_session=gone" };
+    const scope = await import("@/lib/chat-scope-server");
+    expect(await scope.chatPrincipalOf(new Request("http://localhost/", { headers: signedIn }))).toBeNull();
+    expect(await scope.transcriptKeyFor(new Request("http://localhost/", { headers: signedIn }), undefined)).toMatchObject({ ok: false, status: 503, code: "session_unknown" });
+    const { GET } = await import("@/app/setup-api/chat/history/route");
+    const res = await GET(new NextRequest("http://localhost/setup-api/chat/history", { headers: signedIn }));
+    expect([res.status, await res.text()]).toEqual([503, expect.not.stringContaining("secret plans")]);
+    const { GET: spokenGet } = await import("@/app/setup-api/chat/spoken-history/route");
+    expect((await spokenGet(new NextRequest("http://localhost/setup-api/chat/spoken-history", { headers: signedIn }))).status).toBe(503);
+    expect(spoken.loadSpokenHistory).not.toHaveBeenCalled();
+    // No session at all is the agent's own bearer, the owner's, as it was.
+    expect(await scope.chatPrincipalOf(new Request("http://localhost/"))).toMatchObject({ isOwner: true });
+  });
+});
+
 describe("which Hermes session a turn may resume", () => {
   it("lets a user resume only a session their own chat opened, and keeps the owner's from them", async () => {
     const scope = await import("@/lib/chat-scope-server");
@@ -112,6 +129,8 @@ describe("which Hermes session a turn may resume", () => {
 
     scope.forgetHermesSessionsOf("alice");
     expect(scope.hermesSessionFor(ALICE, alicesSession)).toBe("");
+    // Nobody's from then on: not the owner's, in whose store it may lie.
+    expect(scope.hermesSessionFor(OWNER, alicesSession)).toBe("");
   });
 
   it("records a session a gateway-routed `hermes chat` opened (v0.22.4: `local-` + 64 hex)", async () => {
@@ -122,6 +141,28 @@ describe("which Hermes session a turn may resume", () => {
     expect(scope.hermesSessionFor({ username: "bob", isOwner: false }, alicesSession)).toBe("");
     expect(scope.hermesSessionFor(OWNER, alicesSession)).toBe("");
     scope.forgetHermesSessionsOf("alice");
+  });
+
+  it("drops no session from its record, however many there are, and never writes over one it cannot read", async () => {
+    const scope = await import("@/lib/chat-scope-server");
+    const file = path.join(root, "data", "hermes-chat-sessions.json");
+    const id = (n: number) => `20261016_101500_${n.toString(16).padStart(6, "0")}`;
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const full = Object.fromEntries(Array.from({ length: 10_000 }, (_, n) => [id(n), n === 0 ? "removed-user" : "desktop-user-alice"]));
+    fs.writeFileSync(file, JSON.stringify(full));
+    scope.noteHermesSession(id(10_000), "desktop-user-alice");
+    // An entry that left would be the owner's: theirs to resume, and for their assistant to find.
+    const record = JSON.parse(fs.readFileSync(file, "utf-8")) as Record<string, string>;
+    expect(record).toEqual({ ...full, [id(10_000)]: "desktop-user-alice" });
+    expect(scope.hermesSessionFor(OWNER, id(0))).toBe("");
+
+    for (const broken of ["{", "[]"]) {
+      fs.writeFileSync(file, broken);
+      scope.noteHermesSession(id(10_001), "desktop-user-alice");
+      scope.forgetHermesSessionsOf("alice");
+      expect(fs.readFileSync(file, "utf-8")).toBe(broken);
+    }
+    fs.rmSync(file);
   });
 
   it("names the caller's own transcript, and refuses someone else's or an unsafe one", async () => {

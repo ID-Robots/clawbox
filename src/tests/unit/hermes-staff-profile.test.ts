@@ -3,21 +3,38 @@ import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import yaml from "js-yaml";
 import {
   STAFF_GUARD_RELOAD_COOLDOWN_MS,
+  ensurePersonHermesProfile,
   ensureStaffHermesProfile,
   forgetStaffHermesProfile,
+  ownHermesProfileOf,
+  personHermesConfig,
   staffGuardLoaded,
   staffHermesConfig,
   staffHermesProfilePaths,
 } from "@/lib/hermes-staff-profile";
-import { STAFF_HERMES_TOOLS } from "@/lib/org-staff-policy";
+import { PERSON_HERMES_TOOLS, STAFF_HERMES_TOOLS } from "@/lib/org-staff-policy";
 
 const loadedMock = vi.hoisted(() => vi.fn());
 const reloadMock = vi.hoisted(() => vi.fn(async () => ({})));
 vi.mock("@/lib/hermes-plugin-set", () => ({ readLoadedHermesPlugins: loadedMock }));
+const asks = vi.hoisted(() => ({ who: null as { username: string; isOwner: boolean } | null, organisation: false as boolean | null }));
+const recordedOf = vi.hoisted(() => ({}) as Record<string, string>);
+vi.mock("@/lib/chat-scope-server", () => ({ chatPrincipalOf: async () => asks.who, hermesSessionIsOf: (username: string, id: string) => recordedOf[id] === username }));
+vi.mock("@/lib/org-mode-server", () => ({ readOrgModeStrict: async () => asks.organisation }));
 vi.mock("@/lib/hermes-plugin-reload", () => ({ reloadHermesPlugins: reloadMock }));
+// The dashboard's socket: what was asked of it, and the sessions it has open.
+const dashboard = vi.hoisted(() => ({ calls: [] as Array<{ method: string; params: unknown }>, open: [] as unknown[], down: false }));
+vi.mock("@/lib/hermes-dashboard-rpc", () => ({
+  dashboardRpc: async (method: string, params: unknown) => {
+    dashboard.calls.push({ method, params });
+    if (dashboard.down) throw new Error("no answer in time");
+    return method === "session.active_list" ? { sessions: dashboard.open } : { status: "reloaded" };
+  },
+}));
 
 // A member of staff's own Hermes profile (src/lib/hermes-staff-profile.ts) and
 // the pre_tool_call hook that guards it (scripts/hermes-plugins/
@@ -163,6 +180,144 @@ describe("ensureStaffHermesProfile", () => {
   it("refuses a name that is not a username", async () => {
     expect(await ensureStaffHermesProfile("../owner", root)).toBeNull();
     expect(staffHermesProfilePaths("Maria", root)).toBeNull();
+  });
+});
+
+describe("the profile of a person who is not the owner of a home box (TASK-4301)", () => {
+  /** What register-mcp.sh leaves beside the guard that knows such a profile. */
+  const record = () => path.join(root, "plugins", "clawbox_staff_guard", "clawbox-paths.json");
+  const installed = () => fs.writeFileSync(record(), JSON.stringify({ checkout: "/srv/clawbox" }));
+
+  it("is the box's assistant with the person's tools: the owner's model and skills, ClawBox's own tools, a memory of theirs", () => {
+    const owner = yaml.load(fs.readFileSync(path.join(root, "config.yaml"), "utf-8")) as Record<string, Record<string, unknown>>;
+    owner.mcp_servers.somebodys = { command: "npx" };
+    owner.quick_commands = { home: { type: "exec", command: "ls" } };
+    owner.skills = { inline_shell: true };
+    owner.agent.disabled_toolsets = ["vision"];
+    const cfg = personHermesConfig(owner, "/p/workspace", "/h/skills") as Record<string, Record<string, unknown>>;
+    expect(cfg.model).toEqual(owner.model);
+    expect(cfg.platform_toolsets).toEqual({ cli: [...PERSON_HERMES_TOOLS.toolsets] });
+    expect(cfg.agent.disabled_toolsets).toEqual(["vision", ...PERSON_HERMES_TOOLS.disabledToolsets.filter((name) => name !== "vision")]);
+    expect(Object.keys(cfg.mcp_servers)).toEqual(["clawbox"]);
+    expect(cfg.memory).toMatchObject({ provider: "", write_approval: false });
+    expect(cfg.skills).toMatchObject({ inline_shell: false, external_dirs: ["/h/skills"] });
+    expect(cfg.terminal).toMatchObject({ cwd: "/p/workspace" });
+    expect(cfg).not.toHaveProperty("quick_commands");
+    // A toolset the owner took out of the box's own list is out of theirs.
+    expect((personHermesConfig({ platform_toolsets: { cli: ["web", "terminal"] } }, "/p", "/s") as typeof cfg).platform_toolsets).toEqual({ cli: ["web"] });
+    // An empty list, as a list or as the text `hermes config set` leaves, is a choice; no list is none.
+    for (const cli of [[], "[]"]) {
+      expect((personHermesConfig({ platform_toolsets: { cli } }, "/p", "/s") as typeof cfg).platform_toolsets, JSON.stringify(cli)).toEqual({ cli: [] });
+    }
+    for (const platform_toolsets of [{ cli: null }, {}, undefined]) {
+      expect((personHermesConfig({ platform_toolsets }, "/p", "/s") as typeof cfg).platform_toolsets, JSON.stringify(platform_toolsets)).toEqual({ cli: [...PERSON_HERMES_TOOLS.toolsets] });
+    }
+  });
+
+  it("is made at their first turn, holds nothing of the owner's, and goes with them", async () => {
+    installed();
+    fs.writeFileSync(path.join(root, "state.db"), "the owner's chats");
+    const made = (await ensurePersonHermesProfile("maria", root))!;
+    expect(made.home).toBe(path.join(root, "profiles", "clawbox-person-maria"));
+    expect(fs.statSync(made.home).mode & 0o777).toBe(0o700);
+    expect(fs.readdirSync(made.home).sort()).toEqual([".env", "SOUL.md", "config.yaml", "memories", "plugins", "workspace"]);
+    expect(fs.readdirSync(path.join(made.home, "memories"))).toEqual([]);
+    expect(fs.readlinkSync(path.join(made.home, "plugins", "clawbox_staff_guard"))).toBe(path.join(root, "plugins", "clawbox_staff_guard"));
+    await forgetStaffHermesProfile("maria", root);
+    expect(fs.existsSync(made.home)).toBe(false);
+    expect(fs.readFileSync(path.join(root, "state.db"), "utf-8")).toBe("the owner's chats");
+  });
+
+  it("reloads the MCP servers of their own open chat when the owner switches ClawBox's tools, and of nobody else's", async () => {
+    installed();
+    const reloads = () => dashboard.calls.filter((call) => call.method === "reload.mcp").map((call) => call.params);
+    const switched = (on: boolean) => {
+      const owner = yaml.load(fs.readFileSync(path.join(root, "config.yaml"), "utf-8")) as Record<string, unknown>;
+      fs.writeFileSync(path.join(root, "config.yaml"), yaml.dump({ ...owner, mcp_servers: on ? { clawbox: { command: "bun" } } : {} }));
+    };
+    const session = (home: string, id: string) => {
+      const db = new DatabaseSync(path.join(home, "state.db"));
+      db.exec("CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY)");
+      db.prepare("INSERT INTO sessions VALUES (?)").run(id);
+      db.close();
+    };
+    dashboard.calls.length = 0;
+    session(root, "20270101_100000_aaaaaa");
+    const { home } = (await ensurePersonHermesProfile("maria", root))!;
+    session(home, "20270101_110000_bbbbbb");
+    dashboard.open = [{ id: "live-owner", session_key: "20270101_100000_aaaaaa" }, { id: "live-maria", session_key: "20270101_110000_bbbbbb" }];
+    // A profile just made has no chat open, and one that did not change needs nothing.
+    await ensurePersonHermesProfile("maria", root);
+    expect(dashboard.calls).toEqual([]);
+
+    // Off, then on again: a call that names no session would reload the owner's profile alone.
+    switched(false);
+    await ensurePersonHermesProfile("maria", root);
+    expect(reloads()).toEqual([{ confirm: true, session_id: "live-maria" }]);
+    switched(true);
+    await ensurePersonHermesProfile("maria", root);
+    expect(reloads()).toHaveLength(2);
+    // One a command alone opened is in no store yet: ClawBox's record says whose it is. One from before this
+    // profile is theirs on that record too, and runs in the owner's.
+    recordedOf["20261201_100000_cccccc"] = recordedOf["20270101_120000_dddddd"] = "maria";
+    session(root, "20261201_100000_cccccc");
+    dashboard.open = [{ id: "live-before", session_key: "20261201_100000_cccccc" }, { id: "live-command", session_key: "20270101_120000_dddddd" }];
+    // And one from an organisation's time, in the staff profile of the same name.
+    const staff = staffHermesProfilePaths("maria", root)!.home;
+    fs.mkdirSync(staff, { recursive: true });
+    recordedOf["20261202_100000_eeeeee"] = "maria";
+    session(staff, "20261202_100000_eeeeee");
+    dashboard.open.unshift({ id: "live-staff", session_key: "20261202_100000_eeeeee" });
+    switched(false);
+    await ensurePersonHermesProfile("maria", root);
+    expect(reloads().slice(2)).toEqual([{ confirm: true, session_id: "live-command" }]);
+    switched(true);
+    await ensurePersonHermesProfile("maria", root);
+    expect(reloads()).toHaveLength(4);
+    // One the dashboard did not answer is asked for again at the next turn, and then no more.
+    dashboard.down = true;
+    switched(false);
+    await ensurePersonHermesProfile("maria", root);
+    dashboard.down = false;
+    await ensurePersonHermesProfile("maria", root);
+    await ensurePersonHermesProfile("maria", root);
+    expect(reloads()).toHaveLength(5);
+    switched(true);
+    await ensurePersonHermesProfile("maria", root);
+    expect(reloads()).toHaveLength(6);
+    // With no chat of theirs open there is nothing to reload: the next one starts with the new tools.
+    dashboard.open = [{ id: "live-owner", session_key: "20270101_100000_aaaaaa" }];
+    switched(false);
+    expect(await ensurePersonHermesProfile("maria", root)).not.toBeNull();
+    expect(reloads()).toHaveLength(6);
+  });
+
+  it("is not had while the installed guard is missing, off, or one from before it knew such a profile", async () => {
+    expect(await ensurePersonHermesProfile("maria", root)).toBeNull();
+    fs.writeFileSync(record(), JSON.stringify({ attachments: "/srv/clawbox/data/chat-media/chat-attachments" }));
+    expect(await ensurePersonHermesProfile("maria", root)).toBeNull();
+    fs.writeFileSync(record(), "{");
+    expect(await ensurePersonHermesProfile("maria", root)).toBeNull();
+    installed();
+    expect(await ensurePersonHermesProfile("../maria", root)).toBeNull();
+    expect(await ensurePersonHermesProfile("maria", root)).not.toBeNull();
+    fs.writeFileSync(path.join(root, "config.yaml"), yaml.dump({ plugins: { enabled: [] } }));
+    expect(await ensurePersonHermesProfile("maria", root)).toBeNull();
+  });
+
+  it("is named for the person who asks, never the owner's when it cannot be told whose", async () => {
+    const request = new Request("http://localhost/");
+    asks.who = null;
+    expect(await ownHermesProfileOf(request)).toBe("unknown");
+    asks.who = { username: "maria", isOwner: false };
+    expect(await ownHermesProfileOf(request)).toMatchObject({ profile: "clawbox-person-maria" });
+    asks.organisation = true;
+    expect(await ownHermesProfileOf(request)).toMatchObject({ profile: "clawbox-staff-maria" });
+    asks.organisation = null;
+    expect(await ownHermesProfileOf(request)).toBe("unknown");
+    asks.who = { username: "owner", isOwner: true };
+    expect(await ownHermesProfileOf(request)).toBeNull();
+    asks.organisation = false;
   });
 });
 

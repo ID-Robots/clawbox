@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import io
 import json
+import shutil
 import sqlite3
 import tarfile
 from pathlib import Path
@@ -185,6 +186,7 @@ def _hermes_box(edition_file: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPa
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("HERMES_HOME", str(home / ".hermes"))
     monkeypatch.setenv("CLAWBOX_HOME", str(home / ".clawbox"))
+    monkeypatch.delenv("CLAWBOX_DATA_DIR", raising=False)
     return home
 
 
@@ -390,6 +392,134 @@ def _seed(home: Path) -> None:
     # Bulk that must survive the restore untouched because it never travelled.
     (hermes_home / "hermes-agent").mkdir()
     (hermes_home / "hermes-agent" / "huge.bin").write_bytes(b"\1" * 4096)
+
+
+def _restore(archive: Path) -> restore.RestoreResult:
+    def fake_download(creds: Credentials, *, object_name: str, dest_path: Path) -> None:
+        dest_path.write_bytes(archive.read_bytes())
+
+    with (
+        patch("clawkeep.restore.api.mint_credentials", return_value=CREDS),
+        patch("clawkeep.restore.s3.download", side_effect=fake_download),
+    ):
+        return restore.restore_snapshot(_cfg(), "claw_x", archive.name)
+
+
+def _say(db: Path, body: str) -> None:
+    conn = sqlite3.connect(db)
+    conn.execute("CREATE TABLE IF NOT EXISTS turns (body TEXT)")
+    conn.execute("INSERT INTO turns VALUES (?)", (body,))
+    conn.commit()
+    conn.close()
+
+
+def _said(db: Path) -> list[str]:
+    conn = sqlite3.connect(db)
+    try:
+        return [body for (body,) in conn.execute("SELECT body FROM turns")]
+    finally:
+        conn.close()
+
+
+def test_a_person_gets_their_chats_and_memory_back_also_on_a_box_that_never_had_them(
+    edition_file: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Each person's own Hermes profile (TASK-4301): on the box it was made on,
+    with a WAL from after the backup, and on a new one without the profile."""
+    home = _hermes_box(edition_file, tmp_path, monkeypatch)
+    _seed(home)
+    maria = home / ".hermes" / "profiles" / "clawbox-person-maria"
+    (maria / "memories").mkdir(parents=True)
+    (maria / "memories" / "MEMORY.md").write_text("maria's fact\n", encoding="utf-8")
+    _say(maria / "state.db", "maria asks")
+    owners = home / "clawbox" / "data" / "hermes-chat-sessions.json"
+    owners.parent.mkdir(parents=True)
+    owners.write_text('{"20270101_100000_aaaaaa": "desktop-user-maria"}', encoding="utf-8")
+    made = agent.create_archive(_cfg(), output_dir=tmp_path / "out").path
+
+    (maria / "memories" / "MEMORY.md").write_text("gone\n", encoding="utf-8")
+    (maria / "config.yaml").write_text("model: theirs\n", encoding="utf-8")
+    (maria / "state.db").write_bytes(b"broken")
+    (maria / "state.db-wal").write_bytes(b"of the broken one")
+    result = _restore(made)
+    assert {"sessions-clawbox-person-maria", "memories-clawbox-person-maria"} <= {a.kind for a in result.assets}
+    assert _said(maria / "state.db") == ["maria asks"]
+    assert (maria / "memories" / "MEMORY.md").read_text() == "maria's fact\n"
+    assert (maria / "config.yaml").read_text() == "model: theirs\n"
+    assert not (maria / "state.db-wal").exists()
+
+    # The box that replaces this one: an assistant, and nobody else on it yet.
+    shutil.rmtree(home / ".hermes")
+    shutil.rmtree(home / ".clawbox")
+    (home / ".hermes").mkdir()
+    shutil.rmtree(owners.parent)
+    owners.parent.mkdir()
+    _restore(made)
+    # Whose each session is comes too: they go on with theirs, and the owner's search leaves them out.
+    assert owners.read_text() == '{"20270101_100000_aaaaaa": "desktop-user-maria"}'
+    assert _said(maria / "state.db") == ["maria asks"]
+    assert (maria / "memories" / "MEMORY.md").read_text() == "maria's fact\n"
+    assert maria.stat().st_mode & 0o777 == 0o700
+    assert sorted(p.name for p in maria.iterdir()) == ["memories", "state.db"]
+
+
+def test_a_backup_from_before_people_had_profiles_restores_and_leaves_theirs_alone(
+    edition_file: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    home = _hermes_box(edition_file, tmp_path, monkeypatch)
+    _seed(home)
+    made = agent.create_archive(_cfg(), output_dir=tmp_path / "out").path
+    maria = home / ".hermes" / "profiles" / "clawbox-person-maria"
+    maria.mkdir(parents=True)
+    _say(maria / "state.db", "since then")
+    (home / ".hermes" / "config.yaml").write_text("CORRUPT\n", encoding="utf-8")
+    _restore(made)
+    assert (home / ".hermes" / "config.yaml").read_text() == "model: hermes-4\nvoice: on\n"
+    assert _said(maria / "state.db") == ["since then"]
+
+
+def test_a_restore_keeps_whose_the_sessions_since_the_snapshot_are(
+    edition_file: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    home = _hermes_box(edition_file, tmp_path, monkeypatch)
+    _seed(home)
+    owners = home / "clawbox" / "data" / "hermes-chat-sessions.json"
+    owners.parent.mkdir(parents=True)
+    owners.write_text('{"s1": "desktop-user-maria", "s2": "desktop-user-ivan"}', encoding="utf-8")
+    owners.chmod(0o600)
+    made = agent.create_archive(_cfg(), output_dir=tmp_path / "out").path
+    # Since then maria was removed and petya came.
+    owners.write_text('{"s1": "removed-user", "s3": "desktop-user-petya"}', encoding="utf-8")
+    _restore(made)
+    assert json.loads(owners.read_text()) == {
+        "s1": "removed-user", "s2": "desktop-user-ivan", "s3": "desktop-user-petya",
+    }
+    assert owners.stat().st_mode & 0o777 == 0o600
+
+
+def test_a_snapshot_does_not_choose_where_a_persons_store_lands(
+    edition_file: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    home = _hermes_box(edition_file, tmp_path, monkeypatch)
+    roots = agent.restore_roots(_cfg())
+    profiles = home / ".hermes" / "profiles"
+    db = str(profiles / "clawbox-person-maria" / "state.db")
+    landed = agent.assert_destination_allowed("sessions-clawbox-person-maria", "file", db, roots=roots)
+    assert landed.path == db and landed.sqlite
+    for kind, entry, target in [
+        # Another person's, the owner's, and a place that is nobody's store.
+        ("sessions-clawbox-person-maria", "file", str(profiles / "clawbox-person-ivan" / "state.db")),
+        ("sessions-clawbox-person-maria", "file", str(home / ".hermes" / "state.db")),
+        ("memories-clawbox-person-maria", "dir", str(home / ".ssh")),
+        ("memories-clawbox-person-maria", "file", str(profiles / "clawbox-person-maria" / "memories")),
+        # No kind of theirs: the keys of a profile, a name ClawBox never gives, another profile.
+        ("credentials-clawbox-person-maria", "file", str(profiles / "clawbox-person-maria" / ".env")),
+        ("memories-clawbox-person-../../x", "dir", str(home / "x" / "memories")),
+        ("memories-clawbox-person-maria\n", "dir", str(profiles / "clawbox-person-maria\n" / "memories")),
+        ("memories-work", "dir", str(profiles / "work" / "memories")),
+    ]:
+        with pytest.raises(agent.DestinationRefusedError):
+            agent.assert_destination_allowed(kind, entry, target, roots=roots)
 
 
 def test_backup_then_restore_brings_the_box_back(

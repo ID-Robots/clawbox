@@ -29,7 +29,7 @@ import {
   expectedBackupWindowMs,
 } from "@/lib/clawkeep-protection";
 import { findOpenclawBin } from "@/lib/openclaw-config";
-import { get as configGet, set as configSet } from "@/lib/config-store";
+import { DATA_DIR, get as configGet, set as configSet } from "@/lib/config-store";
 import { formatBytes, formatBytesApart } from "@/lib/format-bytes";
 import { getActiveHarness, getEdition } from "@/lib/harness";
 import { backupSourceFor } from "@/lib/harness/backup-source";
@@ -1258,7 +1258,7 @@ function buildSpawnEnv(): NodeJS.ProcessEnv {
   const parentPath = process.env.PATH ?? "";
   const prefix = Array.from(extraDirs).join(path.delimiter);
   const augmentedPath = parentPath ? `${prefix}${path.delimiter}${parentPath}` : prefix;
-  const env: NodeJS.ProcessEnv = { ...process.env, CLAWKEEP_DATA_DIR, PATH: augmentedPath };
+  const env: NodeJS.ProcessEnv = { ...process.env, CLAWKEEP_DATA_DIR, CLAWBOX_DATA_DIR: DATA_DIR, PATH: augmentedPath };
   if (env.CLAWKEEP_PORTAL_SERVER) env.CLAWKEEP_PORTAL_SERVER = migrateLegacyPortalUrl(env.CLAWKEEP_PORTAL_SERVER.trim());
   return env;
 }

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { loadSpokenHistory } from "@/lib/chat-spoken-history";
 import { mainChatKeyFor } from "@/lib/chat-scope";
-import { chatPrincipalOf } from "@/lib/chat-scope-server";
+import { chatPrincipalOf, SESSION_UNKNOWN } from "@/lib/chat-scope-server";
 
 export const dynamic = "force-dynamic";
 
@@ -15,8 +15,10 @@ export const dynamic = "force-dynamic";
 // (src/lib/chat-scope.ts), so the session read is the CALLER's: the owner's
 // canonical main, or that user's own main key — never the owner's for a user.
 export async function GET(request: Request) {
+  const who = await chatPrincipalOf(request);
+  if (!who) return NextResponse.json(SESSION_UNKNOWN, { status: 503, headers: { "Cache-Control": "private, no-store" } });
   try {
-    const items = await loadSpokenHistory(mainChatKeyFor(await chatPrincipalOf(request), "agent:main:main"));
+    const items = await loadSpokenHistory(mainChatKeyFor(who, "agent:main:main"));
     return NextResponse.json(
       { items },
       { headers: { "Cache-Control": "private, no-store" } },

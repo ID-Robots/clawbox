@@ -36,7 +36,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import agent, api, backup_guard, crypto, passphrase, runner, s3, state
+from . import agent, api, backup_guard, crypto, hermes, passphrase, runner, s3, state
 from .config import Config
 from .token import data_dir as _data_dir
 
@@ -986,6 +986,9 @@ def _restore_snapshot(
             sibling_stagings.append(asset_staging)
             log.info("extracting asset %s → %s", kind, asset_staging)
             try:
+                if hermes.person_asset(kind):
+                    # A box that never had this person: their profile is theirs alone.
+                    target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
                 bytes_restored, swap_source = _extract_asset(
                     archive_path,
                     archive_subpath=v.archive_subpath,
@@ -994,6 +997,8 @@ def _restore_snapshot(
                     allowed_roots=allowed_roots,
                     skipped=skipped_members,
                 )
+                if kind == hermes.SESSION_OWNERS_KIND:
+                    hermes.keep_session_owners(swap_source, target)
                 backup = _swap_into_place(swap_source, target, ts=ts)
                 if v.sqlite:
                     # DEFERRED, not done here. Retiring the sidecars is the one

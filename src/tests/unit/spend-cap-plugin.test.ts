@@ -217,8 +217,9 @@ const hasPython3 = spawnSync("python3", ["--version"], { stdio: "ignore" }).stat
 
   it("names the agent by its profile", () => {
     expect(py(`from clawbox_spend_cap.spend_cap import agent_id_of
-print(json.dumps([agent_id_of("/srv/box/.hermes"), agent_id_of("/srv/box/.hermes/profiles/clawbox-staff-ivan"), agent_id_of(None)]))`))
-      .toEqual(["default", "clawbox-staff-ivan", "default"]);
+print(json.dumps([agent_id_of("/srv/box/.hermes"), agent_id_of("/srv/box/.hermes/profiles/clawbox-staff-ivan"), agent_id_of(None), agent_id_of("/srv/box/.hermes/profiles/clawbox-person-ivan")]))`))
+      // A person who is not the owner talks to the box's own assistant (TASK-4301).
+      .toEqual(["default", "clawbox-staff-ivan", "default", "default"]);
   });
 
   it("refuses any model but the box's, and cloud AI tools, while Local-only mode's layer is there (TASK-3993)", () => {

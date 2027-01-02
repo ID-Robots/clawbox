@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { hasOwnerSession } from "@/lib/owner-session";
 import { isSameOriginRequest } from "@/lib/same-origin";
 import { mayUseChatKey } from "@/lib/chat-scope";
-import { chatPrincipalOf } from "@/lib/chat-scope-server";
+import { chatPrincipalOf, SESSION_UNKNOWN } from "@/lib/chat-scope-server";
 import { isSentinelSessionKey, sessionKeyKind } from "@/lib/live-activity";
 import { readLiveActivity } from "@/lib/live-activity-server";
 import { GatewayRpcError, GatewayWsUnavailableError, gatewayWsCall } from "@/lib/openclaw-gateway-ws";
@@ -24,8 +24,10 @@ export async function GET(request: Request) {
   if (!(await hasOwnerSession(request))) {
     return NextResponse.json(OWNER_ONLY, { status: 403, headers: NO_STORE });
   }
+  const who = await chatPrincipalOf(request);
+  if (!who) return NextResponse.json(SESSION_UNKNOWN, { status: 503, headers: NO_STORE });
   try {
-    return NextResponse.json(await readLiveActivity(await chatPrincipalOf(request)), { headers: NO_STORE });
+    return NextResponse.json(await readLiveActivity(who), { headers: NO_STORE });
   } catch (err) {
     console.warn("[live-activity] read failed:", err instanceof Error ? err.message : err);
     return NextResponse.json({ runtime: null, rows: [], sources: {}, error: "read_failed" }, { headers: NO_STORE });
@@ -61,7 +63,9 @@ export async function POST(request: Request) {
   if (sessionKeyKind(sessionKey) === "automation" || isSentinelSessionKey(sessionKey)) {
     return NextResponse.json({ error: "That run cannot be stopped here.", code: "not_stoppable" }, { status: 409 });
   }
-  if (!mayUseChatKey(await chatPrincipalOf(request), sessionKey)) {
+  const who = await chatPrincipalOf(request);
+  if (!who) return NextResponse.json(SESSION_UNKNOWN, { status: 503 });
+  if (!mayUseChatKey(who, sessionKey)) {
     return NextResponse.json({ error: "That conversation belongs to someone else on this ClawBox.", code: "not_your_chat" }, { status: 403 });
   }
   try {

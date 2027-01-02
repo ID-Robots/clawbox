@@ -133,12 +133,50 @@ d("register-mcp.sh — the staff guard", () => {
     const r = run();
     expect(r.status).toBe(0);
     const dir = path.join(pluginsDir, STAFF);
-    expect(fs.readdirSync(dir).sort()).toEqual(["__init__.py", "clawbox-paths.json", "org-staff-policy.json", "plugin.yaml", "staff_guard.py"]);
+    expect(fs.readdirSync(dir).sort()).toEqual(["__init__.py", "clawbox-changed-at", "clawbox-paths.json", "org-staff-policy.json", "plugin.yaml", "staff_guard.py"]);
     expect(fs.readFileSync(path.join(dir, "org-staff-policy.json"), "utf-8")).toBe(fs.readFileSync(path.join(REPO, "config/org-staff-policy.json"), "utf-8"));
-    expect(JSON.parse(fs.readFileSync(path.join(dir, "clawbox-paths.json"), "utf-8"))).toEqual({ attachments: path.join(REPO, "data/chat-media/chat-attachments"), mediaOwners: path.join(REPO, "data/chat-media-owners.json") });
+    expect(JSON.parse(fs.readFileSync(path.join(dir, "clawbox-paths.json"), "utf-8"))).toEqual({ attachments: path.join(REPO, "data/chat-media/chat-attachments"), mediaOwners: path.join(REPO, "data/chat-media-owners.json"), checkout: REPO, apartSince: expect.any(Number) });
     const enabled = (readConfig().plugins as { enabled: string[] }).enabled;
     expect(enabled).toEqual(["clawai", "clawbox_email_directives", LEAN, STAFF, "clawbox_spend_cap"]);
     expect(r.stdout).toContain(`enabled the ${STAFF} plugin`);
+  });
+
+  it("keeps since when people's chats are apart, whatever boot it is", () => {
+    fs.writeFileSync(configPath, "plugins:\n  enabled:\n    - clawai\n");
+    run();
+    const record = path.join(pluginsDir, STAFF, "clawbox-paths.json");
+    const first = JSON.parse(fs.readFileSync(record, "utf-8"));
+    fs.writeFileSync(record, JSON.stringify({ ...first, apartSince: 1_790_000_000, checkout: "/elsewhere" }));
+    run();
+    expect(JSON.parse(fs.readFileSync(record, "utf-8"))).toEqual({ ...first, apartSince: 1_790_000_000 });
+  });
+
+  it("counts no automation that is there already as made since, when the clock is behind", () => {
+    fs.writeFileSync(configPath, "plugins:\n  enabled:\n    - clawai\n");
+    const cron = path.join(pluginsDir, "..", "cron");
+    fs.mkdirSync(cron, { recursive: true });
+    fs.writeFileSync(path.join(cron, "jobs.json"), JSON.stringify({ jobs: [{ id: "a", created_at: "2099-01-01T00:00:00.500000+00:00" }, { id: "b" }, { id: "c", created_at: "soon" }] }));
+    run();
+    const { apartSince } = JSON.parse(fs.readFileSync(path.join(pluginsDir, STAFF, "clawbox-paths.json"), "utf-8"));
+    expect(apartSince).toBe(Date.parse("2099-01-01T00:00:01Z") / 1000);
+  });
+
+  it("leaves an identical file alone, and records when it replaced a changed one", () => {
+    run();
+    const code = path.join(pluginsDir, STAFF, "staff_guard.py");
+    const table = path.join(pluginsDir, STAFF, "org-staff-policy.json");
+    const record = path.join(pluginsDir, STAFF, "clawbox-changed-at");
+    const first = fs.readFileSync(record, "utf-8");
+    run();
+    expect(fs.readFileSync(record, "utf-8")).toBe(first);
+    fs.appendFileSync(table, " ");
+    for (const file of [code, table]) fs.utimesSync(file, 1_000, 1_000);
+    expect(run().status).toBe(0);
+    expect(fs.statSync(code).mtimeMs).toBe(1_000_000);
+    const [boot, at] = fs.readFileSync(record, "utf-8").trim().split(" ");
+    expect(boot).toBe(fs.readFileSync("/proc/sys/kernel/random/boot_id", "utf-8").trim());
+    expect(Number(at)).toBeGreaterThan(Number(first.trim().split(" ")[1]));
+    expect(fs.readFileSync(table, "utf-8")).toBe(fs.readFileSync(path.join(REPO, "config/org-staff-policy.json"), "utf-8"));
   });
 });
 

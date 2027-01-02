@@ -39,6 +39,15 @@
  *
  * Under `~/.hermes`, which the Files app refuses to everybody
  * (src/lib/file-guard.ts), so no other user opens it.
+ *
+ * A PERSON WHO IS NOT THE OWNER ON A HOME BOX HAS ONE TOO (TASK-4301),
+ * `clawbox-person-<name>`, and for the same reasons: Hermes searches, resumes
+ * and remembers per profile, so each person's past chats and memory are their
+ * own. Theirs is the box's own assistant with the table's
+ * `person` tools instead of staff's: the web, pictures, the owner's skills and
+ * ClawBox's tools stay, what can run a program goes, and the same guard keeps
+ * the file tools in the box's shared files. Made at their first turn, so a box
+ * that already has several people needs nothing done after an update.
  */
 
 import fs from "fs";
@@ -47,7 +56,8 @@ import { randomUUID } from "crypto";
 import yaml from "js-yaml";
 import path from "@/lib/runtime-path";
 import { hermesHome } from "@/lib/hermes-env";
-import { STAFF_HERMES_TOOLS, staffAgentId } from "@/lib/org-staff-policy";
+import { PERSON_HERMES_TOOLS, personProfileId, STAFF_HERMES_TOOLS, staffAgentId } from "@/lib/org-staff-policy";
+import { processStore } from "@/lib/process-store";
 import { createSerialLock } from "@/lib/serial-lock";
 
 export interface StaffHermesProfile {
@@ -57,6 +67,8 @@ export interface StaffHermesProfile {
   home: string;
   /** Their own folder: the session's working directory. */
   folder: string;
+  /** The built-in toolsets a person's profile was written with (`ensurePersonHermesProfile`). */
+  toolsets?: readonly string[];
   /** False when the member's staff MCP grants could not be applied (they then get none: fail closed). */
   mcpApplied?: boolean;
 }
@@ -81,8 +93,32 @@ export function staffHermesProfilePaths(username: string, root: string = hermesH
   return { profile, home, folder: path.join(home, "workspace") };
 }
 
-/** `plugins.enabled` / `plugins.disabled` as a list of names: a YAML list, or the JSON text `hermes config set` leaves. */
-function pluginNames(value: unknown): string[] {
+/** Where the profile of a person who is not the owner of a home box lives, or null for a name that is not a username. */
+export function personHermesProfilePaths(username: string, root: string = hermesHome()): StaffHermesProfile | null {
+  const profile = personProfileId(username);
+  if (!profile) return null;
+  const home = path.join(root, "profiles", profile);
+  return { profile, home, folder: path.join(home, "workspace") };
+}
+
+/**
+ * The profile the caller's conversations lie in when that is not the box's own:
+ * a member of staff's, or that of a person who is not the owner of a home box.
+ * Null for the owner and for the agent's bearer; "unknown" when it cannot be
+ * told. Names the profile only; the chat route makes it.
+ */
+export async function ownHermesProfileOf(request: Request): Promise<StaffHermesProfile | null | "unknown"> {
+  const [{ chatPrincipalOf }, { readOrgModeStrict }] = await Promise.all([import("@/lib/chat-scope-server"), import("@/lib/org-mode-server")]);
+  const who = await chatPrincipalOf(request);
+  if (!who) return "unknown";
+  if (who.isOwner) return null;
+  const organisation = await readOrgModeStrict();
+  if (organisation === null) return "unknown";
+  return (organisation ? staffHermesProfilePaths(who.username) : personHermesProfilePaths(who.username)) ?? "unknown";
+}
+
+/** A list the config holds, a YAML one or the JSON text `hermes config set` leaves; null when it holds none. */
+function savedList(value: unknown): unknown[] | null {
   let names: unknown = value;
   if (typeof value === "string") {
     try {
@@ -91,29 +127,22 @@ function pluginNames(value: unknown): string[] {
       names = null;
     }
   }
-  return Array.isArray(names) ? names.filter((n): n is string => typeof n === "string") : [];
+  return Array.isArray(names) ? names : null;
+}
+
+/** `plugins.enabled` / `plugins.disabled` as a list of names. */
+function pluginNames(value: unknown): string[] {
+  return (savedList(value) ?? []).filter((n): n is string => typeof n === "string");
 }
 
 /**
- * The staff profile's config.yaml: the owner's, with the staff keys laid over
- * it. Pure.
+ * The owner's config.yaml with what every profile here shares laid over it:
+ * the profile's own folder and plugins, and nothing that runs beside its chat.
+ * Pure.
  */
-export function staffHermesConfig(ownerConfig: unknown, folder: string, mcpServers: Record<string, unknown> = {}): Json {
+function ownProfileConfig(ownerConfig: unknown, folder: string): Json {
   const cfg: Json = isRecord(ownerConfig) ? structuredClone(ownerConfig) : {};
-  // Tools: exactly the staff toolsets, the rest switched off last.
-  cfg.platform_toolsets = { cli: [...STAFF_HERMES_TOOLS.toolsets] };
-  cfg.agent = { ...(isRecord(cfg.agent) ? cfg.agent : {}), disabled_toolsets: [...STAFF_HERMES_TOOLS.disabledToolsets] };
   delete cfg.toolsets;
-  // None of the device's MCP tools (or any other MCP server the owner added)
-  // — only the relay entries of the servers the owner granted THIS member
-  // (TASK-2516, src/lib/staff-mcp.ts `hermesStaffMcpServers`), each carrying
-  // their own relay token.
-  delete cfg.mcp_servers;
-  if (Object.keys(mcpServers).length > 0) cfg.mcp_servers = structuredClone(mcpServers);
-  // Their own built-in memory, written without asking anyone: an external
-  // provider could be a store the owner's memory shares.
-  const memory = isRecord(cfg.memory) ? cfg.memory : {};
-  cfg.memory = { ...memory, memory_enabled: true, user_profile_enabled: true, write_approval: false, provider: "" };
   // No learned skills: neither the background review nor the curator.
   const auxiliary = isRecord(cfg.auxiliary) ? cfg.auxiliary : {};
   const review = isRecord(auxiliary.background_review) ? auxiliary.background_review : {};
@@ -135,6 +164,60 @@ export function staffHermesConfig(ownerConfig: unknown, folder: string, mcpServe
     enabled: [...new Set([...pluginNames(plugins.enabled), STAFF_GUARD_HERMES_PLUGIN])],
     disabled: pluginNames(plugins.disabled).filter((n) => n !== STAFF_GUARD_HERMES_PLUGIN),
   };
+  return cfg;
+}
+
+/**
+ * The staff profile's config.yaml: the owner's, with the staff keys laid over
+ * it. Pure.
+ */
+export function staffHermesConfig(ownerConfig: unknown, folder: string, mcpServers: Record<string, unknown> = {}): Json {
+  const cfg = ownProfileConfig(ownerConfig, folder);
+  // Tools: exactly the staff toolsets, the rest switched off last.
+  cfg.platform_toolsets = { cli: [...STAFF_HERMES_TOOLS.toolsets] };
+  cfg.agent = { ...(isRecord(cfg.agent) ? cfg.agent : {}), disabled_toolsets: [...STAFF_HERMES_TOOLS.disabledToolsets] };
+  // None of the device's MCP tools (or any other MCP server the owner added)
+  // — only the relay entries of the servers the owner granted THIS member
+  // (TASK-2516, src/lib/staff-mcp.ts `hermesStaffMcpServers`), each carrying
+  // their own relay token.
+  delete cfg.mcp_servers;
+  if (Object.keys(mcpServers).length > 0) cfg.mcp_servers = structuredClone(mcpServers);
+  // Their own built-in memory, written without asking anyone: an external
+  // provider could be a store the owner's memory shares.
+  const memory = isRecord(cfg.memory) ? cfg.memory : {};
+  cfg.memory = { ...memory, memory_enabled: true, user_profile_enabled: true, write_approval: false, provider: "" };
+  return cfg;
+}
+
+/**
+ * The config.yaml of a person who is not the owner of a home box: the owner's,
+ * with the table's `person` tools and a memory of their own laid over it. Pure.
+ */
+export function personHermesConfig(ownerConfig: unknown, folder: string, ownerSkills: string): Json {
+  const cfg = ownProfileConfig(ownerConfig, folder);
+  // What the owner chose for the box holds for them: a toolset the owner's own
+  // list leaves out, or switches off, is out here too. A list of whole bundles
+  // (Hermes' `hermes-cli`), or no list at all, leaves nothing out; an empty one
+  // leaves out everything, as Hermes reads it.
+  const platforms = isRecord(cfg.platform_toolsets) ? cfg.platform_toolsets : {};
+  const chosen = pluginNames(platforms.cli);
+  const bundles = savedList(platforms.cli) === null || chosen.some((name) => name.startsWith("hermes"));
+  const given = (names: readonly string[]) => names.filter((name) => chosen.includes(name));
+  cfg.platform_toolsets = { cli: [...(bundles ? PERSON_HERMES_TOOLS.toolsets : given(PERSON_HERMES_TOOLS.toolsets)), ...given(PERSON_HERMES_TOOLS.optionalToolsets)] };
+  const agent = isRecord(cfg.agent) ? cfg.agent : {};
+  cfg.agent = { ...agent, disabled_toolsets: [...new Set([...pluginNames(agent.disabled_toolsets), ...PERSON_HERMES_TOOLS.disabledToolsets])] };
+  // ClawBox's own tools, each judged by the guard; a server the owner added may run anything.
+  const clawbox = isRecord(cfg.mcp_servers) ? cfg.mcp_servers.clawbox : undefined;
+  delete cfg.mcp_servers;
+  if (clawbox !== undefined) cfg.mcp_servers = { clawbox };
+  // Their own built-in memory: an external provider is one store for everybody.
+  // No question before it is written: the command that answers one is the owner's.
+  const memory = isRecord(cfg.memory) ? cfg.memory : {};
+  cfg.memory = { ...memory, ...(memory.provider ? { memory_enabled: true, user_profile_enabled: true } : {}), write_approval: false, provider: "" };
+  // The owner's skills are read where they are. One that runs a command while it is read would be a shell.
+  const skills = isRecord(cfg.skills) ? cfg.skills : {};
+  cfg.skills = { ...skills, inline_shell: false, external_dirs: [...new Set([ownerSkills, ...pluginNames(skills.external_dirs)])] };
+  delete cfg.quick_commands;
   return cfg;
 }
 
@@ -276,16 +359,9 @@ function staffGuardInstalled(root: string, owner: unknown): boolean {
 /** The preparation in flight per profile (process-local). */
 const preparing = new Map<string, Promise<StaffHermesProfile | null>>();
 
-/**
- * Make sure `username`'s profile exists, follows the owner's config and carries
- * the staff guard. Null when it could not be made — the caller then refuses
- * the member's turn rather than run it on the owner's profile.
- */
-export function ensureStaffHermesProfile(username: string, root: string = hermesHome()): Promise<StaffHermesProfile | null> {
-  // One preparation per profile at a time: two turns of the same member
-  // arriving together would otherwise interleave the link and config writes.
-  const key = `${root}\0${username}`;
-  const turn = (preparing.get(key) ?? Promise.resolve(null)).then(() => prepareStaffHermesProfile(username, root));
+/** One preparation per profile at a time: two turns of the same person arriving together would otherwise interleave the link and config writes. */
+function prepareOnce(key: string, prepare: () => Promise<StaffHermesProfile | null>): Promise<StaffHermesProfile | null> {
+  const turn = (preparing.get(key) ?? Promise.resolve(null)).then(prepare);
   preparing.set(key, turn);
   void turn.finally(() => {
     if (preparing.get(key) === turn) preparing.delete(key);
@@ -293,20 +369,117 @@ export function ensureStaffHermesProfile(username: string, root: string = hermes
   return turn;
 }
 
+/**
+ * Make sure `username`'s profile exists, follows the owner's config and carries
+ * the staff guard. Null when it could not be made — the caller then refuses
+ * the member's turn rather than run it on the owner's profile.
+ */
+export function ensureStaffHermesProfile(username: string, root: string = hermesHome()): Promise<StaffHermesProfile | null> {
+  return prepareOnce(`${root}\0${username}`, () => prepareStaffHermesProfile(username, root));
+}
+
+/**
+ * The same for a person who is not the owner of a home box. Null when it could
+ * not be made: their turn is refused then, never run on the owner's profile.
+ */
+export function ensurePersonHermesProfile(username: string, root: string = hermesHome()): Promise<StaffHermesProfile | null> {
+  return prepareOnce(`${root}\0person\0${username}`, () => preparePersonHermesProfile(username, root));
+}
+
+/** The profile's folders, made, and the owner's config it follows. Throws when either cannot be had. */
+async function openProfile(paths: StaffHermesProfile, root: string): Promise<unknown> {
+  for (const dir of [paths.home, path.join(paths.home, "memories"), path.join(paths.home, "plugins"), paths.folder]) {
+    await fsp.mkdir(dir, { recursive: true, mode: 0o700 });
+  }
+  await fsp.chmod(paths.home, 0o700).catch(() => undefined);
+  try {
+    return yaml.load(await fsp.readFile(path.join(root, "config.yaml"), "utf-8"));
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") throw err;
+    return {};
+  }
+}
+
+/** What a profile shares with the owner's: the box's keys and sign-ins by link, its persona by copy. */
+async function shareWithProfile(home: string, root: string): Promise<void> {
+  await linkTo(path.join(home, ".env"), path.join(root, ".env"));
+  await linkTo(path.join(home, "auth.json"), path.join(root, "auth.json"));
+  try {
+    await writeIfChanged(path.join(home, "SOUL.md"), await fsp.readFile(path.join(root, "SOUL.md"), "utf-8"));
+  } catch {
+    // No persona on the owner's side yet: Hermes uses its own default.
+  }
+}
+
+/**
+ * Is the installed guard the one that knows a person's profile? register-mcp.sh
+ * writes `checkout` into the record beside it last, once every file of that
+ * guard is in place; an earlier ClawBox wrote a record without it.
+ */
+async function guardKnowsPersons(root: string, owner: unknown): Promise<boolean> {
+  if (!staffGuardInstalled(root, owner)) return false;
+  const record = JSON.parse(await fsp.readFile(path.join(root, "plugins", STAFF_GUARD_HERMES_PLUGIN, "clawbox-paths.json"), "utf-8")) as unknown;
+  return isRecord(record) && typeof record.checkout === "string";
+}
+
+/** People whose open chats still have the tools from before the owner changed them. */
+const reloadsOwed = processStore("hermes-profile.reloads-owed", () => new Set<string>());
+
+async function preparePersonHermesProfile(username: string, root: string): Promise<StaffHermesProfile | null> {
+  const paths = personHermesProfilePaths(username, root);
+  if (!paths) return null;
+  try {
+    const owner = await openProfile(paths, root);
+    if (!(await guardKnowsPersons(root, owner))) {
+      console.error(`[user-chats] the ${STAFF_GUARD_HERMES_PLUGIN} plugin that keeps people's chats apart is not installed and enabled; ${username}'s turn is refused`);
+      return null;
+    }
+    // The owner's plugins are theirs too (the picture tool, the voice, the
+    // spending cap), each by the folder it lies in; the guard among them.
+    const names = new Set([STAFF_GUARD_HERMES_PLUGIN]);
+    for (const name of pluginNames(isRecord(owner) && isRecord(owner.plugins) ? owner.plugins.enabled : undefined)) {
+      const folder = name.split("/")[0];
+      if (/^[A-Za-z0-9_][\w.-]*$/.test(folder)) names.add(folder);
+    }
+    for (const name of names) await linkTo(path.join(paths.home, "plugins", name), path.join(root, "plugins", name));
+    const config = personHermesConfig(owner, paths.folder, path.join(root, "skills"));
+    const configPath = path.join(paths.home, "config.yaml");
+    const made = !fs.existsSync(configPath);
+    const mcpBefore = await readMcpServersOf(configPath);
+    await writeIfChanged(
+      configPath,
+      `# Written by ClawBox for a person who is not the owner (src/lib/hermes-staff-profile.ts).\n# The owner's config with their own tools and memory laid over it; rewritten from it.\n${yaml.dump(config, { noRefs: true, lineWidth: -1 })}`,
+    );
+    await shareWithProfile(paths.home, root);
+    if (!made && JSON.stringify(mcpBefore) !== JSON.stringify(config.mcp_servers ?? null)) reloadsOwed.add(username);
+    if (reloadsOwed.has(username)) {
+      // As for a member of staff below: the owner switched ClawBox's tools, and
+      // a chat of theirs that is open would keep the ones it has. Waited for,
+      // so the turn this is for has them already.
+      const [{ reloadMcpServersOfProfile }, { hermesSessionStored, withHermesStateHome }, { hermesSessionIsOf }] = await Promise.all([import("@/lib/hermes-mcp-reload"), import("@/lib/harness/hermes-turn-record"), import("@/lib/chat-scope-server")]);
+      const storedIn = (home: string, id: string) => withHermesStateHome(home, () => hermesSessionStored(id));
+      const staffHome = staffHermesProfilePaths(username, root)?.home;
+      const reloaded = await reloadMcpServersOfProfile(
+        async (id) => (await storedIn(paths.home, id)) === true,
+        // Opened by a command alone it is in no store yet. One from before this profile is in the owner's, and
+        // one from the time the box was an organisation's in the staff profile of the same name.
+        async (id) => hermesSessionIsOf(username, id) && (await storedIn(root, id)) === false && (!staffHome || (await storedIn(staffHome, id)) === false),
+      ).catch(() => false);
+      if (reloaded) reloadsOwed.delete(username);
+      else console.error(`[user-chats] Hermes did not reload ${username}'s MCP servers after the owner's changed; their next turn asks again`);
+    }
+    return { ...paths, toolsets: pluginNames((config.platform_toolsets as Json).cli) };
+  } catch (err) {
+    console.error(`[user-chats] could not prepare ${username}'s Hermes profile:`, err instanceof Error ? err.message : err);
+    return null;
+  }
+}
+
 async function prepareStaffHermesProfile(username: string, root: string): Promise<StaffHermesProfile | null> {
   const paths = staffHermesProfilePaths(username, root);
   if (!paths) return null;
   try {
-    for (const dir of [paths.home, path.join(paths.home, "memories"), path.join(paths.home, "plugins"), paths.folder]) {
-      await fsp.mkdir(dir, { recursive: true, mode: 0o700 });
-    }
-    await fsp.chmod(paths.home, 0o700).catch(() => undefined);
-    let owner: unknown = {};
-    try {
-      owner = yaml.load(await fsp.readFile(path.join(root, "config.yaml"), "utf-8"));
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") throw err;
-    }
+    const owner = await openProfile(paths, root);
     if (!staffGuardInstalled(root, owner)) {
       console.error(`[org-staff] the ${STAFF_GUARD_HERMES_PLUGIN} plugin is not installed and enabled; ${username}'s turn is refused`);
       return null;
@@ -338,13 +511,7 @@ async function prepareStaffHermesProfile(username: string, root: string): Promis
         })
         .catch(() => undefined);
     }
-    await linkTo(path.join(paths.home, ".env"), path.join(root, ".env"));
-    await linkTo(path.join(paths.home, "auth.json"), path.join(root, "auth.json"));
-    try {
-      await writeIfChanged(path.join(paths.home, "SOUL.md"), await fsp.readFile(path.join(root, "SOUL.md"), "utf-8"));
-    } catch {
-      // No persona on the owner's side yet: Hermes uses its own default.
-    }
+    await shareWithProfile(paths.home, root);
     return { ...paths, mcpApplied: mcp.ok };
   } catch (err) {
     console.error(`[org-staff] could not prepare ${username}'s Hermes profile:`, err instanceof Error ? err.message : err);
@@ -381,7 +548,9 @@ export const STAFF_GUARD_RELOAD_COOLDOWN_MS = 10 * 60_000;
  * `plugins.list` answers for the dashboard's launch (owner's) manager: proof
  * that this process scanned after the install and that the guard imports. A
  * member's profile manager is made the first time the profile is served, and
- * ensureStaffHermesProfile has linked the guard into it before that.
+ * ensureStaffHermesProfile has linked the guard into it before that. A person's
+ * on a home box the same way: that manager reads the guard from disk then, so
+ * it has the installed one even where the owner's still runs an older.
  */
 export async function staffGuardLoaded(now: () => number = Date.now): Promise<boolean | null> {
   const { readLoadedHermesPlugins } = await import("@/lib/hermes-plugin-set");
@@ -391,20 +560,21 @@ export async function staffGuardLoaded(now: () => number = Date.now): Promise<bo
   if (now() - lastGuardReload >= STAFF_GUARD_RELOAD_COOLDOWN_MS) {
     lastGuardReload = now();
     const { reloadHermesPlugins } = await import("@/lib/hermes-plugin-reload");
-    void reloadHermesPlugins("the organisation's staff guard is installed but not loaded").catch((err: unknown) => {
+    void reloadHermesPlugins("the guard that keeps people's chats apart is installed but not loaded").catch((err: unknown) => {
       console.error("[org-staff] could not reload the dashboard's plugins:", err instanceof Error ? err.message : err);
     });
   }
   return false;
 }
 
-/** A removed member's profile goes with them: their memory, sessions and folder. Never throws. */
+/** A removed person's profiles go with them: their memory, sessions and folder. Never throws. */
 export async function forgetStaffHermesProfile(username: string, root: string = hermesHome()): Promise<void> {
-  const paths = staffHermesProfilePaths(username, root);
-  if (!paths) return;
-  try {
-    await fsp.rm(paths.home, { recursive: true, force: true });
-  } catch (err) {
-    console.error(`[org-staff] could not remove ${username}'s Hermes profile:`, err instanceof Error ? err.message : err);
+  for (const paths of [staffHermesProfilePaths(username, root), personHermesProfilePaths(username, root)]) {
+    if (!paths) continue;
+    try {
+      await fsp.rm(paths.home, { recursive: true, force: true });
+    } catch (err) {
+      console.error(`[org-staff] could not remove ${username}'s Hermes profile:`, err instanceof Error ? err.message : err);
+    }
   }
 }
