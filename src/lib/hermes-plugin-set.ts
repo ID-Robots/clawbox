@@ -49,10 +49,10 @@ function installLedgerPath(): string {
 const GUARD_FILES = ["__init__.py", "plugin.yaml", "staff_guard.py", "org-staff-policy.json"];
 
 /**
- * The guard's content hash, when its files were last written, and when
- * register-mcp.sh last replaced one that differed, in milliseconds on systemd's
- * monotonic clock (null: not in this boot, as far as this ClawBox knows; 0: it is
- * at it now). A guard that is not whole (a copy that failed takes it away) keeps
+ * The guard's content hash, and when register-mcp.sh last replaced a file that
+ * differed, in milliseconds on systemd's monotonic clock (null: not in this boot,
+ * as far as this ClawBox knows; 0: it is at it now). `writtenAt`, the files' own
+ * newest time, is for a content that record is not about. A guard that is not whole (a copy that failed takes it away) keeps
  * the last hash seen: nothing newer is there to load, and a restart would only
  * lose the guard that is running.
  */
@@ -62,16 +62,16 @@ async function readInstalledGuard(): Promise<{ hash: string; writtenAt: number |
   const files = await Promise.all(GUARD_FILES.map((name) => readIfPresent(path.join(dir, name))));
   const mtimes = files.map((f) => f.mtimeMs).filter((m): m is number => m !== null);
   if (mtimes.length < files.length) return { hash: last.hash, writtenAt: null, changedAt: null };
-  last.hash = crypto.createHash("sha256").update(JSON.stringify(files.map((f) => f.text))).digest("hex");
+  last.hash = crypto.createHash("sha256").update(files.map((f) => f.text).join("")).digest("hex");
   const [record, boot] = await Promise.all([
     readIfPresent(path.join(dir, "clawbox-changed-at")),
     readIfPresent("/proc/sys/kernel/random/boot_id"),
   ]);
-  const [bootId, at] = record.text.trim().split(" ");
+  const [bootId, at, recordedHash] = record.text.trim().split(" ");
   const anotherBoot = bootId !== "" && bootId !== boot.text.trim();
   return {
     hash: last.hash,
-    writtenAt: Math.max(...mtimes),
+    writtenAt: !anotherBoot && recordedHash === last.hash ? null : Math.max(...mtimes),
     changedAt: record.mtimeMs === null || anotherBoot ? null : Number(at) || 0,
   };
 }
@@ -779,13 +779,6 @@ export interface HermesPluginState {
   readonly signature: string;
 }
 
-/**
- * How much earlier than its write a file's time can be: the kernel stamps it with
- * its last tick, 10 ms at the slowest. A dashboard started that close to a write
- * counts as started before it: one restart too many, never an old guard kept.
- */
-const FILE_TIME_STEP_MS = 10;
-
 /** Both questions, asked once. Never throws. */
 export async function readHermesPluginState(): Promise<HermesPluginState> {
   const [declaration, loaded, run] = await Promise.all([
@@ -823,10 +816,9 @@ export async function readHermesPluginState(): Promise<HermesPluginState> {
     if (has === false) missing = true;
     else if (has === null) unknown = true;
   }
-  const readFrom = run.startedAtMs === null ? null : run.startedAtMs - FILE_TIME_STEP_MS;
   const guardChangedAt = declaration.guardChangedAt;
   // A start of 0: the dashboard has not been started in this boot, and will read these files.
-  const guardIsNewer = Boolean(guardChangedAt && run.monotonicMs && guardChangedAt > run.monotonicMs - FILE_TIME_STEP_MS);
+  const guardIsNewer = Boolean(guardChangedAt && run.monotonicMs && guardChangedAt > run.monotonicMs);
   const guardUnchecked = guardChangedAt === 0 || (guardChangedAt !== null && run.monotonicMs === undefined);
   const stale = guardIsNewer || missing ? true : running === null || unknown || guardUnchecked ? null : false;
   return {
@@ -836,9 +828,9 @@ export async function readHermesPluginState(): Promise<HermesPluginState> {
     dashboardStartedAt: run.startedAtMs,
     changedAfterStart: guardIsNewer
       ? true
-      : readFrom === null || declaration.changedAt === null
+      : run.startedAtMs === null || declaration.changedAt === null
         ? null
-        : declaration.changedAt > readFrom,
+        : declaration.changedAt > run.startedAtMs,
     guardUnchecked,
     signature: declaration.signature,
   };

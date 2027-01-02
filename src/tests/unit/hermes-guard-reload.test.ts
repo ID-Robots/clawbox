@@ -55,17 +55,18 @@ let systemdTimeouts: number;
 const monotonicMs = () => Number(process.hrtime.bigint()) / 1e6;
 
 /** What clawbox-setup does at every start: this checkout's guard, installed by the real script. */
-function registerMcp(pathFirst = ""): void {
+function registerMcp(extraEnv: Record<string, string> = {}): void {
   const r = spawnSync("bash", [path.join(REPO, "scripts/register-mcp.sh")], {
     encoding: "utf-8",
     env: testEnv({
-      PATH: pathFirst + (process.env.PATH ?? ""),
+      PATH: process.env.PATH ?? "",
       HOME: home,
       CLAWBOX_ROOT: REPO,
       HERMES_CONFIG: path.join(home, ".hermes", "config.yaml"),
       HERMES_BIN: path.join(home, "stub"),
       BUN_BIN: path.join(home, "stub"),
       CLAWBOX_EDITION_FILE: path.join(home, "edition.env"),
+      ...extraEnv,
     }),
   });
   expect(r.status, r.stderr).toBe(0);
@@ -108,7 +109,8 @@ beforeEach(() => {
   if (CAN_RUN) {
     registerMcp();
     earlierGuard(Date.now() - HOUR);
-    fs.utimesSync(config, (Date.now() - HOUR) / 1000, (Date.now() - HOUR) / 1000);
+    // Older than any dashboard here, also once a case sets the clock back.
+    fs.utimesSync(config, (Date.now() - 24 * HOUR) / 1000, (Date.now() - 24 * HOUR) / 1000);
   }
   dashboardStartedMs = monotonicMs() - 10_000;
   systemdTimeouts = 0;
@@ -160,39 +162,48 @@ afterEach(() => {
     expect(bounceMock).toHaveBeenCalledTimes(1);
   });
 
-  /** Installs the new guard; the dashboard starts `ms` before `file` is replaced, or after it when negative. */
-  function dashboardStartsBeforeCopy(ms: number, file = "staff_guard.py"): void {
-    const bin = path.join(home, "bin");
-    fs.mkdirSync(bin);
-    fs.writeFileSync(
-      path.join(bin, "cp"),
-      `#!/usr/bin/env python3
-import os, shutil, sys, time
+  /**
+   * The real installer, slowed down: the dashboard starts `ms` before `file` is
+   * replaced, or after it when negative, and the wall clock jumps by `jump` hours
+   * between that replacement and the record of it.
+   */
+  function dashboardStartsBeforeCopy(ms: number, file = "staff_guard.py", jump = 0): void {
+    fs.writeFileSync(path.join(home, "sitecustomize.py"), `
+import os, time
+replace, clock, copied = os.replace, time.monotonic_ns, []
+wall, wall_ns = time.time, time.time_ns
 def start():
     with open(${JSON.stringify(path.join(home, "started"))}, "w") as out:
-        out.write(str(time.monotonic_ns() / 1e6))
-if len(sys.argv) == 4 and sys.argv[2].endswith("/${file}"):
+        out.write(str(clock() / 1e6))
+def slow_replace(src, dst):
+    if not str(dst).endswith("/${file}"):
+        return replace(src, dst)
     if ${ms} > 0:
         start()
-    time.sleep(max(0, ${ms}) / 1000)
-    shutil.copyfile(sys.argv[2], os.path.join(sys.argv[3], "${file}"))
-    if ${ms} < 0:
-        time.sleep(${-ms} / 1000)
+        time.sleep(${Math.max(0, ms)} / 1000)
+    replace(src, dst)
+    copied.append(dst)
+    time.time = lambda: wall() + ${jump} * 3600
+    time.time_ns = lambda: wall_ns() + ${jump} * 3600 * 10**9
+def slow_clock():
+    now = clock()
+    if ${ms} < 0 and copied:
+        copied.clear()
+        time.sleep(${Math.max(0, -ms)} / 1000)
         start()
-    time.sleep(0.05)
-else:
-    os.environ["PATH"] = os.environ["PATH"].split(":", 1)[1]
-    os.execvp("cp", ["cp", *sys.argv[1:]])
-`,
-      { mode: 0o755 },
-    );
-    registerMcp(`${bin}:`);
+        time.sleep(0.05)
+    return now
+os.replace, time.monotonic_ns = slow_replace, slow_clock
+`);
+    registerMcp({ PYTHONPATH: home });
+    const now = Date.now;
+    if (jump) vi.spyOn(Date, "now").mockImplementation(() => now() + jump * HOUR);
     dashboardStartedMs = Number(fs.readFileSync(path.join(home, "started"), "utf-8"));
     expect(dashboardStartedMs).toBeGreaterThan(0);
   }
 
   it.each([
-    [2, "staff_guard.py"],
+    [1, "staff_guard.py"],
     [5, "staff_guard.py"],
     [100, "staff_guard.py"],
     [2, "org-staff-policy.json"],
@@ -203,16 +214,24 @@ else:
     expect(bounceMock).toHaveBeenCalledTimes(1);
   });
 
-  it.each(["first look", "established watcher"])("restarts it once when the wall clock jumps forward after the copy (%s)", async (who) => {
-    earlierGuard(Date.now() - HOUR, { "staff_guard.py": "old" });
-    let run = webServerStarts();
-    if (who === "established watcher") await run();
-    registerMcp();
-    const now = Date.now;
-    vi.spyOn(Date, "now").mockImplementation(() => now() + HOUR);
-    if (who === "first look") run = webServerStarts();
-    await run();
-    expect(bounceMock).toHaveBeenCalledTimes(1);
+  it.each([
+    [1, "first look"],
+    [1, "established watcher"],
+    [-1, "first look"],
+    [-1, "established watcher"],
+  ])("goes by no wall clock: one that jumps %i h between the copy and its record (%s)", async (jump, who) => {
+    for (const [ms, restarts] of [[1, 1], [-1, 0]]) {
+      earlierGuard(Date.now() - 2 * HOUR, { "staff_guard.py": "old" });
+      dashboardStartedMs = monotonicMs() - 10_000;
+      bounceMock.mockClear();
+      let run = webServerStarts();
+      if (who === "established watcher") await run();
+      dashboardStartsBeforeCopy(ms, "staff_guard.py", jump);
+      if (who === "first look") run = webServerStarts();
+      await run();
+      expect(bounceMock, `started ${ms} ms before the copy`).toHaveBeenCalledTimes(restarts);
+      vi.mocked(Date.now).mockRestore();
+    }
   });
 
   it("restarts nothing for a guard that changed before this boot", async () => {
@@ -221,13 +240,22 @@ else:
     expect(bounceMock).not.toHaveBeenCalled();
   });
 
-  it("leaves a dashboard that started right after the copy, also once the same file is copied again", async () => {
+  it.each([
+    [1, "first look"],
+    [6, "first look"],
+    [50, "first look"],
+    [1, "established watcher"],
+    [6, "established watcher"],
+  ])("leaves a dashboard that started %i ms after the copy, also once the same file is copied again (%s)", async (ms, who) => {
     earlierGuard(Date.now() - HOUR, { "staff_guard.py": "old" });
-    dashboardStartsBeforeCopy(-50);
-    await webServerStarts()();
+    const run = webServerStarts();
+    if (who === "established watcher") await run();
+    dashboardStartsBeforeCopy(-ms);
+    await run(1);
     const code = path.join(guardDir, "staff_guard.py");
     fs.copyFileSync(code, `${code}.new`);
     fs.renameSync(`${code}.new`, code);
+    await run();
     registerMcp();
     await webServerStarts()();
     expect(bounceMock).not.toHaveBeenCalled();

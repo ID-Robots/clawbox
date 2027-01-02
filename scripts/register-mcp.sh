@@ -365,24 +365,41 @@ STAFF_GUARD_DST="$HERMES_PLUGINS_DIR/$STAFF_GUARD_PLUGIN"
 STAFF_GUARD_SOURCES=("$STAFF_GUARD_SRC/__init__.py" "$STAFF_GUARD_SRC/plugin.yaml" "$STAFF_GUARD_SRC/staff_guard.py" "$PROJECT_DIR/config/org-staff-policy.json")
 STAFF_GUARD_INSTALLED=0
 # A file that is already the same is left alone. Once every different one is replaced,
-# the time the last one was written is recorded, as this boot's id and milliseconds on
-# the clock systemd uses (a box without a clock battery steps the other one): a
-# dashboard started before it is restarted to load the new guard
-# (src/lib/hermes-plugin-set.ts). Until then the record is empty, and a copy that was
-# cut off is recorded by the next run. The files' times alone do not say it: an earlier
-# ClawBox copied them anew at every boot, changed or not.
+# the record beside them says when the last one was: this boot's id, milliseconds on the
+# clock systemd uses, and the content's hash. A dashboard started before that is
+# restarted to load the new guard (src/lib/hermes-plugin-set.ts). The clock is read right
+# after the file is in place; file times are not used: an earlier ClawBox copied the same
+# files anew at every boot, and a box without a clock battery steps its wall clock. The
+# record is empty until then; one that a cut-off copy left so gets the time of this run.
 install_staff_guard() {
-  local file record="$STAFF_GUARD_DST/clawbox-changed-at"
-  for file in "${STAFF_GUARD_SOURCES[@]}"; do
-    cmp -s "$file" "$STAFF_GUARD_DST/${file##*/}" && continue
-    : > "$record" && cp -f "$file" "$STAFF_GUARD_DST/" || return 1
-  done
-  [ ! -e "$record" ] || [ -s "$record" ] || python3 -c '
-import os, sys, time
-written = max(os.stat(os.path.join(sys.argv[1], name)).st_mtime_ns for name in sys.argv[2:])
-age = max(0, time.time_ns() - written)
-print(open("/proc/sys/kernel/random/boot_id").read().strip(), (time.monotonic_ns() - age) / 1e6)
-' "$STAFF_GUARD_DST" "${STAFF_GUARD_SOURCES[@]##*/}" > "$record"
+  python3 -c '
+import hashlib, os, sys, time
+folder, sources = sys.argv[1], sys.argv[2:]
+record = os.path.join(folder, "clawbox-changed-at")
+def read(file):
+    try:
+        with open(file, "rb") as data:
+            return data.read()
+    except OSError:
+        return None
+def put(file, content):
+    with open(file + ".new", "wb") as out:
+        out.write(content)
+    os.replace(file + ".new", file)
+guard = [read(source) for source in sources]
+changed = None
+for source, content in zip(sources, guard):
+    file = os.path.join(folder, os.path.basename(source))
+    if read(file) != content:
+        open(record, "w").close()
+        put(file, content)
+        changed = time.monotonic_ns()
+if read(record) == b"":
+    boot = read("/proc/sys/kernel/random/boot_id").decode().strip()
+    at = (changed or time.monotonic_ns()) / 1e6
+    digest = hashlib.sha256(b"".join(guard)).hexdigest()
+    put(record, f"{boot} {at} {digest}\n".encode())
+' "$STAFF_GUARD_DST" "${STAFF_GUARD_SOURCES[@]}"
 }
 
 if [ "${1:-}" = "--config-only" ]; then :
