@@ -62,4 +62,22 @@ describe("a running ingest while the window is minimized (TASK-4061)", () => {
     await waitFor(() => expect(hook.result.current.running).toBeNull());
     expect(onChanged).toHaveBeenCalled();
   });
+
+  it("opens no stream for an answer that comes while it is minimized, and follows the job once it is back", async () => {
+    const { hook, setMinimized } = await start();
+    let arrive = () => {};
+    const late = new Promise<void>((go) => { arrive = go; });
+    const said = { job: { ...job("running"), id: "job-2" } };
+    vi.mocked(fetch).mockImplementationOnce(async () => { await late; return { ok: true, status: 200, headers: new Headers(), json: async () => said } as Response; });
+    act(() => { void hook.result.current.retry("job-1"); });
+    setMinimized(true);
+    await act(async () => { arrive(); await late; });
+    await waitFor(() => expect(hook.result.current.running?.id).toBe("job-2"));
+    expect(Stream.open).toHaveLength(1);
+
+    answer = { running: "job-2", jobs: [said.job] };
+    setMinimized(false);
+    await waitFor(() => expect(Stream.open).toHaveLength(2));
+    expect(Stream.open[1].url).toContain("job-2");
+  });
 });

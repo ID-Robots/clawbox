@@ -71,6 +71,8 @@ export function useIngest(onChanged: () => void) {
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   /** The job being followed, kept while the window is minimized. */
   const followedRef = useRef<string | null>(null);
+  const offScreen = useOffScreen();
+  const offScreenRef = useRef(offScreen);
 
   const loadJobs = useCallback(async () => {
     try {
@@ -128,6 +130,8 @@ export function useIngest(onChanged: () => void) {
       finished(job);
       return;
     }
+    // An answer that came after the window was minimized: followed once it is back.
+    if (offScreenRef.current) return;
     if (typeof EventSource !== "undefined") {
       const es = new EventSource(`${API}/ingest/${encodeURIComponent(job.id)}/events`);
       streamRef.current = es;
@@ -154,8 +158,8 @@ export function useIngest(onChanged: () => void) {
     startPolling(job.id);
   }, [detach, finished, startPolling]);
 
-  const offScreen = useOffScreen();
   useEffect(() => {
+    offScreenRef.current = offScreen;
     if (offScreen) return;
     let alive = true;
     // Back from minimized: the job may have ended meanwhile.

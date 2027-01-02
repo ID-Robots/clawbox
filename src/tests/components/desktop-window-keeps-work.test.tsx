@@ -26,6 +26,19 @@ function answer(body: unknown) {
   return { ok: true, status: 200, headers: new Headers(), json: async () => body, text: async () => (typeof body === "string" ? body : JSON.stringify(body)) };
 }
 
+const VAULT = {
+  initialised: true, plugin: { state: "wired", vault: "/tmp/vault" }, git: { branch: "main", head: null, commits: 1 }, lint: { errors: 0, warnings: 0, ok: true },
+  vault: { path: "/tmp/vault", pages: 1, invalidPages: 0, verifiedPages: 0, claims: 0, domains: [], truncated: false },
+};
+const VAULT_KEPT = {
+  ingest: { exclude: [".git"], skipCodeProjects: true, parallel: 4, folders: [] }, nightly: { enabled: true, time: "03:00" },
+  contradictions: { enabled: true }, domains: [], golden: { enabled: true, maxQuestions: 50 }, verification: { perOwner: 5, outbound: false, languages: [] },
+};
+const VAULT_SETTINGS = {
+  settings: VAULT_KEPT, defaults: VAULT_KEPT,
+  limits: { ingestParallel: { min: 1, max: 256 }, ingestFolders: 20, domains: 100 }, nightly: { nextRunAt: null }, rates: {},
+};
+
 let saved: DesktopState | null = null;
 let fetched: string[] = [];
 
@@ -53,6 +66,8 @@ beforeEach(() => {
     if (url.includes("/setup-api/setup/status")) return answer({ setup_complete: true });
     if (url.includes("/setup-api/harness/active")) return answer({ active: "openclaw", edition: "openclaw", activeKnown: true });
     if (/\/setup-api\/files\/(Documents\/)?notes\.txt$/.test(url)) return answer("saved text");
+    if (url.endsWith("/setup-api/prime-radiant/status")) return answer(VAULT);
+    if (url.endsWith("/setup-api/prime-radiant/settings")) return answer(read ? VAULT_SETTINGS : { ...VAULT_SETTINGS, settings: { ...VAULT_KEPT, ingest: { ...VAULT_KEPT.ingest, exclude: [DRAFT] } } });
     if (url.includes("/setup-api/files?dir=")) {
       const notes = { name: "notes.txt", type: "file", size: 10, modified: ISO };
       const inRoot = new URL(url, "http://box").searchParams.get("dir") === "";
@@ -255,5 +270,56 @@ describe("closing a window", () => {
     expect(screen.queryByTestId("phone-recents")).toBeNull();
     fireEvent.click(within(question(phone)!).getByRole("button", { name: "Cancel" }));
     expect(within(phone).getByRole("textbox", { name: "notes.txt" })).toHaveValue(DRAFT);
+  });
+});
+
+describe("closing Prime Radiant", () => {
+  const app = "prime-radiant";
+  const asked = () => screen.queryByTestId("prime-radiant-discard");
+  const exclude = async () => {
+    fireEvent.click(await within(win(app)!).findByTestId("prime-radiant-exclude-open", {}, { timeout: 5_000 }));
+    return screen.findByTestId("prime-radiant-exclude");
+  };
+  const page = async (name: RegExp) => fireEvent.click(await within(win(app)!).findByRole("button", { name }, { timeout: 10_000 }));
+  async function open() {
+    await desktop({ id: "prime-radiant-1", appId: app });
+    await shown(app);
+    await page(/^Settings$/);
+    return exclude();
+  }
+
+  it("over unsaved settings asks first, from another of its pages too: Cancel keeps both, Discard closes it", async () => {
+    fireEvent.change(await open(), { target: { value: DRAFT } });
+    await page(/^Pages$/);
+    press(app, "Close");
+    fireEvent.click(within(asked()!).getByRole("button", { name: "Cancel" }));
+    expect(asked()).toBeNull();
+    await page(/^Settings$/);
+    expect(await exclude()).toHaveValue(DRAFT);
+
+    press(app, "Close");
+    fireEvent.click(within(asked()!).getByRole("button", { name: "Discard" }));
+    await waitFor(() => expect(win(app)).toBeNull());
+  });
+
+  it("with its settings put back asks nothing, by Undo and by hand", async () => {
+    const box = await open();
+    fireEvent.change(box, { target: { value: DRAFT } });
+    fireEvent.change(box, { target: { value: ".git" } });
+    expect(screen.queryByTestId("prime-radiant-settings-undo")).toBeNull();
+    fireEvent.change(box, { target: { value: DRAFT } });
+    fireEvent.click(screen.getByTestId("prime-radiant-settings-undo"));
+    press(app, "Close");
+    expect(asked()).toBeNull();
+    await waitFor(() => expect(win(app)).toBeNull());
+  });
+
+  it("with its settings saved asks nothing", async () => {
+    fireEvent.change(await open(), { target: { value: DRAFT } });
+    fireEvent.click(screen.getByTestId("prime-radiant-settings-save"));
+    await waitFor(() => expect(screen.queryByTestId("prime-radiant-settings-save")).toBeNull());
+    press(app, "Close");
+    expect(asked()).toBeNull();
+    await waitFor(() => expect(win(app)).toBeNull());
   });
 });
