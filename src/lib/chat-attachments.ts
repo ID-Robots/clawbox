@@ -130,7 +130,7 @@ export type StagingFailure = {
    * The last three are a DROP's: a folder over the drop's limits, a folder
    * with nothing this box can take, and a folder that staged only in part.
    */
-  reason: "tooLarge" | "rejected" | "session" | "box" | "imagesOnly" | "noPictures" | "dropTooBig" | "emptyFolder" | "folderPartial" | "unreadable";
+  reason: "tooLarge" | "rejected" | "session" | "box" | "imagesOnly" | "noPictures" | "dropTooBig" | "emptyFolder" | "folderPartial" | "unreadable" | "notKept";
   /** A vetted message from the box, when it gave one that is safe to show. */
   detail: string | null;
   /** Numbers the line names beside the file (`{count}`, `{total}`, `{size}`). */

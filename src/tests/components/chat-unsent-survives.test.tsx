@@ -1,0 +1,479 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
+import ChatPopup from "@/components/ChatPopup";
+import { resetHarnessCache } from "@/lib/client-harness";
+import { translations } from "@/lib/translations";
+import { installHermesBox, mountHermesChat } from "@/tests/helpers/hermes-chat-box";
+
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
+
+vi.mock("@/lib/i18n", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/i18n")>()),
+  useT: () => ({
+    t: (key: string, params?: Record<string, string | number>) =>
+      Object.entries(params ?? {}).reduce((str, [name, value]) => str.replaceAll(`{${name}}`, String(value)), translations.en[key] ?? key),
+  }),
+}));
+
+/**
+ * A half-written draft and a waiting message survive a reload, and a waiting
+ * message goes out when its chat is free — once (TASK-4296).
+ *
+ * A reload is an unmount and a mount over the same localStorage. The gateway
+ * below ends a run only when the test says so, and answers `hasActiveRun` from
+ * the runs it holds.
+ */
+
+const MAIN = "agent:main:main";
+const LOCAL = "llamacpp/gemma4-e2b-it-q4_0";
+const SEED_TEXT = "Ready when you are.";
+
+type Row = Record<string, unknown>;
+const assistant = (text: string): Row => ({ role: "assistant", content: [{ type: "text", text }], timestamp: Date.now() });
+
+let mainKey = MAIN;
+let histories: Record<string, Row[]> = {};
+/** The run the gateway is on, per session. */
+let running: Record<string, string> = {};
+/** `chat.send` gets no answer: the page goes before one comes. */
+let deaf = false;
+/** Set for a chat on Local AI: how long its conversation is, in tokens. */
+let localTokens = 0;
+/** What the gateway took, in order. A key it has seen starts nothing. */
+const turns: Array<{ key: string; text: string; id: string }> = [];
+const closed: string[] = [];
+let sockets: FakeGatewayWs[] = [];
+
+class FakeGatewayWs {
+  static readonly OPEN = 1;
+  readyState = FakeGatewayWs.OPEN;
+  onmessage: ((event: MessageEvent) => void) | null = null;
+  onclose: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+
+  constructor(public url: string) {
+    sockets.push(this);
+    setTimeout(() => this.emit({ type: "event", event: "connect.challenge", payload: { nonce: "n" } }), 0);
+  }
+
+  send(raw: string) {
+    const frame = JSON.parse(raw) as { type?: string; id: string; method: string; params?: Record<string, unknown> };
+    if (frame.type !== "req") return;
+    const params = frame.params ?? {};
+    const key = String(params.sessionKey);
+    if (frame.method === "connect") {
+      this.respond(frame.id, { snapshot: { sessionDefaults: { mainSessionKey: mainKey } } });
+    } else if (frame.method === "chat.history") {
+      this.respond(frame.id, { messages: histories[key] ?? [], sessionInfo: { hasActiveRun: key in running } });
+    } else if (frame.method === "chat.send") {
+      const id = String(params.idempotencyKey);
+      turns.push({ key, text: String(params.message), id });
+      if (deaf) return;
+      running[key] = id;
+      histories[key] = [...(histories[key] ?? []), { role: "user", content: [{ type: "text", text: params.message }], timestamp: Date.now(), idempotencyKey: `${id}:user` }];
+      this.respond(frame.id, { runId: id, status: "started" });
+    } else if (frame.method === "sessions.describe") {
+      this.respond(frame.id, { session: { key: params.key, totalTokens: params.key === MAIN ? localTokens : 0, contextTokens: 32768 } });
+    } else {
+      if (frame.method === "sessions.delete") closed.push(String(params.key));
+      this.respond(frame.id, {});
+    }
+  }
+
+  close() { this.onmessage = null; }
+  addEventListener() {}
+  removeEventListener() {}
+
+  private respond(id: string, payload: unknown) {
+    setTimeout(() => this.emit({ type: "res", id, ok: true, payload }), 0);
+  }
+
+  emit(data: unknown) {
+    this.onmessage?.({ data: JSON.stringify(data) } as MessageEvent);
+  }
+}
+
+/** The run in `key` answers and ends, on every open page. */
+async function answer(key: string, text: string) {
+  const runId = running[key];
+  delete running[key];
+  histories[key] = [...(histories[key] ?? []), { ...assistant(text), idempotencyKey: runId }];
+  await act(async () => {
+    for (const ws of sockets) ws.emit({ type: "event", event: "chat", payload: { sessionKey: key, runId, state: "final", message: assistant(text) } });
+  });
+  await settle();
+}
+
+function installFetch() {
+  vi.stubGlobal("fetch", vi.fn(async (input: unknown) => {
+    const url = String(input);
+    const json = (body: unknown) => ({ ok: true, status: 200, json: async () => body });
+    if (url.includes("/setup-api/gateway/ws-config")) return json({ token: "t", wsUrl: "ws://localhost/gw" });
+    if (url.includes("/setup-api/harness/active")) return json({ active: "openclaw", edition: "openclaw" });
+    if (url.includes("/setup-api/chat/model") && localTokens) {
+      const local = { id: LOCAL, label: "Gemma 4 Local", model: LOCAL, provider: "llamacpp", available: true, settingsSection: "localAi", isLocal: true };
+      return json({ options: [local], activeOptionId: LOCAL, activeModel: LOCAL, activeLabel: local.label, activeSource: "local", primary: null, local: { ...local, contextWindow: 32768 } });
+    }
+    if (url.includes("/setup-api/chat/model")) return json({ options: [], activeOptionId: "" });
+    if (url.includes("/setup-api/chat/spoken-history")) return json({ items: [] });
+    if (url.includes("/setup-api/chat/attachments")) return json({ ok: true, name: "plan.png", path: "/media/chat-attachments/plan.png" });
+    return json({});
+  }));
+}
+
+async function settle(ms = 40) {
+  await act(async () => { await new Promise((r) => setTimeout(r, ms)); });
+}
+
+/** Open the page as this person: `null` is the owner. */
+async function open(chatUser: string | null = null) {
+  mainKey = chatUser ? `agent:main:clawbox-user-${chatUser}` : MAIN;
+  const page = render(<ChatPopup isOpen onClose={() => {}} chatUser={chatUser} />);
+  await waitFor(() => expect(sockets.length).toBeGreaterThan(0));
+  await settle(80);
+  return page;
+}
+
+/** The page goes, and a new one comes in the same browser. */
+async function reload(chatUser: string | null = null) {
+  cleanup();
+  sockets = [];
+  deaf = false;
+  resetHarnessCache();
+  return open(chatUser);
+}
+
+const box = () => screen.getByRole("textbox") as HTMLTextAreaElement;
+const write = (text: string) => fireEvent.change(box(), { target: { value: text } });
+async function say(text: string) {
+  write(text);
+  fireEvent.keyDown(box(), { key: "Enter" });
+  await settle();
+}
+const waiting = () => screen.queryAllByTestId("chat-queued-send").map((el) => (el.textContent ?? "").replace(/^schedule|close$/g, ""));
+const sentTexts = () => turns.map((turn) => turn.text);
+const activeTab = () => screen.getAllByTestId("chat-tab").find((el) => el.getAttribute("aria-selected") === "true")!.getAttribute("data-session-key") as string;
+async function newTab(): Promise<string> {
+  await waitFor(() => expect(screen.getByTestId("chat-new-tab")).not.toBeDisabled());
+  fireEvent.click(screen.getByTestId("chat-new-tab"));
+  await settle();
+  return activeTab();
+}
+async function show(key: string) {
+  fireEvent.click(screen.getAllByTestId("chat-tab").find((el) => el.getAttribute("data-session-key") === key)!);
+  await settle(80);
+  expect(activeTab()).toBe(key);
+}
+const kept = () => Object.keys(window.localStorage).filter((key) => key.includes(":unsent:"));
+/** As if the last page had taken the message for sending this long ago. */
+function takenAgo(ms: number) {
+  for (const key of kept()) {
+    const record = JSON.parse(window.localStorage.getItem(key)!) as { queue: Array<{ sent?: number }> };
+    for (const item of record.queue) if (item.sent) item.sent = Date.now() - ms;
+    window.localStorage.setItem(key, JSON.stringify(record));
+  }
+}
+
+beforeEach(() => {
+  histories = { [MAIN]: [assistant(SEED_TEXT)] };
+  running = {};
+  deaf = false;
+  localTokens = 0;
+  turns.length = 0;
+  closed.length = 0;
+  sockets = [];
+  window.localStorage.clear();
+  resetHarnessCache();
+  Element.prototype.scrollIntoView = vi.fn();
+  vi.stubGlobal("WebSocket", FakeGatewayWs as unknown as typeof WebSocket);
+  installFetch();
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  window.localStorage.clear();
+  resetHarnessCache();
+});
+
+describe("what was not sent yet survives a reload (TASK-4296)", () => {
+  it("brings the draft and the waiting message back to the same person and chat, and to nobody else", async () => {
+    await open();
+    await say("plan my week");
+    await say("and the weekend");
+    write("half a sent");
+    expect(waiting()).toEqual(["and the weekend"]);
+
+    // Someone else signs in on this browser.
+    await reload("maria");
+    expect(box().value).toBe("");
+    expect(waiting()).toEqual([]);
+
+    // The same person is back; the first message is still being answered.
+    await reload();
+    expect(box().value).toBe("half a sent");
+    expect(waiting()).toEqual(["and the weekend"]);
+    expect(sentTexts()).toEqual(["plan my week"]);
+
+    // Another chat of theirs shows neither.
+    const tab = await newTab();
+    expect(box().value).toBe("");
+    expect(waiting()).toEqual([]);
+    await show(MAIN);
+    expect(box().value).toBe("half a sent");
+
+    // Its chat is free now: it goes out, and the draft stays a draft.
+    await answer(MAIN, "Here is the week.");
+    expect(turns.map(({ key, text }) => [key, text])).toEqual([[MAIN, "plan my week"], [MAIN, "and the weekend"]]);
+    expect(box().value).toBe("half a sent");
+    expect(tab).not.toBe(MAIN);
+  });
+
+  it("goes out after a reload that found its chat free", async () => {
+    await open();
+    await say("plan my week");
+    await say("and the weekend");
+    // Answered while no page was open.
+    cleanup();
+    delete running[MAIN];
+    await reload();
+    await waitFor(() => expect(sentTexts()).toEqual(["plan my week", "and the weekend"]));
+    expect(waiting()).toEqual([]);
+  });
+
+  it("does not bring back a message that was sent or cancelled, nor anything of a closed chat", async () => {
+    await open();
+    const tab = await newTab();
+    await say("in the tab");
+    await say("waits in the tab");
+    write("tab draft");
+    await show(MAIN);
+    await say("plan my week");
+    await say("goes out");
+    await say("called off");
+    expect(waiting()).toEqual(["goes out", "called off"]);
+    fireEvent.click(screen.getAllByTestId("chat-queued-send")[1].querySelector("button:last-of-type")!);
+    await answer(MAIN, "Here is the week.");
+    expect(waiting()).toEqual([]);
+
+    expect(kept().some((key) => key.endsWith(tab))).toBe(true);
+    await show(tab);
+    expect(box().value).toBe("tab draft");
+    fireEvent.click(screen.getByTestId("chat-tab-close"));
+    await waitFor(() => expect(closed).toEqual([tab]));
+    await settle();
+    expect(kept()).toEqual([]);
+
+    await reload();
+    await answer(MAIN, "Done.");
+    await settle();
+    expect(waiting()).toEqual([]);
+    expect(box().value).toBe("");
+    expect(sentTexts()).toEqual(["in the tab", "plan my week", "goes out"]);
+  });
+
+  it("sends a waiting message once from two open pages", async () => {
+    await open();
+    await say("plan my week");
+    await say("first");
+    await say("second");
+    await reload();
+    // A second window of the same browser.
+    render(<ChatPopup isOpen onClose={() => {}} />);
+    await waitFor(() => expect(waiting()).toEqual(["first", "second", "first", "second"]));
+    await settle(80);
+
+    await answer(MAIN, "Here is the week.");
+    await settle(80);
+    expect(sentTexts()).toEqual(["plan my week", "first"]);
+    await answer(MAIN, "First done.");
+    await settle(80);
+    expect(sentTexts()).toEqual(["plan my week", "first", "second"]);
+    await answer(MAIN, "Second done.");
+    await settle(80);
+    expect(sentTexts()).toEqual(["plan my week", "first", "second"]);
+    expect(waiting()).toEqual([]);
+  });
+
+  it("does not send a message whose file is gone, and says so", async () => {
+    await open();
+    await say("plan my week");
+    const file = new File([new Uint8Array([1])], "plan.png", { type: "image/png" });
+    fireEvent.paste(box(), { clipboardData: { items: [{ kind: "file", type: "image/png", getAsFile: () => file }] } });
+    await waitFor(() => expect(screen.getByTestId("chat-attachments")).toBeInTheDocument());
+    await say("what is in this picture");
+    await say("the next question");
+
+    cleanup();
+    delete running[MAIN];
+    await reload();
+    await settle(80);
+    // The one behind it is not held up by it.
+    expect(sentTexts()).toEqual(["plan my week", "the next question"]);
+    await answer(MAIN, "Answered.");
+    expect(sentTexts()).toEqual(["plan my week", "the next question"]);
+    const chip = screen.getByTestId("chat-queued-send");
+    expect(chip).toHaveTextContent("what is in this picture");
+    expect(chip).toHaveTextContent("plan.png is no longer attached. Add it again before you send.");
+
+    // Its words go back to the message box, with the same note, and are not sent.
+    fireEvent.click(screen.getByTestId("chat-queued-edit"));
+    await settle();
+    expect(box().value).toBe("what is in this picture");
+    expect(screen.getByTestId("chat-attachment-error")).toHaveTextContent("plan.png is no longer attached.");
+    expect(waiting()).toEqual([]);
+    expect(sentTexts()).toHaveLength(2);
+  });
+
+  it("keeps a message as a draft when nobody can say whether it was sent", async () => {
+    await open();
+    await say("plan my week");
+    await say("maybe sent");
+    write("half a sent");
+    deaf = true;
+    await answer(MAIN, "Here is the week.");
+    expect(sentTexts()).toEqual(["plan my week", "maybe sent"]);
+
+    takenAgo(60_000);
+    await reload();
+    expect(box().value).toBe("maybe sent\n\nhalf a sent");
+    expect(waiting()).toEqual([]);
+    expect(sentTexts()).toEqual(["plan my week", "maybe sent"]);
+  });
+
+  it("drops one the conversation already holds", async () => {
+    await open();
+    await say("plan my week");
+    await say("it arrived");
+    deaf = true;
+    await answer(MAIN, "Here is the week.");
+    histories[MAIN].push({ role: "user", content: [{ type: "text", text: "it arrived" }], timestamp: Date.now(), idempotencyKey: `${turns[1].id}:user` });
+    await reload();
+    expect(box().value).toBe("");
+    expect(waiting()).toEqual([]);
+    expect(kept()).toEqual([]);
+    expect(sentTexts()).toEqual(["plan my week", "it arrived"]);
+  });
+
+  it("keeps one that waits on the long-conversation card of Local AI, until the card lets it go", async () => {
+    localTokens = 100_000;
+    histories[MAIN].push(assistant("A very long story."));
+    running[MAIN] = "from-before";
+    window.localStorage.setItem(`clawbox-chat-tabs:unsent:${MAIN}`, JSON.stringify({ draft: "", files: [], queue: [{ id: "waits", text: "what is 17 × 23", asked: true }] }));
+    const held = async () => {
+      await open();
+      await screen.findByTestId("chat-local-ai-long-chat");
+      await answer(MAIN, "Done.");
+      await waitFor(() => expect(screen.getByTestId("chat-local-ai-long-chat-pending")).toHaveTextContent("what is 17 × 23"));
+    };
+    await held();
+    expect(turns).toEqual([]);
+    takenAgo(60_000);
+    await reload();
+    expect(box().value).toBe("what is 17 × 23");
+    expect(turns).toEqual([]);
+
+    // Asked in a new chat from the card, it is nowhere kept any more.
+    cleanup();
+    sockets = [];
+    resetHarnessCache();
+    running[MAIN] = "another";
+    window.localStorage.setItem(`clawbox-chat-tabs:unsent:${MAIN}`, JSON.stringify({ draft: "", files: [], queue: [{ id: "waits", text: "what is 17 × 23", asked: true }] }));
+    await held();
+    fireEvent.click(screen.getByTestId("chat-local-ai-long-chat-new"));
+    await waitFor(() => expect(sentTexts()).toEqual(["what is 17 × 23"]));
+    await settle();
+    expect(turns[0].key).not.toBe(MAIN);
+    expect(kept()).toEqual([]);
+  });
+});
+
+describe("a waiting message of a chat in the background (TASK-4296)", () => {
+  it("goes out when that chat's answer ends, in order, each once", async () => {
+    await open();
+    await say("plan my week");
+    await say("first");
+    await say("second");
+    await newTab();
+    write("typed elsewhere");
+    await settle();
+
+    await answer(MAIN, "Here is the week.");
+    expect(sentTexts()).toEqual(["plan my week", "first"]);
+    await answer(MAIN, "First done.");
+    expect(turns.map((turn) => turn.key)).toEqual([MAIN, MAIN, MAIN]);
+    expect(sentTexts()).toEqual(["plan my week", "first", "second"]);
+    // The chat on screen is untouched by it.
+    expect(box().value).toBe("typed elsewhere");
+    expect(screen.queryByText("first")).toBeNull();
+
+    // Back there: the last one is being answered, each question shown once.
+    await show(MAIN);
+    expect(waiting()).toEqual([]);
+    expect(screen.getAllByText("first")).toHaveLength(1);
+    expect(screen.getAllByText("second")).toHaveLength(1);
+    await answer(MAIN, "Second done.");
+    await screen.findByText("Second done.");
+    await settle();
+    expect(sentTexts()).toHaveLength(3);
+    expect(kept().filter((key) => key.endsWith(MAIN))).toEqual([]);
+  });
+
+  it("goes out after a reload too, from a chat nobody opened again", async () => {
+    await open();
+    await say("plan my week");
+    await say("first");
+    await newTab();
+    await reload();
+    expect(activeTab()).not.toBe(MAIN);
+    expect(sentTexts()).toEqual(["plan my week"]);
+    await answer(MAIN, "Here is the week.");
+    await waitFor(() => expect(turns.map(({ key, text }) => [key, text])).toEqual([[MAIN, "plan my week"], [MAIN, "first"]]));
+  });
+
+  it("goes out of a chat whose own window was closed, and not before that window while it is open", async () => {
+    await open();
+    const tab = await newTab();
+    await show(MAIN);
+    const own = render(<ChatPopup isOpen onClose={() => {}} windowSession={tab} windowTitle="Chat" />);
+    await settle(80);
+    const composer = within(own.container).getByRole("textbox");
+    for (const text of ["in its window", "first", "second"]) {
+      fireEvent.change(composer, { target: { value: text } });
+      fireEvent.keyDown(composer, { key: "Enter" });
+      await settle();
+    }
+    await answer(tab, "Answered.");
+    await settle(1_200);
+    expect(sentTexts()).toEqual(["in its window", "first"]);
+    expect(within(own.container).getByText("first")).toBeInTheDocument();
+
+    own.unmount();
+    await answer(tab, "First done.");
+    await waitFor(() => expect(sentTexts()).toEqual(["in its window", "first", "second"]));
+    await settle(1_200);
+    expect(sentTexts()).toHaveLength(3);
+  });
+
+  it("does the same on Hermes, whose answer comes with the request", async () => {
+    vi.unstubAllGlobals();
+    const hermes = installHermesBox();
+    const release: Array<() => void> = [];
+    hermes.chatResponse = () => new Promise((resolve) => {
+      release.push(() => resolve({ ok: true, status: 200, headers: new Headers({ "content-type": "application/json" }), json: async () => ({ text: "Done.", harness: "hermes" }) }));
+    });
+    await mountHermesChat(hermes);
+    const texts = () => hermes.chatPosts.map((post) => [post.sessionKey, post.message]);
+    await say("plan my week");
+    await say("first");
+    await newTab();
+    expect(texts()).toEqual([["desktop", "plan my week"]]);
+    await act(async () => release[0]());
+    await settle(80);
+    expect(texts()).toEqual([["desktop", "plan my week"], ["desktop", "first"]]);
+    await act(async () => release[1]());
+    await settle(80);
+    expect(texts()).toHaveLength(2);
+    expect(kept()).toEqual([]);
+  });
+});

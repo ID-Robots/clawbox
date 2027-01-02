@@ -106,6 +106,8 @@ export interface LocalAiLongChatOptions {
 export interface LocalAiLongChat {
   /** The card for the conversation on screen, while the chat is on Local AI. */
   offer: LongChatOffer | null;
+  /** Every conversation's card, drawn or not. */
+  offers: Record<string, LongChatOffer>;
   /** When the conversation on screen started shortening (0: it is not). */
   shorteningSince: number;
   /** What the status line of the running turn names (see `localTurnPhase`). */
@@ -113,8 +115,9 @@ export interface LocalAiLongChat {
   /**
    * A turn is about to start in `key`. True when it is HELD for the owner's
    * choice instead — the caller must then not send it; false when it may go.
+   * `behind`: in a chat that is not on screen, whose turn this hook does not follow.
    */
-  admitTurn: (key: string, pending: LongChatPending) => boolean;
+  admitTurn: (key: string, pending: LongChatPending, behind?: boolean) => boolean;
   /** Every gateway `agent` frame of the conversation on screen. */
   noteAgentFrame: (payload: unknown) => void;
   startNewChat: () => void;
@@ -215,8 +218,9 @@ export function useLocalAiLongChat(options: LocalAiLongChatOptions): LocalAiLong
     return () => { cancelled = true; };
   }, [adapter, onLocalAi, connected, activeKey, sending, historyMark, localWindow, measureEpoch]);
 
-  const admitTurn = useCallback((key: string, pending: LongChatPending): boolean => {
+  const admitTurn = useCallback((key: string, pending: LongChatPending, behind = false): boolean => {
     if (!optsRef.current.onLocalAi) {
+      if (behind) return false;
       turnRef.current = null;
       setTurnLong(false);
       return false;
@@ -224,6 +228,7 @@ export function useLocalAiLongChat(options: LocalAiLongChatOptions): LocalAiLong
     const verdict = fitRef.current.get(key);
     const held = shorteningRef.current?.key === key || Boolean(verdict?.long && !verdict.dismissed);
     if (!held) {
+      if (behind) return false;
       turnRef.current = { key, pending };
       setTurnLong(Boolean(verdict?.long));
       return false;
@@ -353,6 +358,7 @@ export function useLocalAiLongChat(options: LocalAiLongChatOptions): LocalAiLong
 
   return {
     offer: onLocalAi ? offers[activeKey] ?? null : null,
+    offers,
     shorteningSince: shortening && shortening.key === activeKey ? shortening.since : 0,
     phase,
     admitTurn,
