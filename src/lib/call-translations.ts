@@ -308,7 +308,7 @@ const bg: CallTranslations = {
   "call.wake.setupDismiss": "Затвори",
   "call.wake.setupLeave": "Довърши по-късно",
   "call.wake.setupAbout": "Започнете разговор, като кажете „{phrase}“. Изберете фраза за събуждане и научете ClawBox да разпознава гласа ви.",
-  "call.wake.setupDismissHint": "„Затвори“ спира тези напомняния. Пак можете да я настроите в {path}.",
+  "call.wake.setupDismissHint": "„Затвори“ спира тези напомняния. Можете да я настроите и по-късно в {path}.",
   "call.wake.setupLater": "Напомни ми по-късно",
   "call.wake.setupNow": "Настрой сега",
   "call.wake.setupMic": "Когато натиснете бутона, браузърът ще поиска достъп до микрофона. Разрешете го. Микрофонът е включен само докато записвате.",

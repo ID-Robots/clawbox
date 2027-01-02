@@ -573,7 +573,7 @@ const table: Record<string, string> = {
   "call.wake.say": "Кажете „{phrase}“ сега ({at} от {of})",
   "call.wake.setupAbout": "Започнете разговор, като кажете „{phrase}“. Изберете фраза за събуждане и научете ClawBox да разпознава гласа ви.",
   "call.wake.setupDismiss": "Затвори",
-  "call.wake.setupDismissHint": "„Затвори“ спира тези напомняния. Пак можете да я настроите в {path}.",
+  "call.wake.setupDismissHint": "„Затвори“ спира тези напомняния. Можете да я настроите и по-късно в {path}.",
   "call.wake.setupFinish": "Готово",
   "call.wake.setupHeard": "„{phrase}“ беше разпозната.",
   "call.wake.setupIsOn": "Фразата за събуждане е включена в този браузър.",
