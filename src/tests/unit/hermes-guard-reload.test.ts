@@ -1,21 +1,27 @@
+import { spawnSync } from "child_process";
 import fs from "fs";
 import os from "os";
 import path from "path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { saveEnv } from "@/tests/helpers/env";
+import { saveEnv, testEnv } from "@/tests/helpers/env";
 
 /**
  * An update that ships a new clawbox_staff_guard reaches the RUNNING dashboard:
- * the real watcher over a real ~/.hermes, with systemd and the restart stubbed.
+ * the real register-mcp.sh and the real watcher over a temporary ~/.hermes, with
+ * systemd and the restart stubbed.
  */
 
+// Starts a real process (bash / python3).
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
+
+const OURS = vi.hoisted(() => ["clawbox_email_directives", "clawbox_local_lean", "clawbox_staff_guard", "clawbox_spend_cap"]);
 const execFileMock = vi.hoisted(() => vi.fn());
 vi.mock("child_process", async (importOriginal) => ({
   ...(await importOriginal<typeof import("child_process")>()),
   execFile: execFileMock,
 }));
 vi.mock("@/lib/hermes-dashboard-rpc", () => ({
-  dashboardRpc: async (method: string) => (method === "plugins.list" ? { plugins: [{ name: "clawbox_staff_guard" }] } : null),
+  dashboardRpc: async (method: string) => (method === "plugins.list" ? { plugins: OURS.map((name) => ({ name })) } : null),
 }));
 const bounceMock = vi.hoisted(() => vi.fn());
 const unitStateMock = vi.hoisted(() => vi.fn());
@@ -35,17 +41,40 @@ import {
 } from "@/lib/hermes-plugin-reload";
 
 const HOUR = 3_600_000;
+const REPO = path.resolve(__dirname, "../../..");
+const GUARD_FILES = ["__init__.py", "plugin.yaml", "staff_guard.py", "org-staff-policy.json"];
+const CAN_RUN =
+  process.platform !== "win32" && spawnSync("python3", ["-c", "import yaml"], { stdio: "ignore" }).status === 0;
+
 let home: string;
 let guardDir: string;
 let restoreEnv: () => void;
+/** When systemd says the dashboard started, and how many times it does not answer first. */
 let dashboardStartedAt: number;
+let systemdTimeouts: number;
 
-/** The guard as register-mcp.sh installs it, its files written at `at`. */
-function installGuard(code: string, at: number, table = "{}"): void {
-  fs.mkdirSync(guardDir, { recursive: true });
-  const files = { "__init__.py": "init", "plugin.yaml": "name: clawbox_staff_guard", "staff_guard.py": code, "org-staff-policy.json": table };
-  for (const [name, text] of Object.entries(files)) {
-    fs.writeFileSync(path.join(guardDir, name), text);
+/** What clawbox-setup does at every start: this checkout's guard, installed by the real script. */
+function registerMcp(): void {
+  const r = spawnSync("bash", [path.join(REPO, "scripts/register-mcp.sh")], {
+    encoding: "utf-8",
+    env: testEnv({
+      PATH: process.env.PATH ?? "",
+      HOME: home,
+      CLAWBOX_ROOT: REPO,
+      HERMES_CONFIG: path.join(home, ".hermes", "config.yaml"),
+      HERMES_BIN: path.join(home, "stub"),
+      BUN_BIN: path.join(home, "stub"),
+      CLAWBOX_EDITION_FILE: path.join(home, "edition.env"),
+    }),
+  });
+  expect(r.status, r.stderr).toBe(0);
+}
+
+/** The guard as an earlier ClawBox left it: its files copied at `at`, and no record of a change. */
+function earlierGuard(at: number, changed: Record<string, string> = {}): void {
+  fs.rmSync(path.join(guardDir, "clawbox-changed-at"), { force: true });
+  for (const name of GUARD_FILES) {
+    if (name in changed) fs.writeFileSync(path.join(guardDir, name), changed[name]);
     fs.utimesSync(path.join(guardDir, name), at / 1000, at / 1000);
   }
 }
@@ -70,10 +99,20 @@ beforeEach(() => {
   process.env.HOME = home;
   delete process.env.HERMES_HOME;
   process.env.CLAWBOX_EDITION = "hermes";
-  installGuard("old", Date.now() - HOUR);
-  fs.writeFileSync(path.join(home, ".hermes", "config.yaml"), "plugins:\n  enabled:\n    - clawbox_staff_guard\n");
+  fs.mkdirSync(path.join(home, ".hermes"));
+  fs.writeFileSync(path.join(home, "edition.env"), "CLAWBOX_EDITION=hermes\n");
+  fs.writeFileSync(path.join(home, "stub"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  const config = path.join(home, ".hermes", "config.yaml");
+  fs.writeFileSync(config, "model:\n  default: m\n");
+  if (CAN_RUN) {
+    registerMcp();
+    earlierGuard(Date.now() - HOUR);
+    fs.utimesSync(config, (Date.now() - HOUR) / 1000, (Date.now() - HOUR) / 1000);
+  }
   dashboardStartedAt = Date.now() - 10_000;
-  execFileMock.mockReset().mockImplementation((_bin: string, _args: string[], _opts: unknown, cb: (e: null, r: { stdout: string }) => void) => {
+  systemdTimeouts = 0;
+  execFileMock.mockReset().mockImplementation((_bin: string, _args: string[], _opts: unknown, cb: (e: Error | null, r?: { stdout: string }) => void) => {
+    if (systemdTimeouts-- > 0) return cb(new Error("timed out"));
     const monotonicUsec = Math.round((os.uptime() * 1_000 - (Date.now() - dashboardStartedAt)) * 1_000);
     cb(null, { stdout: `ExecMainStartTimestampMonotonic=${monotonicUsec}\n` });
   });
@@ -89,39 +128,47 @@ afterEach(() => {
   fs.rmSync(home, { recursive: true, force: true });
 });
 
-describe("a new guard on a box whose dashboard keeps running", () => {
-  it("restarts the dashboard once when the guard's code changes under it", async () => {
-    const run = webServerStarts();
-    await run();
-    expect(bounceMock).not.toHaveBeenCalled();
-    installGuard("new", Date.now() - 1_000);
-    await run();
-    expect(bounceMock).toHaveBeenCalledTimes(1);
-  });
-
-  it("restarts it once when only the policy table changes", async () => {
-    const run = webServerStarts();
-    await run();
-    installGuard("old", Date.now() - 1_000, '{"hermes":{}}');
-    await run();
-    expect(bounceMock).toHaveBeenCalledTimes(1);
-  });
+(CAN_RUN ? describe : describe.skip)("a new guard on a box whose dashboard keeps running", () => {
+  for (const file of ["staff_guard.py", "org-staff-policy.json"]) {
+    it(`restarts the dashboard once when ${file} changes under it`, async () => {
+      earlierGuard(Date.now() - HOUR, { [file]: "{}" });
+      const run = webServerStarts();
+      await run();
+      expect(bounceMock).not.toHaveBeenCalled();
+      registerMcp();
+      await run();
+      expect(bounceMock).toHaveBeenCalledTimes(1);
+    });
+  }
 
   it("restarts it once on the first boot after the update, when nothing was recorded, and not at the next", async () => {
-    installGuard("new", Date.now() - 1_000);
+    earlierGuard(Date.now() - HOUR, { "staff_guard.py": "old" });
+    registerMcp();
     await webServerStarts()();
     expect(bounceMock).toHaveBeenCalledTimes(1);
+    registerMcp();
     await webServerStarts()();
     expect(bounceMock).toHaveBeenCalledTimes(1);
   });
 
-  it("restarts nothing for an identical guard, copied again or left alone", async () => {
+  it("asks again on that boot when systemd does not say when the dashboard started", async () => {
+    earlierGuard(Date.now() - HOUR, { "staff_guard.py": "old" });
+    registerMcp();
+    systemdTimeouts = 3;
+    await webServerStarts()(10);
+    expect(bounceMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("restarts nothing for an identical guard, whoever copied it again and whenever", async () => {
+    // An earlier ClawBox copied the same files anew after the dashboard started.
+    earlierGuard(Date.now() - 1_000);
+    registerMcp();
     const run = webServerStarts();
     await run();
-    installGuard("old", Date.now() - 1_000);
+    // Copied again under the watcher, and the next web server over that.
+    earlierGuard(Date.now());
     await run();
-    // The next web server, over the files register-mcp.sh left alone.
-    installGuard("old", Date.now() - HOUR);
+    registerMcp();
     await webServerStarts()();
     expect(bounceMock).not.toHaveBeenCalled();
   });
@@ -134,21 +181,50 @@ describe("a new guard on a box whose dashboard keeps running", () => {
     expect(bounceMock).not.toHaveBeenCalled();
   });
 
-  it("restarts nothing while the dashboard is not running, nor once it was started on the new guard", async () => {
+  it("restarts nothing while the dashboard is not running, at the first look or later", async () => {
     unitStateMock.mockResolvedValue("down");
-    installGuard("new", Date.now() - 1_000);
+    earlierGuard(Date.now() - HOUR, { "staff_guard.py": "old" });
+    registerMcp();
     const run = webServerStarts();
     await run();
-    installGuard("newer", Date.now());
+    earlierGuard(Date.now(), { "staff_guard.py": "newer" });
     await run();
+    expect(bounceMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["before the change is seen", 0, "running"],
+    ["inside the debounce", 1, "running"],
+    ["inside the debounce, still starting at its end", 1, "starting"],
+  ])("restarts nothing when a stopped dashboard is started on the new guard %s", async (_when, ticksBefore, unit) => {
+    earlierGuard(Date.now() - HOUR, { "staff_guard.py": "old" });
+    unitStateMock.mockResolvedValue("down");
+    const run = webServerStarts();
+    await run();
+    registerMcp();
+    await run(ticksBefore);
+    unitStateMock.mockResolvedValue(unit);
+    if (unit === "starting") await run(3);
     unitStateMock.mockResolvedValue("running");
+    dashboardStartedAt = Date.now() + 5;
+    await run();
+    expect(bounceMock).not.toHaveBeenCalled();
+  });
+
+  it("restarts nothing when a stopped dashboard is started right after the first look", async () => {
+    earlierGuard(Date.now() - HOUR, { "staff_guard.py": "old" });
+    registerMcp();
+    unitStateMock.mockResolvedValue("down");
+    const run = webServerStarts();
+    await run(1);
+    unitStateMock.mockResolvedValue("running");
+    dashboardStartedAt = Date.now() + 5;
     await run();
     expect(bounceMock).not.toHaveBeenCalled();
   });
 
   it("does not watch at all on an OpenClaw box", () => {
     process.env.CLAWBOX_EDITION = "openclaw";
-    installGuard("new", Date.now() - 1_000);
     expect(startHermesPluginWatcher()).toBe(false);
     expect(bounceMock).not.toHaveBeenCalled();
   });

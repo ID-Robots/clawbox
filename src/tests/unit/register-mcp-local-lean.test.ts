@@ -133,7 +133,7 @@ d("register-mcp.sh — the staff guard", () => {
     const r = run();
     expect(r.status).toBe(0);
     const dir = path.join(pluginsDir, STAFF);
-    expect(fs.readdirSync(dir).sort()).toEqual(["__init__.py", "clawbox-paths.json", "org-staff-policy.json", "plugin.yaml", "staff_guard.py"]);
+    expect(fs.readdirSync(dir).sort()).toEqual(["__init__.py", "clawbox-changed-at", "clawbox-paths.json", "org-staff-policy.json", "plugin.yaml", "staff_guard.py"]);
     expect(fs.readFileSync(path.join(dir, "org-staff-policy.json"), "utf-8")).toBe(fs.readFileSync(path.join(REPO, "config/org-staff-policy.json"), "utf-8"));
     expect(JSON.parse(fs.readFileSync(path.join(dir, "clawbox-paths.json"), "utf-8"))).toEqual({ attachments: path.join(REPO, "data/chat-media/chat-attachments"), mediaOwners: path.join(REPO, "data/chat-media-owners.json"), checkout: REPO, apartSince: expect.any(Number) });
     const enabled = (readConfig().plugins as { enabled: string[] }).enabled;
@@ -151,15 +151,19 @@ d("register-mcp.sh — the staff guard", () => {
     expect(JSON.parse(fs.readFileSync(record, "utf-8"))).toEqual({ ...first, apartSince: 1_790_000_000 });
   });
 
-  it("leaves an identical file alone, so its time says when the guard last changed, and replaces a changed one", () => {
+  it("leaves an identical file alone, and records when it replaced a changed one", () => {
     run();
     const code = path.join(pluginsDir, STAFF, "staff_guard.py");
     const table = path.join(pluginsDir, STAFF, "org-staff-policy.json");
+    const record = path.join(pluginsDir, STAFF, "clawbox-changed-at");
+    const first = fs.readFileSync(record, "utf-8");
+    run();
+    expect(fs.readFileSync(record, "utf-8")).toBe(first);
     fs.appendFileSync(table, " ");
     for (const file of [code, table]) fs.utimesSync(file, 1_000, 1_000);
     expect(run().status).toBe(0);
     expect(fs.statSync(code).mtimeMs).toBe(1_000_000);
-    expect(fs.statSync(table).mtimeMs).toBeGreaterThan(1_000_000);
+    expect(Number(fs.readFileSync(record, "utf-8"))).toBeGreaterThan(Number(first));
     expect(fs.readFileSync(table, "utf-8")).toBe(fs.readFileSync(path.join(REPO, "config/org-staff-policy.json"), "utf-8"));
   });
 });

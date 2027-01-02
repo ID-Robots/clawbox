@@ -50,20 +50,21 @@ function installLedgerPath(): string {
 const GUARD_FILES = ["__init__.py", "plugin.yaml", "staff_guard.py", "org-staff-policy.json"];
 
 /**
- * The guard's content hash, and when that content was put there: register-mcp.sh
- * leaves an identical file alone. A guard that is not whole (a copy that failed
- * takes it away) keeps the last hash seen: nothing newer is there to load, and a
- * restart would only lose the guard that is running.
+ * The guard's content hash, when its files were last written, and when
+ * register-mcp.sh last replaced one that differed (null: never, as far as this
+ * ClawBox knows). A guard that is not whole (a copy that failed takes it away)
+ * keeps the last hash seen: nothing newer is there to load, and a restart would
+ * only lose the guard that is running.
  */
-async function readInstalledGuard(): Promise<{ hash: string; changedAt: number | null }> {
+async function readInstalledGuard(): Promise<{ hash: string; writtenAt: number | null; changedAt: number | null }> {
+  const dir = path.join(hermesHome(), "plugins", "clawbox_staff_guard");
   const last = processStore("clawbox.hermes-guard-hash", () => ({ hash: "" }));
-  const files = await Promise.all(
-    GUARD_FILES.map((name) => readIfPresent(path.join(hermesHome(), "plugins", "clawbox_staff_guard", name))),
-  );
+  const files = await Promise.all(GUARD_FILES.map((name) => readIfPresent(path.join(dir, name))));
   const mtimes = files.map((f) => f.mtimeMs).filter((m): m is number => m !== null);
-  if (mtimes.length < files.length) return { hash: last.hash, changedAt: null };
+  if (mtimes.length < files.length) return { hash: last.hash, writtenAt: null, changedAt: null };
   last.hash = crypto.createHash("sha256").update(JSON.stringify(files.map((f) => f.text))).digest("hex");
-  return { hash: last.hash, changedAt: Math.max(...mtimes) };
+  const changedAt = Number((await readIfPresent(path.join(dir, "clawbox-changed-at"))).text);
+  return { hash: last.hash, writtenAt: Math.max(...mtimes), changedAt: changedAt > 0 ? changedAt : null };
 }
 
 function hermesConfigPath(): string {
@@ -175,7 +176,7 @@ export interface HermesPluginDeclaration {
   readonly signature: string;
   /** Newest mtime of the inputs, for reporting only. Null when unreadable. */
   readonly changedAt: number | null;
-  /** When the installed guard's content last changed. Null when it is not whole. */
+  /** When the installed guard's content last changed. Null when that is not recorded. */
   readonly guardChangedAt: number | null;
 }
 
@@ -381,7 +382,7 @@ export async function readHermesPluginDeclaration(): Promise<HermesPluginDeclara
     )
     .digest("hex")
     .slice(0, 32);
-  const mtimes = [ledger.mtimeMs, config.mtimeMs, guard.changedAt].filter((m): m is number => m !== null);
+  const mtimes = [ledger.mtimeMs, config.mtimeMs, guard.writtenAt].filter((m): m is number => m !== null);
   return {
     names,
     enabled,
@@ -400,7 +401,7 @@ export async function readHermesPluginDeclaration(): Promise<HermesPluginDeclara
  * by yesterday's process must never count as loaded by today's. Same idiom, and
  * the same reason, as `readSwapInvocationId` in `src/lib/harness-swap.ts`.
  */
-async function dashboardRun(): Promise<{ invocationId: string | null; startedAtMs: number | null }> {
+async function dashboardRun(): Promise<{ invocationId: string | null; startedAtMs: number | null; answered?: boolean }> {
   const { stdout } = await execFileAsync(
     "/usr/bin/systemctl",
     ["show", HERMES_DASHBOARD_UNIT, "--property=InvocationID,ExecMainStartTimestampMonotonic"],
@@ -425,6 +426,7 @@ async function dashboardRun(): Promise<{ invocationId: string | null; startedAtM
   return {
     invocationId: /^[0-9a-f]{8,}$/i.test(id) ? id : null,
     startedAtMs,
+    answered: props.ExecMainStartTimestampMonotonic !== undefined,
   };
 }
 
@@ -710,7 +712,7 @@ export interface HermesPluginState {
    *
    * THE ONE EXCEPTION is ClawBox's own guard: the registry names a plugin and not
    * its version, so a guard whose content changed after the process started makes
-   * this true as well. Nothing but an update moves those files' times.
+   * this true as well, by the time register-mcp.sh recorded for that change.
    *
    * ONE-DIRECTIONAL on purpose: a name the box declares that the process does
    * not have. A plugin the process carries that the declaration no longer names
@@ -757,6 +759,8 @@ export interface HermesPluginState {
    * same reason. The watcher's first look requires both.
    */
   readonly changedAfterStart: boolean | null;
+  /** The guard has changed at some time, and systemd did not say when the dashboard started. */
+  readonly guardUnchecked: boolean;
   /** The declaration's content hash, so a caller can record what it acted on. */
   readonly signature: string;
 }
@@ -766,7 +770,7 @@ export async function readHermesPluginState(): Promise<HermesPluginState> {
   const [declaration, loaded, run] = await Promise.all([
     readHermesPluginDeclaration(),
     readLoadedHermesPlugins().catch(() => null),
-    dashboardRun().catch(() => ({ invocationId: null, startedAtMs: null })),
+    dashboardRun().catch(() => ({ invocationId: null, startedAtMs: null, answered: false })),
   ]);
   const running = loaded === null ? null : new Set(loaded);
   // THE NAME↔KEY MAP IS ASKED FOR ONLY WHEN IT IS NEEDED. A declared name that
@@ -800,7 +804,8 @@ export async function readHermesPluginState(): Promise<HermesPluginState> {
   }
   const guardIsNewer =
     run.startedAtMs !== null && declaration.guardChangedAt !== null && declaration.guardChangedAt > run.startedAtMs;
-  const stale = guardIsNewer ? true : running === null ? null : missing ? true : unknown ? null : false;
+  const guardUnchecked = declaration.guardChangedAt !== null && !run.answered;
+  const stale = guardIsNewer || missing ? true : running === null || unknown || guardUnchecked ? null : false;
   return {
     declared: declaration.names,
     loaded,
@@ -810,6 +815,7 @@ export async function readHermesPluginState(): Promise<HermesPluginState> {
       run.startedAtMs === null || declaration.changedAt === null
         ? null
         : declaration.changedAt > run.startedAtMs,
+    guardUnchecked,
     signature: declaration.signature,
   };
 }

@@ -82,7 +82,8 @@ beforeEach(() => {
     declared: ["superpowers"],
     loaded: ["superpowers"],
     stale: false,
-    changedAfterStart: false,
+    // The dashboard runs since before the changes these cases make.
+    changedAfterStart: true,
     dashboardStartedAt: 1,
     signature: "sig:superpowers",
   });

@@ -279,6 +279,7 @@ export async function reloadHermesPlugins(
     stale: null,
     dashboardStartedAt: null,
     changedAfterStart: null,
+    guardUnchecked: false,
     signature: signature ?? "",
   });
 
@@ -317,6 +318,9 @@ export interface ReloadOptions {
    */
   readonly signature?: string;
 }
+
+/** The baseline of a first look that found the running dashboard behind: no signature equals it. */
+const BASELINE_UNREAD = "unread";
 
 /** What one `tick()` decided. Named so a test — and a journal — can read it. */
 export type HermesPluginTick =
@@ -423,17 +427,20 @@ export function createHermesPluginWatcher(
         // watcher that bounced the chat over what it could not establish would
         // be worse than one that waits for the next real change.
         const state = await readHermesPluginState().catch(() => null);
+        // A changed guard is never taken for loaded because systemd was too slow
+        // to say when the dashboard started: the next tick asks again.
+        if (state?.guardUnchecked) return "unreadable";
         if (state?.stale !== true || state.changedAfterStart !== true) {
           shared.baseline = declaration.signature;
           return "baseline";
         }
         console.log("[hermes/plugin-watch] the running dashboard is behind ~/.hermes; a restart is owed");
-        // A baseline IS recorded — the sentinel, which no content hash can be
+        // A baseline IS recorded — a sentinel, which no content hash can be
         // (`readHermesPluginDeclaration` answers 32 hex characters). Without one
         // this branch would be re-entered on every tick and the window it opens
         // would never close. What it says is exactly true: whatever the running
         // dashboard loaded, it is not what is on disk.
-        shared.baseline = BASELINE_BEHIND;
+        shared.baseline = BASELINE_UNREAD;
         pending = { signature: declaration.signature, since: now() };
         return "waiting";
       }
@@ -463,14 +470,23 @@ export function createHermesPluginWatcher(
 
       const acted = pending.signature;
 
-      // NO DASHBOARD RUNS, so nothing holds the old files and the next start reads
-      // these. A bounce could not start it, and a retry left open would stop it
-      // the moment somebody did.
-      if (shared.awaiting !== acted && (await hermesDashboardUnitState().catch(() => "unknown")) === "down") {
-        shared.baseline = acted;
-        pending = null;
-        retryDelayMs = 0;
-        return "unchanged";
+      // IS THERE A PROCESS THAT HOLDS THE OLD FILES? Not when the unit is down (the
+      // next start reads these, and a bounce could not start it), and not when the
+      // dashboard was started after the files were written, inside this window or
+      // before the change was seen. One that is just starting is looked at again.
+      // A restart another caller is owed (BASELINE_BEHIND) is not judged by file
+      // times: what a restore put back can carry old ones.
+      if (shared.awaiting !== acted) {
+        const unit = await hermesDashboardUnitState().catch(() => "unknown" as const);
+        if (unit === "starting" || unit === "restarting") return "waiting";
+        const state =
+          unit === "down" || shared.baseline === BASELINE_BEHIND ? null : await readHermesPluginState().catch(() => null);
+        if (unit === "down" || (state?.changedAfterStart === false && state.stale !== true)) {
+          shared.baseline = acted;
+          pending = null;
+          retryDelayMs = 0;
+          return "unchanged";
+        }
       }
 
       // A BOUNCE ALREADY TAKEN FOR THIS SIGNATURE IS RECONCILED, NOT REPEATED.
