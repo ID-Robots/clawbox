@@ -610,7 +610,8 @@ async function writeStaffMcpGrants(openclawHome: string, mcp: ReadonlyMap<string
  * effort, never throws. Their sessions were deleted through the gateway first
  * (src/lib/user-chats.ts). Of a person's own agent on a home box nothing is
  * deleted: its workspace and its state, the conversations included, are moved
- * to `<OpenClaw home>/person-removed/<name>-<time>/`.
+ * to `<OpenClaw home>/person-removed/<name>-<time>/`. While `org_mode` is not
+ * on, what is left of their staff agent from before is set aside the same way.
  */
 export async function forgetStaffAgent(username: string): Promise<void> {
   const id = staffAgentId(username);
@@ -623,13 +624,18 @@ export async function forgetStaffAgent(username: string): Promise<void> {
   try {
     const { OPENCLAW_HOME } = await import("@/lib/openclaw-config");
     const kept = path.join(OPENCLAW_HOME, "person-removed", `${username}-${Date.now()}`);
-    for (const [from, name] of [[personWorkspaceDir(OPENCLAW_HOME, username), "workspace"], [path.join(OPENCLAW_HOME, "agents", `${personAgentId(username)}`), "agent"]]) {
+    const staff = [[staffWorkspaceDir(OPENCLAW_HOME, username), "staff-workspace"], [path.join(OPENCLAW_HOME, "agents", id), "staff-agent"]];
+    const onOrgBox = (await readOrgModeStrict()) === true;
+    for (const [from, name] of [
+      [personWorkspaceDir(OPENCLAW_HOME, username), "workspace"],
+      [path.join(OPENCLAW_HOME, "agents", `${personAgentId(username)}`), "agent"],
+      ...(onOrgBox ? [] : staff),
+    ]) {
       if (!fs.existsSync(from)) continue;
       await fsp.mkdir(kept, { recursive: true, mode: 0o700 });
       await fsp.rename(from, path.join(kept, name));
     }
-    await fsp.rm(staffWorkspaceDir(OPENCLAW_HOME, username), { recursive: true, force: true });
-    await fsp.rm(path.join(OPENCLAW_HOME, "agents", id), { recursive: true, force: true });
+    if (onOrgBox) for (const [dir] of staff) await fsp.rm(dir, { recursive: true, force: true });
   } catch (err) {
     console.error(`[org-staff] could not remove ${username}'s workspace:`, err instanceof Error ? err.message : err);
   }

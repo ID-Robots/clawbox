@@ -7,6 +7,8 @@
 // one case table through both.
 
 const crypto = require("crypto");
+const fs = require("fs");
+const path = require("path");
 const table = require("../config/org-staff-policy.json");
 const person = table.personOpenclaw;
 
@@ -164,9 +166,26 @@ function staffGuardEnabled(config) {
   return !!entry && typeof entry === "object" && entry.enabled === true;
 }
 
+/** What the guard needs to load and to judge, as gateway-pre-start.sh installs it. */
+const STAFF_GUARD_FILES = ["openclaw.plugin.json", "package.json", "index.mjs", "staff-guard.mjs", "org-staff-policy.json"];
+/**
+ * Beside them, the fingerprint of the copy that passed gateway-pre-start.sh's
+ * check (it loads, and refuses a person what it must). The relay starts a
+ * person's turn only while the installed files still have it.
+ */
+const STAFF_GUARD_MARKER = "clawbox-guard-checked";
+
+/** The fingerprint of the guard installed in `dir`; throws when a file of it is missing. */
+function staffGuardFingerprint(dir) {
+  const sha = (data) => crypto.createHash("sha256").update(data).digest("hex");
+  return sha(STAFF_GUARD_FILES.map((name) => sha(fs.readFileSync(path.join(dir, name)))).join("\n"));
+}
+
 module.exports = {
   STAFF_GUARD_PLUGIN_ID,
+  STAFF_GUARD_MARKER,
   staffGuardEnabled,
+  staffGuardFingerprint,
   STAFF_AGENT_PREFIX,
   STAFF_SLASH_COMMANDS,
   staffAgentId,

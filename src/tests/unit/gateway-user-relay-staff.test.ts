@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createRequire } from "module";
 import fs from "fs";
 import os from "os";
@@ -13,6 +13,10 @@ import { personAgentEntry, staffAgentEntry } from "@/lib/org-staff-agents";
 // carries no model or tool override, and a turn no routing or tool fields.
 
 const requireCjs = createRequire(import.meta.url);
+const { STAFF_GUARD_MARKER, staffGuardFingerprint } = requireCjs("../../../scripts/org-staff-policy.js") as {
+  STAFF_GUARD_MARKER: string;
+  staffGuardFingerprint(dir: string): string;
+};
 const relay = requireCjs("../../../scripts/gateway-user-relay.js") as {
   createRelayState(username: string, options?: { staffAgent?: string | null; staffReady?: () => boolean }): Record<string, unknown> & { connectId: string | null; connected: boolean };
   filterClientFrame(state: unknown, frame: unknown): {
@@ -353,12 +357,19 @@ describe("a person's chat on a home box (TASK-4317)", () => {
     expect(relay.filterClientFrame(admin, frame)).toEqual({ toGateway: frame });
   });
 
+  /** The guard as gateway-pre-start.sh leaves it: ClawBox's files, the table beside them, and the marker of the copy that passed its check. */
+  const installGuard = (dir: string) => {
+    const guard = path.join(dir, "extensions", "clawbox-staff-guard");
+    fs.cpSync(path.resolve("scripts/openclaw-plugins/clawbox-staff-guard"), guard, { recursive: true });
+    fs.copyFileSync(path.resolve("config/org-staff-policy.json"), path.join(guard, "org-staff-policy.json"));
+    fs.writeFileSync(path.join(guard, STAFF_GUARD_MARKER), staffGuardFingerprint(guard));
+    return guard;
+  };
+
   it("is ready only with their agent's own lists and a guard that knows where ClawBox keeps its data", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "relay-person-"));
     const file = path.join(dir, "openclaw.json");
-    const guard = path.join(dir, "extensions", "clawbox-staff-guard");
-    fs.mkdirSync(guard, { recursive: true });
-    fs.writeFileSync(path.join(guard, "index.mjs"), "export default {}\n");
+    const guard = installGuard(dir);
     const write = (entry: unknown) => fs.writeFileSync(file, JSON.stringify({ agents: { entries: { main: {}, [PERSON]: entry } }, plugins: { entries: { "clawbox-staff-guard": { enabled: true } } } }));
     const ready = () => relay.staffReadyReader(file, PERSON)();
     const entry = personAgentEntry(dir, "alice") as { tools: { allow: string[]; deny: string[] } };
@@ -376,5 +387,39 @@ describe("a person's chat on a home box (TASK-4317)", () => {
     write({ ...entry, tools: { ...entry.tools, deny: [] } });
     expect(ready()).toBe(false);
     fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  describe("while the installed guard is not the one that passed its check", () => {
+    let dir: string;
+    let guard: string;
+    let reply: () => ReturnType<typeof relay.filterClientFrame>;
+    beforeEach(() => {
+      dir = fs.mkdtempSync(path.join(os.tmpdir(), "relay-guard-"));
+      guard = installGuard(dir);
+      fs.writeFileSync(path.join(guard, "clawbox-paths.json"), JSON.stringify({ mediaOwners: "/x", checkout: "/y" }));
+      const file = path.join(dir, "openclaw.json");
+      fs.writeFileSync(file, JSON.stringify({ agents: { entries: { main: {}, [PERSON]: personAgentEntry(dir, "alice") } }, plugins: { entries: { "clawbox-staff-guard": { enabled: true } } } }));
+      const ready = relay.staffReadyReader(file, PERSON);
+      reply = () => relay.filterClientFrame(person(ready()), turn("hello"));
+      expect(reply().toGateway).toMatchObject({ method: "chat.send" });
+    });
+    afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+    it.each([
+      ["its rules are missing", "staff-guard.mjs", null],
+      ["its rules are broken", "staff-guard.mjs", "export const broken = (;\n"],
+      ["its entry point is missing", "index.mjs", null],
+      ["its manifest is missing", "openclaw.plugin.json", null],
+      ["its table is missing", "org-staff-policy.json", null],
+      ["its table is empty", "org-staff-policy.json", "{}"],
+      ["its table cannot be read", "org-staff-policy.json", "{ not json"],
+      ["no check was recorded", STAFF_GUARD_MARKER, null],
+      ["the check was another copy's", STAFF_GUARD_MARKER, "0".repeat(64)],
+      ["the record is empty", STAFF_GUARD_MARKER, ""],
+    ])("is refused, and nothing is forwarded: %s", (_, name, content) => {
+      if (content === null) fs.rmSync(path.join(guard, name));
+      else fs.writeFileSync(path.join(guard, name), content);
+      expect(nothingSent(reply())).toMatch(/being set up/);
+    });
   });
 });

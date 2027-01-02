@@ -173,4 +173,59 @@ describe("the people of a home box", () => {
     await sync();
     expect(fs.existsSync(path.join(person("maria"), "MEMORY.md"))).toBe(false);
   });
+
+  it("deletes none of a person's files either when organisation mode was switched on before they were removed", async () => {
+    const removed = path.join(OPENCLAW_HOME, "person-removed");
+    const state = path.join(OPENCLAW_HOME, "agents", "clawbox-person-maria");
+    // Removed while the switch is on, and after it was switched off again.
+    for (const last of [true, false]) {
+      fs.rmSync(removed, { recursive: true, force: true });
+      h.users = [user("maria")];
+      h.orgMode = false;
+      await sync();
+      fs.writeFileSync(path.join(person("maria"), "MEMORY.md"), "maria's fact");
+      fs.mkdirSync(state, { recursive: true });
+      fs.writeFileSync(path.join(state, "chats"), "what maria said");
+      for (const on of last ? [true] : [true, false]) {
+        h.orgMode = on;
+        h.config = { agents: { entries: { main: {}, "clawbox-person-maria": {} } } };
+        await sync();
+        expect(fs.readFileSync(path.join(person("maria"), "MEMORY.md"), "utf-8")).toBe("maria's fact");
+      }
+      h.users = [];
+      h.gateway.length = 0;
+      await forget("maria");
+      expect(h.gateway).toContainEqual(["agents.delete", { agentId: "clawbox-person-maria", deleteFiles: false }]);
+      const [kept] = fs.readdirSync(removed);
+      expect(fs.readFileSync(path.join(removed, kept, "workspace", "MEMORY.md"), "utf-8")).toBe("maria's fact");
+      expect(fs.readFileSync(path.join(removed, kept, "agent", "chats"), "utf-8")).toBe("what maria said");
+    }
+  });
+
+  it("sets a staff workspace left from a time as an organisation box aside too; on an organisation box it goes, as before", async () => {
+    const removed = path.join(OPENCLAW_HOME, "person-removed");
+    const staff = path.join(OPENCLAW_HOME, "staff", "maria");
+    const state = path.join(OPENCLAW_HOME, "agents", "clawbox-staff-maria");
+    // `null`: the switch cannot be read, and then nothing is deleted.
+    for (const last of [false, null, true]) {
+      fs.rmSync(removed, { recursive: true, force: true });
+      h.config = { agents: { entries: { main: {} } } };
+      h.users = [user("maria")];
+      h.orgMode = true;
+      await sync();
+      fs.writeFileSync(path.join(staff, "MEMORY.md"), "what maria's work is");
+      fs.mkdirSync(state, { recursive: true });
+      fs.writeFileSync(path.join(state, "index"), "her index");
+      h.orgMode = last;
+      await sync();
+      h.users = [];
+      await forget("maria");
+      expect(fs.existsSync(staff)).toBe(false);
+      expect(fs.existsSync(state)).toBe(false);
+      const kept = fs.existsSync(removed) ? fs.readdirSync(removed).map((name) => path.join(removed, name)) : [];
+      const read = (...parts: string[]) => kept.map((dir) => path.join(dir, ...parts)).filter((file) => fs.existsSync(file)).map((file) => fs.readFileSync(file, "utf-8"));
+      expect(read("staff-workspace", "MEMORY.md"), String(last)).toEqual(last === true ? [] : ["what maria's work is"]);
+      expect(read("staff-agent", "index"), String(last)).toEqual(last === true ? [] : ["her index"]);
+    }
+  });
 });

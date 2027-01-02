@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { personAgentEntry } from "@/lib/org-staff-agents";
 import { testEnv } from "@/tests/helpers/env";
 
 // Starts real processes (bash, python3, node): vitest's 5 s default is not enough
@@ -65,6 +67,7 @@ beforeEach(() => {
   mkdirSync(path.join(root, "config"), { recursive: true });
   cpSync(path.join(REPO, "scripts", "openclaw-plugins", PLUGIN_ID), path.join(root, "scripts", "openclaw-plugins", PLUGIN_ID), { recursive: true });
   cpSync(path.join(REPO, "config", "org-staff-policy.json"), path.join(root, "config", "org-staff-policy.json"));
+  cpSync(path.join(REPO, "scripts", "org-staff-policy.js"), path.join(root, "scripts", "org-staff-policy.js"));
   mkdirSync(openclawHome, { recursive: true });
   writeFileSync(configPath, JSON.stringify({ plugins: { entries: {} } }, null, 2));
 });
@@ -78,13 +81,54 @@ d("gateway-pre-start.sh — the staff guard", () => {
     const r = run();
     expect(r.status).toBe(0);
     const target = path.join(openclawHome, "extensions", PLUGIN_ID);
-    expect(readdirSync(target).sort()).toEqual(["clawbox-paths.json", "index.mjs", "openclaw.plugin.json", "org-staff-policy.json", "package.json", "staff-guard.mjs"]);
+    expect(readdirSync(target).sort()).toEqual(["clawbox-guard-checked", "clawbox-paths.json", "index.mjs", "openclaw.plugin.json", "org-staff-policy.json", "package.json", "staff-guard.mjs"]);
     // Where ClawBox records whose upload each staged attachment is, for the
     // guard's "only their own attachments" rule, and where ClawBox itself is,
     // which a person's own agent never opens (TASK-4317).
     expect(JSON.parse(readFileSync(path.join(target, "clawbox-paths.json"), "utf-8"))).toEqual({ mediaOwners: path.join(root, "data", "chat-media-owners.json"), checkout: root });
     expect(JSON.parse(readFileSync(configPath, "utf-8")).plugins.entries[PLUGIN_ID].enabled).toBe(true);
     expect(r.stderr).toBe("");
+  });
+
+  // The relay (scripts/gateway-user-relay.js) starts a person's turn only on a copy that passed this check.
+  describe("the record of a copy that passed (TASK-4317)", () => {
+    const relay = createRequire(import.meta.url)("../../../scripts/gateway-user-relay.js") as { staffReadyReader(configPath: string, agentId: string): () => boolean };
+    const marker = () => path.join(openclawHome, "extensions", PLUGIN_ID, "clawbox-guard-checked");
+    const shipped = (name: string) => (name === "org-staff-policy.json" ? path.join(root, "config", name) : path.join(root, "scripts", "openclaw-plugins", PLUGIN_ID, name));
+    /** As the roster sync leaves the config for one person. */
+    const ready = () => {
+      const config = JSON.parse(readFileSync(configPath, "utf-8"));
+      writeFileSync(configPath, JSON.stringify({ ...config, agents: { entries: { main: {}, "clawbox-person-alice": personAgentEntry(openclawHome, "alice") } } }));
+      return relay.staffReadyReader(configPath, "clawbox-person-alice")();
+    };
+
+    it("is written, and the relay goes by it", () => {
+      expect(run().stderr).toBe("");
+      expect(ready()).toBe(true);
+    });
+
+    it.each([
+      ["rules that do not load", "staff-guard.mjs", "export const broken = (;\n"],
+      ["rules that refuse nothing", "staff-guard.mjs", "export const PERSON_PREFIX = '', staffDenyMessage = () => '', staffOfficeReadParams = () => null, staffToolCallDenyReason = () => null;\n"],
+      ["an empty table", "org-staff-policy.json", "{}"],
+    ])("is taken away again when the next start installs %s", (_, name, content) => {
+      expect(run().status).toBe(0);
+      expect(existsSync(marker())).toBe(true);
+      writeFileSync(shipped(name), content);
+      const r = run();
+      expect(r.status).toBe(0);
+      expect(r.stderr).toContain("did not load or did not refuse");
+      expect(existsSync(marker())).toBe(false);
+      expect(ready()).toBe(false);
+    });
+
+    it("is taken away when the next start can install nothing", () => {
+      expect(run().status).toBe(0);
+      rmSync(shipped("staff-guard.mjs"));
+      expect(run().status).toBe(0);
+      expect(existsSync(marker())).toBe(false);
+      expect(ready()).toBe(false);
+    });
   });
 
   it("says so, and never stops the gateway, when the table is missing from the checkout", () => {

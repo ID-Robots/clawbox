@@ -9963,6 +9963,10 @@ fi
 CLAWBOX_STAFF_GUARD_ID="clawbox-staff-guard"
 CLAWBOX_STAFF_GUARD_SRC="$CLAWBOX_ROOT/scripts/openclaw-plugins/$CLAWBOX_STAFF_GUARD_ID"
 CLAWBOX_STAFF_GUARD_DST="$OPENCLAW_HOME_DIR/extensions/$CLAWBOX_STAFF_GUARD_ID"
+# The record of the copy that passed the check below (scripts/org-staff-policy.js,
+# STAFF_GUARD_MARKER). Gone before anything is installed and written again only
+# by a check that passes: without it the chat relay sends no person's turn.
+rm -f "$CLAWBOX_STAFF_GUARD_DST/clawbox-guard-checked" 2>/dev/null || true
 install_clawbox_hook_plugin "$CLAWBOX_STAFF_GUARD_ID" "$CLAWBOX_STAFF_GUARD_DST" \
   "a member of staff's file tools on an organisation box are held only by their agent's own tool policy" \
   "$CLAWBOX_STAFF_GUARD_SRC/openclaw.plugin.json" \
@@ -9987,7 +9991,7 @@ fi
 # owner's agent alone.
 CLAWBOX_STAFF_GUARD_NODE="$(command -v node 2>/dev/null || true)"
 if [ "$CLAWBOX_HOOK_PLUGIN_READY" = "1" ] && [ -n "$CLAWBOX_STAFF_GUARD_NODE" ]; then
-  if ! CLAWBOX_STAFF_GUARD_DST="$CLAWBOX_STAFF_GUARD_DST" "$CLAWBOX_STAFF_GUARD_NODE" --input-type=module -e '
+  if ! CLAWBOX_ROOT="$CLAWBOX_ROOT" CLAWBOX_STAFF_GUARD_DST="$CLAWBOX_STAFF_GUARD_DST" "$CLAWBOX_STAFF_GUARD_NODE" --input-type=module -e '
     const dir = process.env.CLAWBOX_STAFF_GUARD_DST;
     const plugin = (await import(`${dir}/index.mjs`)).default;
     const hooks = [];
@@ -10022,8 +10026,12 @@ if [ "$CLAWBOX_HOOK_PLUGIN_READY" = "1" ] && [ -n "$CLAWBOX_STAFF_GUARD_NODE" ];
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
+    // All of it held: this very copy may judge a person.
+    const { createRequire } = await import("node:module");
+    const { STAFF_GUARD_MARKER, staffGuardFingerprint } = createRequire(`${process.env.CLAWBOX_ROOT}/`)("./scripts/org-staff-policy.js");
+    fs.writeFileSync(`${dir}/${STAFF_GUARD_MARKER}`, staffGuardFingerprint(dir), { mode: 0o600 });
   ' 2>&1; then
-    echo "  WARNING: the installed $CLAWBOX_STAFF_GUARD_ID plugin did not load or did not refuse a staff write — a member of staff's file tools are held only by their agent's own tool policy" >&2
+    echo "  WARNING: the installed $CLAWBOX_STAFF_GUARD_ID plugin did not load or did not refuse what it must — a member of staff's file tools are held only by their agent's own tool policy, and nobody but the owner can chat on a home box" >&2
   fi
 fi
 

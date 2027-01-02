@@ -122,6 +122,7 @@ const { chatLimitSentence } = require("./user-limits.js");
 const {
   EARLIER_CHAT_SENTENCE,
   SETTING_UP_SENTENCE,
+  STAFF_GUARD_MARKER,
   STAFF_GUARD_PLUGIN_ID,
   isPersonAgentId,
   isPersonCatalogueCommand,
@@ -133,6 +134,7 @@ const {
   staffAgentConfigured,
   staffCommandRefusal,
   staffGuardEnabled,
+  staffGuardFingerprint,
   staffMessageVerdict,
 } = require("./org-staff-policy.js");
 
@@ -1157,8 +1159,10 @@ function relayUserChat({ clientWs, username, connectUpstream, token, identity, s
  * without it)? Re-read when the file changes (its mtime), so a roster the
  * owner's switch just wrote is seen on the next turn; an unreadable file is
  * "not ready". A person's agent (home box) asks for its own lists, and for a
- * guard that knows persons: one an older ClawBox installed has no opinion on
- * their calls. The one that does has `checkout` recorded beside it.
+ * guard that passed gateway-pre-start.sh's check and is still that very copy
+ * (`staffGuardFingerprint`): one with a file missing or broken does not load,
+ * or cannot judge, and one an older ClawBox installed has no opinion on a
+ * person's calls. `checkout`, recorded beside it, is the folder it keeps shut.
  */
 function staffReadyReader(configPath, agentId) {
   const guard = path.join(path.dirname(configPath), "extensions", STAFF_GUARD_PLUGIN_ID, "index.mjs");
@@ -1182,7 +1186,10 @@ function staffReadyReader(configPath, agentId) {
       if (!ready) return false;
       // The guard's own entry point, opened rather than looked for.
       fs.closeSync(fs.openSync(guard, "r"));
-      return !isPersonAgentId(agentId) || typeof JSON.parse(fs.readFileSync(path.join(path.dirname(guard), "clawbox-paths.json"), "utf-8")).checkout === "string";
+      if (!isPersonAgentId(agentId)) return true;
+      const dir = path.dirname(guard);
+      return fs.readFileSync(path.join(dir, STAFF_GUARD_MARKER), "utf-8") === staffGuardFingerprint(dir)
+        && typeof JSON.parse(fs.readFileSync(path.join(dir, "clawbox-paths.json"), "utf-8")).checkout === "string";
     } catch {
       seen = null;
       return false;
