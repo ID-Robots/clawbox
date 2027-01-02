@@ -462,6 +462,20 @@ describe("a save of a file that was opened", () => {
     }
   });
 
+  it("takes the same save again when its first answer was lost", async () => {
+    for (const [as, dir, folder] of VIEWS) {
+      who.current = as;
+      const version = await open(dir);
+      const first = await save(dir, "mine", version);
+      const again = await save(dir, "mine", version);
+      expect(again.status, as.username).toBe(200);
+      expect((await again.json()).version, as.username).toBe((await first.json()).version);
+      expect(fs.readFileSync(path.join(folder, "doc.txt"), "utf-8"), as.username).toBe("mine");
+      // Another text by the old version is still refused.
+      expect((await save(dir, "more", version)).status, as.username).toBe(409);
+    }
+  });
+
   it("answers the version it saved, which the next save goes by; `*` saves over anything", async () => {
     for (const [as, dir, folder] of VIEWS) {
       who.current = as;

@@ -63,7 +63,11 @@ function fileVersion(target: string): string | null {
     if (!stat.isFile() || stat.size > VERSIONED_MAX_BYTES) return null;
     const hash = crypto.createHash("sha256");
     const chunk = Buffer.allocUnsafe(64 * 1024);
-    for (let got = 0; (got = fs.readSync(fd, chunk)) > 0;) hash.update(chunk.subarray(0, got));
+    for (let got = 0, all = 0; (got = fs.readSync(fd, chunk)) > 0;) {
+      // It may have grown since its size was asked.
+      if ((all += got) > VERSIONED_MAX_BYTES) return null;
+      hash.update(chunk.subarray(0, got));
+    }
     return hash.digest("hex");
   } catch {
     return null;
@@ -168,7 +172,12 @@ export async function commitUploadTemp(
   if (replaced?.isFile()) fs.chmodSync(/* turbopackIgnore: true */ tempReal, replaced.mode & 0o7777);
   // Compared and renamed with nothing awaited in between, and in one rename: the
   // name holds the old file or the new one at every moment.
-  if (opened !== undefined && opened !== "*" && fileVersion(target) !== opened) throw new UploadClash(path.basename(target), "changed");
+  if (opened !== undefined && opened !== "*") {
+    const now = fileVersion(target);
+    // The very bytes sent are there already: this save, sent again because its answer was lost.
+    const sentBefore = now !== null && now === version;
+    if (now !== opened && !sentBefore) throw new UploadClash(path.basename(target), "changed");
+  }
   fs.renameSync(/* turbopackIgnore: true */ tempReal, target);
   return { target, replacedBytes, landedBytes, version };
 }

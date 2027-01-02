@@ -389,7 +389,10 @@ export default function RemoteControlPanel() {
   const [installState, setInstallState] = useState<"idle" | "installing" | "failed">("idle");
   const [installError, setInstallError] = useState<string | null>(null);
 
+  /** Counts the status requests: only the newest may change what is shown. */
+  const statusRead = useRef(0);
   const fetchStatus = useCallback(async (): Promise<StatusResponse | null> => {
+    const read = ++statusRead.current;
     try {
       const res = await fetch("/setup-api/portal/status", { cache: "no-store" });
       if (!res.ok) throw new Error(`Status ${res.status}`);
@@ -397,11 +400,13 @@ export default function RemoteControlPanel() {
       if (!data?.tunnel || typeof data.tunnel.installed !== "boolean") {
         throw new Error(t("remoteControl.loadFailed"));
       }
+      if (read !== statusRead.current) return data;
       setStatus(data);
       setStatusReadable(true);
       setStatusError(null);
       return data;
     } catch (err) {
+      if (read !== statusRead.current) return null;
       setStatusReadable(false);
       setStatusError(err instanceof Error ? err.message : t("remoteControl.loadFailed"));
       return null;

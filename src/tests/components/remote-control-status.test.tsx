@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@/tests/helpers/test-utils";
+import { act, render, screen, waitFor } from "@/tests/helpers/test-utils";
 import RemoteControlPanel from "@/components/RemoteControlPanel";
+import { MobileBackSuspended } from "@/lib/mobile-back";
 
 /** What i18n says of the language: nothing in most tests. */
 const language: { locale?: string; localeResolved?: boolean } = {};
@@ -52,6 +53,25 @@ describe("RemoteControlPanel status availability", () => {
 
     expect(await screen.findByRole("button", { name: /Install Cloudflare Tunnel/ }))
       .toBeInTheDocument();
+  });
+
+  it("keeps the newer link when an answer from before it was minimized comes last", async () => {
+    const answers: ((url: string) => void)[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL) => {
+      if (!String(input).includes("/portal/status")) return Response.json({ devices: [] });
+      const url = await new Promise<string>((go) => { answers.push(go); });
+      return Response.json({ tunnel: { installed: true, service: "active", url, history: [] }, portalAddDeviceUrl: "https://clawbox.com/addDevice", portalWeb: "https://clawbox.com" });
+    }));
+    const panel = (minimized: boolean) => <MobileBackSuspended value={minimized}><RemoteControlPanel /></MobileBackSuspended>;
+    const { rerender } = render(panel(false));
+    await waitFor(() => expect(answers).toHaveLength(1));
+    rerender(panel(true));
+    rerender(panel(false));
+    await waitFor(() => expect(answers).toHaveLength(2));
+    await act(async () => { answers[1]("https://new.example.com"); });
+    expect(await screen.findByTestId("remote-control-tunnel-url")).toHaveTextContent("https://new.example.com");
+    await act(async () => { answers[0]("https://old.example.com"); await new Promise((go) => setTimeout(go, 20)); });
+    expect(screen.getByTestId("remote-control-tunnel-url")).toHaveTextContent("https://new.example.com");
   });
 
   it("writes no date in the language that only stands in until the owner's is known", async () => {
