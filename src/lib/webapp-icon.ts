@@ -8,6 +8,7 @@ import { appProxyPath, isProxyablePort } from "@/lib/clawbox-manifest";
 import { MAX_ICON_PROMPT_CHARS } from "@/lib/desktop-apps";
 import { glyphColorFor, ICON_COLOR_SETS, isIconColor } from "@/lib/icon-colors";
 import { kvGet, kvSet } from "@/lib/kv-store";
+import { createSerialLock } from "@/lib/serial-lock";
 import { hasClawaiToken } from "@/lib/harness/credentials";
 import { generateClawaiImage } from "@/lib/harness/clawai-images";
 
@@ -173,6 +174,9 @@ export interface WebappIconHints {
   subject?: string;
 }
 
+/** One caller at a time up to the generation queue, so pictures are drawn in the order they were asked for. */
+const inAskedOrder = createSerialLock();
+
 /** Generations in progress, by app id: a repeat caller joins, never re-posts. */
 const inFlight = new Map<string, Promise<WebappIconOutcome>>();
 
@@ -280,6 +284,11 @@ export function iconColorFor(appId: string | null, named?: unknown): string {
     writeIconColors([...list.filter((entry) => !appId || entry.id !== appId), { id: appId ?? "", color }]);
   }
   return color;
+}
+
+/** The colour an app has right now: a caller's hint is as old as the call, and the app may have been given another since. */
+function currentIconColor(appId: string, hint?: string): string {
+  return readIconColors().find((entry) => entry.id === appId)?.color ?? iconColorFor(appId, hint);
 }
 
 /** An uninstalled app's colour goes with its icon: a later app under the id gets its own. It still counts as recently used. */
@@ -497,10 +506,19 @@ export interface IconFileHooks {
  */
 export async function ensureIconFile(id: string, hints: WebappIconHints, hooks: IconFileHooks): Promise<WebappIconOutcome> {
   const target = webappIconPath(id);
-  if (await exists(target)) return "kept";
-  if (coolingDown(id)) return "skipped";
-  if (!(await hasClawaiToken())) return "skipped";
+  // In an object, so the lock covers joining the queue and not the drawing.
+  const queued = await inAskedOrder(async (): Promise<WebappIconOutcome | { drawing: Promise<WebappIconOutcome> }> => {
+    if (await exists(target)) return "kept";
+    if (coolingDown(id)) return "skipped";
+    if (!(await hasClawaiToken())) return "skipped";
+    return { drawing: drawIconFile(id, target, hints, hooks) };
+  });
+  return typeof queued === "string" ? queued : queued.drawing;
+}
 
+/** Joins the queue before it returns, with the app's colour settled in the same step. */
+function drawIconFile(id: string, target: string, hints: WebappIconHints, hooks: IconFileHooks): Promise<WebappIconOutcome> {
+  const hint = currentIconColor(id, hints.color);
   return withGenerationSlot(async () => {
     // The wait for the slot can be long (a queue of creates, each 5–15 s);
     // what was true before it may not be now. Both checks are one stat.
@@ -511,7 +529,7 @@ export async function ensureIconFile(id: string, hints: WebappIconHints, hooks: 
     let placed = false;
     let fullSize: Buffer | null = null;
     try {
-      const result = await generateClawaiImage(buildIconPrompt({ ...hints, color: iconColorFor(id, hints.color) }));
+      const result = await generateClawaiImage(buildIconPrompt({ ...hints, color: currentIconColor(id, hint) }));
       generatedPath = result.path;
       const bytes = await fsp.readFile(/* turbopackIgnore: true */ generatedPath);
       if (!isPng(bytes)) {
@@ -776,7 +794,7 @@ async function nudgeDesktop(appId: string, hints: WebappIconHints): Promise<void
       type: "register_webapp",
       appId,
       name: oneLine(hints.name, MAX_NAME_CHARS) || appId,
-      color: iconColorFor(appId, hints.color),
+      color: currentIconColor(appId, hints.color),
       url: await desktopUrlOf(appId),
       iconUrl: `/setup-api/apps/icon/${appId}?v=${Date.now()}`,
     });

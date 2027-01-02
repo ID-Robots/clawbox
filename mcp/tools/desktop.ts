@@ -1073,17 +1073,15 @@ export function registerDesktopTools(reg: Registrar, ctx: McpContext): void {
     { editions: ["openclaw", "hermes"], readOnly: false },
     async ({ project_id, open_after_build }: { project_id: string; open_after_build: boolean }) => {
       let name = project_id;
-      let color: string | undefined;
       try {
-        const proj = await codeApi<{ project?: { name?: string; color?: string } }>("get-project", { projectId: project_id });
+        const proj = await codeApi<{ project?: { name?: string } }>("get-project", { projectId: project_id });
         name = proj.project?.name || name;
-        color = proj.project?.color || color;
       } catch {
         // Missing metadata is not a reason to refuse the build.
       }
       const data = await codeApi<{ url: string; filesInlined: number; color?: string }>(
         "build",
-        { projectId: project_id, name, color },
+        { projectId: project_id, name },
         60_000,
       );
       await pushUiAction({ type: "register_webapp", appId: project_id, name, color: data.color, url: data.url });

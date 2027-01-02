@@ -136,3 +136,12 @@ export async function registerWebappInPreferences(
       .catch(() => {});
   }
 }
+
+/** A registered app's tile colour, and nothing else of it: a hidden app stays hidden. */
+export async function setWebappColor(appId: string, color: string): Promise<void> {
+  await withRegistration(async () => {
+    const meta = ((await getAll())["pref:installed_meta"] as Record<string, InstalledMeta> | undefined) ?? {};
+    if (!Object.hasOwn(meta, appId)) return;
+    await setPreferences({ "pref:installed_meta": { ...meta, [appId]: { ...meta[appId], color } } });
+  });
+}

@@ -58,7 +58,7 @@ import fs from "fs";
 import path from "@/lib/runtime-path";
 import { runChild } from "@/lib/child-run";
 import { clearAppStartFailure } from "@/lib/app-start-failure";
-import { APP_ID_RE, projectPath, webappPath, writeWebappIndex } from "@/lib/code-projects";
+import { APP_ID_RE, projectPath, webappPath, withAppDeploy, writeWebappIndex } from "@/lib/code-projects";
 import { get as configGet } from "@/lib/config-store";
 import { isInside } from "@/lib/file-guard";
 import { PROJECT_FOLDER_CONFIG_KEY, projectFolderFrom } from "@/lib/project-folder";
@@ -1231,6 +1231,7 @@ export async function registerServerApp(input: { id: string; directory: string; 
   const verdict = await listenerOwnedBy(manifest.port, directory, { fresh: true });
   if (verdict !== "owned") return { ok: false, reason: verdict, detail: listenerRefusal(verdict, manifest.port) };
   try {
+    await withAppDeploy(async () => {
     const existing = await readMeta(id);
     const color = iconColorFor(id, existing?.color);
     await writeWebappIndex(id, serverAppStubHtml(manifest.name, id));
@@ -1266,6 +1267,7 @@ export async function registerServerApp(input: { id: string; directory: string; 
       description: manifest.description ?? undefined,
     });
     await pushPendingAction({ type: "register_webapp", appId: id, name: manifest.name, color, url: appProxyPath(id), ...(manifest.launch === "window" ? { manifestLaunch: "window" } : {}) }).catch(() => undefined);
+    });
     return { ok: true };
   } catch (err) {
     const detail = err instanceof Error ? err.message : String(err);
