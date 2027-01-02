@@ -129,13 +129,18 @@ export async function readHermesPairingRequests(now = Date.now()): Promise<Herme
   return out;
 }
 
-/** Approved Telegram senders, read from the pairing store. */
-export async function readHermesApprovedUsers(): Promise<HermesApprovedUser[]> {
-  const approved = await readPairingFile(`${PLATFORM}-approved.json`);
+/** Who the owner approved on one chat app, read from the pairing store. */
+export async function readHermesPairingApprovals(platform: string): Promise<HermesApprovedUser[]> {
+  const approved = await readPairingFile(`${platform}-approved.json`);
   return Object.entries(approved).map(([id, raw]) => ({
     id,
     name: isRecord(raw) ? optionalString(raw.user_name) : undefined,
   }));
+}
+
+/** Approved Telegram senders, read from the pairing store. */
+export async function readHermesApprovedUsers(): Promise<HermesApprovedUser[]> {
+  return readHermesPairingApprovals(PLATFORM);
 }
 
 // ── `hermes pairing list` (authoritative; also prunes expired entries) ───────
@@ -662,17 +667,18 @@ export function parseHermesGatewayStatus(stdout: string): HermesGatewayStatus {
  * fabricates (`installed:false`, `running:false`) pick a wrong branch: one runs
  * a privileged install on a box that already has a gateway, the other reports
  * receiving as stopped on a box that is still polling. Callers that only
- * DISPLAY the status take the memoised `hermesGatewayStatus()` below.
+ * DISPLAY the status take the memoised `hermesGatewayStatus()` below. `text` is
+ * what Hermes said, for a caller that needs more than the parsed answer.
  */
 export async function readHermesGatewayStatus(
   signal?: AbortSignal,
-): Promise<{ value: HermesGatewayStatus; answered: boolean }> {
+): Promise<{ value: HermesGatewayStatus; answered: boolean; text?: string }> {
   try {
     const res = await runHermesCli(["gateway", "status"], {
       timeoutMs: GATEWAY_TIMEOUT_MS,
       signal,
     });
-    return { value: parseHermesGatewayStatus(res.stdout), answered: true };
+    return { value: parseHermesGatewayStatus(res.stdout), answered: true, text: res.stdout };
   } catch (err) {
     // A CANCELLED probe is not an answer of "no gateway here". Swallowing it
     // hands `ensureHermesGateway` an `installed: false` for a box whose gateway

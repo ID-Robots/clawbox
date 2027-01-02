@@ -24,8 +24,12 @@ when that cannot be told; the desktop chat and the CLI are not. A scheduled job
 counts as a chat app when it was made in one or reports to one: a contact can
 approve a job of their own, and change one made elsewhere.
 
+CONTACTS (TASK-4226). A turn of somebody in a chat app who is not the owner runs
+no commands and opens no files, unless the owner allowed it: contact_tools.py.
+A scheduled job counts as its maker's. The desktop chat and the CLI are not judged.
+
 Hook failures never block in Hermes, so this one judges defensively: a call it
-cannot judge on a staff profile is refused.
+cannot judge on a staff profile, or in a chat app, is refused.
 """
 
 from __future__ import annotations
@@ -34,6 +38,7 @@ import logging
 import os
 import re
 
+from .contact_tools import REFUSED_REPLY, block_contact, inbound_text, is_held, job_maker, refusal, without_files
 from .staff_guard import (
     PAST_CHATS_REFUSAL,
     block,
@@ -117,8 +122,56 @@ def _refuses_past_chats(tool_name, args, home, session_id, task_id):
         return True
 
 
+def _person(home, session_id, task_id):
+    """Who this turn is for, ``(platform, user)``, ``user`` empty when it cannot be said; None on the box itself."""
+    from gateway import session_context
+
+    env = session_context.get_session_env
+    others = _NOT_CHAT_APPS | frozenset(getattr(session_context, "NON_MESSAGING_SESSION_SURFACES", ()))
+    job = _scheduled_job(session_id, task_id)
+    if job is not None:
+        # One made through Hermes' own API names that as its place: the box itself.
+        maker = job_maker(home, job)
+        return maker if maker and maker[0] not in others else None
+    # Not HERMES_SESSION_SOURCE: a chat app's conversation carried on from the desktop keeps it.
+    surfaces = (env("HERMES_SESSION_PLATFORM"), os.environ.get("HERMES_PLATFORM"))
+    platform = next((name for name in (str(one or "").strip().lower() for one in surfaces) if name not in others), None)
+    if platform is None:
+        return None
+    # The sender of this very turn; empty once somebody else's message joined it. In a
+    # private chat there is nobody else, so the chat's own person stands for them.
+    private = str(env("HERMES_SESSION_CHAT_TYPE") or "").strip().lower() in ("dm", "direct", "private")
+    return platform, env("HERMES_SESSION_ACTOR_ID") or (env("HERMES_SESSION_USER_ID") if private else "")
+
+
+def _held(home, session_id, task_id):
+    """Is this the turn of a contact with no commands and no files? One that cannot be told is."""
+    if staff_member_of(home) is not None:
+        return False
+    try:
+        person = _person(home, session_id, task_id)
+        return person is not None and is_held(*person, home)
+    except Exception as err:
+        logger.warning("clawbox_staff_guard: could not tell who is asking (%s)", type(err).__name__)
+        return True
+
+
+def _contact_refusal(tool_name, args, home, session_id, task_id):
+    try:
+        if not _held(home, session_id, task_id):
+            return None
+        reason = refusal(tool_name, args)
+    except Exception as err:
+        logger.warning("clawbox_staff_guard: could not judge a contact's call (%s)", type(err).__name__)
+        reason = "the rule for contacts could not be read"
+    return block_contact(reason) if reason else None
+
+
 def pre_tool_call(tool_name=None, args=None, session_id=None, task_id=None, **kwargs):
     home = _current_home()
+    refused = _contact_refusal(str(tool_name or ""), args, home, session_id, task_id)
+    if refused:
+        return refused
     if _refuses_past_chats(str(tool_name or ""), args, home, session_id, task_id):
         return PAST_CHATS_REFUSAL
     try:
@@ -135,5 +188,61 @@ def pre_tool_call(tool_name=None, args=None, session_id=None, task_id=None, **kw
         return None
 
 
+def _files_in(text):
+    """Every file of the box Hermes would send with this reply, as its own readers find them."""
+    from gateway.platforms.base import BasePlatformAdapter
+
+    found = [path for path, _voice in BasePlatformAdapter.extract_media(text)[0]]
+    found += BasePlatformAdapter.extract_local_files(text)[0]
+    found += [url for url, _alt in BasePlatformAdapter.extract_images(text)[0] if not re.match(r"(?i)^(?:https?://|data:)", url)]
+    return found
+
+
+def _sendable(path):
+    """Is this a file Hermes made itself (a picture, a voice reply) or was sent in the chat?"""
+    from gateway.platforms.base import MEDIA_DELIVERY_SAFE_ROOTS
+
+    real = os.path.realpath(os.path.expanduser(path))
+    return any(real.startswith(os.path.realpath(root) + os.sep) for root in MEDIA_DELIVERY_SAFE_ROOTS)
+
+
+def transform_llm_output(response_text=None, session_id=None, task_id=None, **kwargs):
+    """A contact's reply without the box's files; None to leave it as it is. Also
+    called by clawbox_email_directives, whose own rewrite Hermes would take
+    instead of this one."""
+    if not isinstance(response_text, str) or not response_text:
+        return None
+    try:
+        if not _held(_current_home(), session_id, task_id):
+            return None
+        kept = without_files(response_text, _files_in, _sendable)
+    except Exception as err:
+        logger.warning("clawbox_staff_guard: could not check a contact's reply for files (%s)", type(err).__name__)
+        kept = REFUSED_REPLY
+    return None if kept == response_text else kept
+
+
+def pre_gateway_dispatch(event=None, **kwargs):
+    """A contact's message with its commands and file references as plain words; None to leave it as it is."""
+    source = getattr(event, "source", None)
+    text = getattr(event, "text", None)
+    if source is None or not isinstance(text, str) or not text:
+        return None
+    try:
+        platform = str(getattr(getattr(source, "platform", None), "value", None) or getattr(source, "platform", "") or "").strip().lower()
+        if platform in _NOT_CHAT_APPS or not is_held(platform, getattr(source, "user_id", None), _current_home()):
+            return None
+        from agent.context_references import inert_references
+
+        rewritten = inbound_text(text, inert_references)
+    except Exception as err:
+        logger.warning("clawbox_staff_guard: could not check a contact's message (%s)", type(err).__name__)
+        # No command and no reference starts with a letter.
+        rewritten = "Message: " + text.replace("@", "\uff20")
+    return None if rewritten is None else {"action": "rewrite", "text": rewritten}
+
+
 def register(ctx) -> None:
     ctx.register_hook("pre_tool_call", pre_tool_call)
+    ctx.register_hook("transform_llm_output", transform_llm_output)
+    ctx.register_hook("pre_gateway_dispatch", pre_gateway_dispatch)

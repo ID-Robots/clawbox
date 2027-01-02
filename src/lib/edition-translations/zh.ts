@@ -2242,6 +2242,7 @@ export const zh: Record<string, string> = {
   "users.audit.event.openclawSharing": "与所有用户共享 OpenClaw",
   "users.audit.event.userLimits": "修改了其他用户的限制",
   "users.audit.event.decisionAnswerers": "更改了谁可以答复 Coding Agent 的决定",
+  "users.audit.event.contactTools": "更改了哪些联系人可以使用命令和文件",
   "users.audit.event.adminUsers": "更改了谁是管理员",
   "users.audit.event.factoryReset": "恢复出厂设置",
   "users.audit.event.updateStart": "开始更新",

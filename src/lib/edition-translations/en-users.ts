@@ -186,6 +186,7 @@ export const usersEn: Record<string, string> = {
   "users.audit.event.openclawSharing": "Sharing OpenClaw with all users",
   "users.audit.event.userLimits": "Changed the limits for other users",
   "users.audit.event.decisionAnswerers": "Changed who may answer Coding Agent decisions",
+  "users.audit.event.contactTools": "Changed which contacts may use commands and files",
   "users.audit.event.adminUsers": "Changed who is an admin",
   "users.audit.event.factoryReset": "Factory reset",
   "users.audit.event.updateStart": "Started an update",

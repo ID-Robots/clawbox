@@ -1,3 +1,4 @@
+import { CONTACT_TOOLS_OFF } from "@/lib/contact-tools-policy";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import fs from "fs/promises";
 
@@ -181,20 +182,23 @@ describe("setDiscordToken (OpenClaw config generation)", () => {
       mockFs.readFile.mockResolvedValue(JSON.stringify({ channels }));
       await save([{ id: GUILD, ownerId: OWNER }]);
       expect(writtenJsonConfig().session).toBeUndefined();
-      expect(writtenJsonConfig().tools).toBeUndefined();
+      const tools = writtenJsonConfig().tools as Record<string, unknown>;
+      expect(tools.sessions).toBeUndefined();
+      // The owner of a server is not the box's owner by any record: no commands and no files for them.
+      expect(tools.toolsBySender).toEqual({ [`channel:discord:${OWNER}`]: { allow: [...CONTACT_TOOLS_OFF.allow] } });
       mockFs.writeFile.mockClear();
       await save([{ id: GUILD, ownerId: OWNER }, second]);
       expect(writtenJsonConfig().session).toEqual({ dmScope: "per-channel-peer" });
-      expect(writtenJsonConfig().tools).toEqual({ sessions: { visibility: "tree" } });
+      expect(writtenJsonConfig().tools).toMatchObject({ sessions: { visibility: "tree" } });
       mockFs.writeFile.mockClear();
       mockFs.readFile.mockResolvedValue(JSON.stringify({ channels, session: { dmScope: "main" } }));
       await save([{ id: GUILD, ownerId: OWNER }, second]);
       expect(writtenJsonConfig().session).toEqual({ dmScope: "main" });
-      expect(writtenJsonConfig().tools).toEqual({ sessions: { visibility: "tree" } });
+      expect(writtenJsonConfig().tools).toMatchObject({ sessions: { visibility: "tree" } });
       mockFs.writeFile.mockClear();
       mockFs.readFile.mockResolvedValue(JSON.stringify({ channels, tools: { sessions: { visibility: "self" } } }));
       await save([{ id: GUILD, ownerId: OWNER }, second]);
-      expect(writtenJsonConfig().tools).toEqual({ sessions: { visibility: "self" } });
+      expect(writtenJsonConfig().tools).toMatchObject({ sessions: { visibility: "self" } });
     });
 
     it("setDiscordAccess refuses to create a channel with no token behind it", async () => {

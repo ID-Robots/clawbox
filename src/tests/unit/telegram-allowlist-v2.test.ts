@@ -692,7 +692,7 @@ describe("approveTelegramPairing gives each approved contact a conversation of t
     expect(commands()).toEqual(["config set", "pairing approve"]);
     // In the file already when the approval was asked for, beside the other keys.
     expect(asked[1].session).toEqual({ maintenance: { mode: "warn" }, dmScope: "per-channel-peer" });
-    expect(asked[1].tools).toEqual({ sessions: { visibility: "tree" } });
+    expect(asked[1].tools).toMatchObject({ sessions: { visibility: "tree" } });
     expect(isApproved(SECOND)).toBe(true);
   });
 
@@ -712,7 +712,7 @@ describe("approveTelegramPairing gives each approved contact a conversation of t
     await makeStateDb([["telegram", "default", OWNER_ID]], [request(SECOND, "AAAA2222")]);
     await approve();
     expect(commands()).toEqual(["config set", "pairing approve"]);
-    expect(asked[1].tools).toEqual({ ...tools, sessions: { ...tools.sessions, visibility: "tree" } });
+    expect(asked[1].tools).toMatchObject({ ...tools, sessions: { ...tools.sessions, visibility: "tree" } });
     expect(asked[1].session).toEqual({ dmScope });
   });
 
@@ -720,7 +720,7 @@ describe("approveTelegramPairing gives each approved contact a conversation of t
     await writeConfig({ tools: { sessions: { visibility } } });
     await makeStateDb([["telegram", "default", OWNER_ID]], [request(SECOND, "AAAA2222")]);
     await approve();
-    expect(await readConfig()).toEqual({ session: { dmScope: "per-channel-peer" }, tools: { sessions: { visibility } } });
+    expect(await readConfig()).toMatchObject({ session: { dmScope: "per-channel-peer" }, tools: { sessions: { visibility } } });
   });
 
   it("approves nobody when the visibility alone could not be set", async () => {
@@ -794,7 +794,7 @@ describe("approveTelegramPairing gives each approved contact a conversation of t
       await expect(approve()).rejects.toThrow("spawn EAGAIN");
       expect(commands().slice(0, 2)).toEqual(["config set", "pairing approve"]);
       expect(asked[1].session).toEqual({ dmScope: "per-channel-peer" });
-      expect(asked[1].tools).toEqual({ sessions: { visibility: "tree" } });
+      expect(asked[1].tools).toMatchObject({ sessions: { visibility: "tree" } });
     });
 
     it("sets nothing for the first contact", async () => {
@@ -828,8 +828,10 @@ describe("approveTelegramPairing gives each approved contact a conversation of t
     approvalError = Object.assign(new Error("spawn EAGAIN"), { code: "EAGAIN" });
     await expect(approve()).rejects.toThrow("spawn EAGAIN");
     expect(commands()).toEqual(["config set", "pairing approve", "config unset"]);
-    // The visibility is never set back.
-    expect(await readConfig()).toEqual({ ...config, tools: { sessions: { visibility: "tree" } } });
+    // The visibility is never set back, nor what the two of them may use: somebody on Discord's list may be the owner.
+    const ids = ["channel:telegram:" + SECOND, "channel:discord:111111111111111111"];
+    const toolsBySender = Object.fromEntries(ids.map((id) => [id, { allow: expect.not.arrayContaining(["exec"]) }]));
+    expect(await readConfig()).toEqual({ ...config, tools: { sessions: { visibility: "tree" }, toolsBySender } });
   });
 
   it.each<[string, AllowRow[], string]>([

@@ -2220,6 +2220,7 @@ export const bg: Record<string, string> = {
   "users.audit.event.openclawSharing": "Споделяне на OpenClaw с всички потребители",
   "users.audit.event.userLimits": "Променени ограничения за другите потребители",
   "users.audit.event.decisionAnswerers": "Променено кой може да отговаря на решенията на Coding Agent",
+  "users.audit.event.contactTools": "Променено кои контакти могат да ползват команди и файлове",
   "users.audit.event.adminUsers": "Променено кой е администратор",
   "users.audit.event.factoryReset": "Възстановяване на фабричните настройки",
   "users.audit.event.updateStart": "Стартирано обновяване",

@@ -246,7 +246,8 @@ describe("the plugin", () => {
   it("registers before_tool_call and answers with the core's block shape", () => {
     const hooks: string[] = [];
     plugin.register({ on: (name: string) => hooks.push(name) });
-    expect(hooks).toEqual(["before_tool_call"]);
+    // The second one and the reply's are for contacts (TASK-4226, contact-tools-openclaw.test.ts).
+    expect(hooks).toEqual(["before_tool_call", "before_tool_call", "reply_payload_sending"]);
     const out = onBeforeToolCall({ toolName: "web_search", params: {} }, MARIA);
     expect(out).toEqual({ block: true, blockReason: staffDenyMessage("`web_search` is not available to members of staff") });
     expect(onBeforeToolCall({ toolName: "web_search", params: {} }, OWNER)).toBeUndefined();

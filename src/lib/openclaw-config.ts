@@ -51,6 +51,16 @@ import { doctorFixBudgetMs, openclawDatabaseBytes } from "@/lib/openclaw-migrati
 import { ConfigChangedWhileHeldError, cliWritesConfig, holdWhileGatewayStarts } from "@/lib/gateway-start-guard";
 import { processStore } from "@/lib/process-store";
 import { createSerialLock } from "@/lib/serial-lock";
+import {
+  bareContactId,
+  CONTACT_TOOLS_OFF,
+  CONTACT_TOOLS_ON,
+  contactToolsEntry,
+  contactToolsKey,
+  contactToolsOf,
+  isCommandOwner,
+  type ContactTools,
+} from "@/lib/contact-tools-policy";
 
 const exec = promisify(execFile);
 
@@ -2335,6 +2345,8 @@ export interface OpenClawConfig {
     web?: { search?: { enabled?: boolean } };
     /** Which conversations the assistant's session tools reach; unset means "all". See {@link USER_SESSION_TOOLS_VISIBILITY}. */
     sessions?: { visibility?: string; [key: string]: unknown };
+    /** What each sender in a chat app may have the assistant use. See {@link limitContactTools}. */
+    toolsBySender?: Record<string, unknown>;
     // Media understanding — the surface a channel voice note is transcribed
     // through. Not a models[] row: it has its own endpoint and its own ordered
     // list of engines (src/lib/stt-preference.ts builds the audio one).
@@ -2344,6 +2356,11 @@ export interface OpenClawConfig {
       models?: unknown[];
       [key: string]: unknown;
     };
+  };
+  commands?: {
+    /** Who the owner is in the chat apps: the first contact approved, or whoever the owner adds. */
+    ownerAllowFrom?: unknown[];
+    [key: string]: unknown;
   };
   auth?: {
     profiles?: Record<string, { provider?: string; mode?: string }>;
@@ -3966,19 +3983,28 @@ async function needsContactConversations(
     // `tg:123`, `telegram:123` and `123` are one sender, as are `+359…` and `359…`.
     else if (id) contacts.add(`${channel}:${id.replace(/^(?:[a-z]+:)+/, "").replace(/^\+/, "")}`);
   };
-  for (const [channel, root] of Object.entries(config.channels ?? {})) {
-    if (!isPlainObject(root)) continue;
-    const accounts = isPlainObject(root.accounts) ? Object.values(root.accounts) : [];
-    // `dm` is where older configs keep `policy` and `allowFrom`; OpenClaw still reads it.
-    for (const block of [root, ...accounts].filter(isPlainObject).flatMap((b) => [b, b.dm]).filter(isPlainObject)) {
-      if (block.dmPolicy === "open" || block.policy === "open") many = true;
-      if (Array.isArray(block.allowFrom)) block.allowFrom.forEach((entry) => count(channel, entry));
-    }
+  for (const [channel, block] of channelBlocks(config)) {
+    if (block.dmPolicy === "open" || block.policy === "open") many = true;
+    if (Array.isArray(block.allowFrom)) block.allowFrom.forEach((entry) => count(channel, entry));
   }
-  const approved = readAllPairingAllowEntries() ?? await readAllLegacyAllowEntries();
-  for (const { channel, entry } of approved) count(channel, entry);
+  for (const { channel, entry } of await readApprovedSenders()) count(channel, entry);
   if (newcomer) count(newcomer.channel, newcomer.entry);
   return many || contacts.size > 1;
+}
+
+/** Every block of `channels` that can name who writes: a channel's own, its accounts', and the `dm` where older configs keep `policy` and `allowFrom`; OpenClaw still reads it. */
+function channelBlocks(config: OpenClawConfig): Array<[channel: string, block: Record<string, unknown>]> {
+  return Object.entries(config.channels ?? {}).flatMap(([channel, root]) => {
+    if (!isPlainObject(root)) return [];
+    const accounts = isPlainObject(root.accounts) ? Object.values(root.accounts) : [];
+    return [root, ...accounts].filter(isPlainObject).flatMap((b) => [b, b.dm]).filter(isPlainObject)
+      .map((block): [string, Record<string, unknown>] => [channel, block]);
+  });
+}
+
+/** The senders approved by pairing, on every channel and account. Throws when they cannot be read. */
+async function readApprovedSenders(): Promise<Array<{ channel: string; entry: unknown }>> {
+  return readAllPairingAllowEntries() ?? await readAllLegacyAllowEntries();
 }
 
 /**
@@ -4011,8 +4037,14 @@ async function missingContactSettings(
   return { dmScope: needed && dmScope, visibility: needed && visibility };
 }
 
-/** {@link missingContactSettings}, set in a config its caller is about to write: one write carries it all. */
+/** {@link missingContactSettings} and {@link limitContactTools}, set in a config its caller is about to write: one write carries it all. */
 async function giveContactsConversations(config: OpenClawConfig): Promise<void> {
+  // A list that cannot be read does not stop this write: the guard plugin holds a contact with no entry.
+  const limited = await limitContactTools(config).catch((err: unknown) => {
+    console.warn("[openclaw-config] the contacts could not be read to limit what they may use:", err instanceof Error ? err.message : err);
+    return null;
+  });
+  if (limited) ensurePlainObject(asBag(config), "tools").toolsBySender = limited;
   const missing = await missingContactSettings(config);
   if (missing.dmScope) ensurePlainObject(asBag(config), "session").dmScope = CONTACT_DM_SCOPE;
   if (missing.visibility) {
@@ -4037,6 +4069,178 @@ async function undoContactConversations(hadSession: boolean): Promise<void> {
   } catch (err) {
     console.warn("[openclaw-config] session.dmScope stays set after an approval that failed:", err instanceof Error ? err.message : err);
   }
+}
+
+// === What a contact's assistant may use ======================================
+//
+// A contact who is not the owner gets no shell and no file tools (TASK-4226,
+// docs/agents/contacts.md), by OpenClaw's own setting per sender,
+// `tools.toolsBySender`. ClawBox writes one entry per contact and never `"*"`:
+// that also matches a turn with no sender, the box's own work among them. An
+// entry somebody made by hand is left alone. Somebody with no entry yet is held
+// to the same table by the clawbox-staff-guard plugin.
+
+/**
+ * Everybody the box lets write to the assistant, in private or in a group, each
+ * once: {@link needsContactConversations}'s people, and those a channel's groups
+ * and a Discord server name. `"*"` and an access group name nobody.
+ */
+async function readContacts(config: OpenClawConfig): Promise<Array<{ channel: string; id: string }>> {
+  const contacts = new Map<string, { channel: string; id: string }>();
+  const add = (channel: string, entry: unknown) => {
+    const id = bareContactId(entry);
+    if (!id || id === "*" || /^accessgroup:/i.test(String(entry).trim())) return;
+    contacts.set(`${channel}:${id}`, { channel, id });
+  };
+  for (const { channel, entry } of await readApprovedSenders()) add(channel, entry);
+  // At every level, as in letsInOthers: an account, a group, its topics, a server and its rooms.
+  const addListed = (channel: string, block: unknown) => {
+    if (!isPlainObject(block)) return;
+    for (const [key, value] of Object.entries(block)) {
+      if (!Array.isArray(value)) addListed(channel, value);
+      else if (/^(?:allowFrom|groupAllowFrom|users)$/.test(key)) value.forEach((entry) => add(channel, entry));
+    }
+  };
+  for (const [channel, block] of Object.entries(config.channels ?? {})) addListed(channel, block);
+  return [...contacts.values()];
+}
+
+/** The numbers this box's WhatsApp is linked to. Only that very phone writes as one, in its chat with itself: it is the owner's. */
+async function readLinkedWhatsappNumbers(): Promise<string[]> {
+  const root = path.join(CREDENTIALS_DIR, "whatsapp");
+  const accounts = await fs.readdir(root).catch(() => [] as string[]);
+  const ids = await Promise.all(accounts.map(async (account) => {
+    try {
+      const creds = JSON.parse(await fs.readFile(path.join(root, account, "creds.json"), "utf-8")) as { me?: { id?: unknown } };
+      return typeof creds.me?.id === "string" ? [creds.me.id.split("@")[0].split(":")[0]] : [];
+    } catch {
+      return [];
+    }
+  }));
+  return ids.flat();
+}
+
+async function readContactsWithTools(config: OpenClawConfig, newcomer?: { channel: string; entry: string }) {
+  const contacts = await readContacts(config);
+  const added = newcomer && { channel: newcomer.channel, id: bareContactId(newcomer.entry) };
+  if (added && !contacts.some((c) => c.channel === added.channel && c.id === added.id)) contacts.push(added);
+  const linked = await readLinkedWhatsappNumbers();
+  return contacts.map(({ channel, id }) => {
+    const owner = isCommandOwner(config.commands?.ownerAllowFrom, channel, id) || (channel === "whatsapp" && linked.includes(id));
+    return { channel, id, owner, entry: contactToolsEntry(config.tools?.toolsBySender, channel, id) };
+  });
+}
+
+/**
+ * `tools.toolsBySender` with an entry for every contact who has none and is not
+ * the owner, `newcomer` among them, and without ClawBox's limit for somebody it
+ * has since come to know as the owner: the core applies it to them too, and
+ * Settings has no switch for the owner. Null when nothing changes.
+ */
+async function limitContactTools(
+  config: OpenClawConfig,
+  newcomer?: { channel: string; entry: string },
+): Promise<Record<string, unknown> | null> {
+  const people = await readContactsWithTools(config, newcomer);
+  const entries: Record<string, unknown> = { ...config.tools?.toolsBySender };
+  const freed = people.filter((c) => c.owner).map((c) => contactToolsKey(c.channel, c.id))
+    .filter((key) => entries[key] !== undefined && contactToolsOf(entries[key]) === "off");
+  for (const key of freed) delete entries[key];
+  const missing = people.filter((c) => !c.owner && contactToolsEntry(entries, c.channel, c.id) === undefined);
+  if (missing.length === 0 && freed.length === 0) return null;
+  return {
+    ...entries,
+    ...Object.fromEntries(missing.map((c) => [contactToolsKey(c.channel, c.id), { allow: [...CONTACT_TOOLS_OFF.allow] }])),
+  };
+}
+
+const writeContactTools = (toolsBySender: Record<string, unknown>) =>
+  runOpenclawConfigSetBatch([["tools.toolsBySender", JSON.stringify(toolsBySender), "--json"]]);
+
+/** The apps ClawBox connects, whose groups and servers are closed unless a setting below opens them, and the two keys of `channels` that are no app. Another app may be open by default. */
+const CHANNELS_WITH_LISTS = new Set(["telegram", "discord", "whatsapp", "defaults", "modelByChannel"]);
+
+/**
+ * Does a channel's block, or anything below it (an account, a group, its topics,
+ * a private chat), let in somebody else: by an open policy, or a list with an
+ * entry that is not `mine` (`"*"` and an access group are not)? Any Discord
+ * server does. A group that is only named lets nobody in: OpenClaw asks for a list.
+ */
+function letsInOthers(block: unknown, mine: (entry: unknown) => boolean): boolean {
+  if (!isPlainObject(block)) return false;
+  return Object.entries(block).some(([key, value]) => {
+    if (/policy$/i.test(key)) return value === "open";
+    if (/^(?:allowFrom|groupAllowFrom|users|roles)$/.test(key)) return Array.isArray(value) && value.some((entry) => !mine(entry));
+    return (key === "guilds" && isPlainObject(value) && Object.keys(value).length > 0) || letsInOthers(value, mine);
+  });
+}
+
+/**
+ * Is `newcomer` the only one who can be the owner of a box with none on record?
+ * Not while anybody else is let in, by approval or by {@link letsInOthers}, nor
+ * while a phone is linked to WhatsApp, or that cannot be told. Throws when the
+ * approved senders cannot be read.
+ */
+async function nobodyElseMayBeOwner(config: OpenClawConfig, newcomer: { channel: string; entry: string }): Promise<boolean> {
+  const mine = (channel: string) => (entry: unknown) => channel === newcomer.channel
+    && !/^accessgroup:/i.test(String(entry).trim()) && bareContactId(entry) === bareContactId(newcomer.entry);
+  if ((await readApprovedSenders()).some(({ channel, entry }) => !mine(channel)(entry))) return false;
+  for (const [channel, block] of Object.entries(config.channels ?? {})) {
+    if (letsInOthers(block, mine(channel))) return false;
+    if (!CHANNELS_WITH_LISTS.has(channel) && isPlainObject(block) && block.enabled !== false) return false;
+  }
+  const notThere = (err: NodeJS.ErrnoException) => {
+    if (err.code !== "ENOENT" && err.code !== "ENOTDIR") throw err;
+  };
+  const root = path.join(CREDENTIALS_DIR, "whatsapp");
+  try {
+    for (const account of await fs.readdir(root).catch(notThere) ?? []) {
+      const creds = await fs.readFile(path.join(root, account, "creds.json"), "utf-8").catch(notThere);
+      if (creds && (JSON.parse(creds) as { me?: unknown } | null)?.me) return false;
+    }
+  } catch {
+    return false;
+  }
+  return true;
+}
+
+/** Every contact and what they may use (Settings, and the notice after an update). */
+export async function readOpenclawContactTools(): Promise<Array<{ channel: string; id: string; tools: ContactTools }>> {
+  return (await readContactsWithTools(await readConfigStrict()))
+    .map(({ channel, id, owner, entry }) => ({ channel, id, tools: owner ? "owner" : contactToolsOf(entry) }));
+}
+
+/** Gives an entry to every contact who was approved without ClawBox, or before it did this. */
+export async function limitOpenclawContacts(): Promise<void> {
+  await withContactLock(async () => {
+    const limited = await limitContactTools(await readConfigStrict());
+    if (limited) await writeContactTools(limited);
+  });
+}
+
+/** The owner allows one contact commands and files, or takes that back. False when there is no such contact, or what they may use was set by hand. */
+export async function setOpenclawContactTools(channel: string, id: string, allowed: boolean): Promise<boolean> {
+  return withContactLock(async () => {
+    const config = await readConfigStrict();
+    const contacts = await readContactsWithTools(config);
+    const contact = contacts.find((c) => c.channel === channel && c.id === bareContactId(id));
+    if (!contact || contact.owner || contactToolsOf(contact.entry) === "custom") return false;
+    const key = contactToolsKey(channel, id);
+    // The entry in use is the one that changes hands. `id:123` by hand also names whoever has that id in another
+    // app, a member of a server among them: it stays where the new entry comes before it, so not on WhatsApp.
+    const others = Object.entries(config.tools?.toolsBySender ?? {})
+      .filter(([other]) => contactToolsEntry({ [other]: true }, channel, id) === undefined || other.trim() === "*" || (channel !== "whatsapp" && /^\s*id:/i.test(other)));
+    const next: Record<string, unknown> = {
+      ...Object.fromEntries(others),
+      [key]: allowed ? { ...CONTACT_TOOLS_ON } : { allow: [...CONTACT_TOOLS_OFF.allow] },
+    };
+    // Where it goes, the others it named keep what they had.
+    for (const one of contacts) {
+      if (one !== contact && one.entry !== undefined && contactToolsEntry(next, one.channel, one.id) !== one.entry) next[contactToolsKey(one.channel, one.id)] = one.entry;
+    }
+    await writeContactTools(next);
+    return true;
+  });
 }
 
 /** The contact was not approved, because a conversation of their own could not be set up first. */
@@ -4157,7 +4361,8 @@ export async function readTelegramPairingRequests(account?: string): Promise<Tel
  * A second contact gets a conversation of their own BEFORE they are approved
  * (see {@link needsContactConversations}); when that cannot be set, nobody is
  * approved and this throws {@link ContactConversationError}. An approval that
- * then fails takes `session.dmScope` back.
+ * then fails takes `session.dmScope` back. So it is with the limit on what they
+ * may use ({@link limitContactTools}), which stays: it names nobody else.
  */
 export async function approveTelegramPairing(code: string): Promise<void> {
   const normalized = code.trim().toUpperCase();
@@ -4166,7 +4371,7 @@ export async function approveTelegramPairing(code: string): Promise<void> {
   }
   // Loaded here: openclaw-core-generation imports this module.
   const { coreVersionAtLeast, installedOpenclawCoreVersion } = await import("@/lib/openclaw-core-generation");
-  const owner = coreVersionAtLeast(await installedOpenclawCoreVersion(), 2026, 12, 11) === false ? [] : ["--owner"];
+  let owner = coreVersionAtLeast(await installedOpenclawCoreVersion(), 2026, 12, 11) === false ? [] : ["--owner"];
   await withContactLock(async () => {
     let requester: string | undefined;
     let setScope: boolean;
@@ -4185,7 +4390,15 @@ export async function approveTelegramPairing(code: string): Promise<void> {
       setScope = missing.dmScope;
       if (setScope) settings.push(["session.dmScope", CONTACT_DM_SCOPE]);
       if (missing.visibility) settings.push(["tools.sessions.visibility", USER_SESSION_TOOLS_VISIBILITY]);
-      // In one write: both are set, or neither is.
+      // OpenClaw makes the first one approved the owner when it has none on
+      // record. Somebody let in before this one may be that owner, unrecorded:
+      // then it is not this one.
+      const newcomer = { channel: TELEGRAM_CHANNEL_ID, entry: requester || normalized };
+      const first = !config.commands?.ownerAllowFrom?.length && await nobodyElseMayBeOwner(config, newcomer);
+      if (!first) owner = [];
+      const limited = first ? null : await limitContactTools(config, newcomer);
+      if (limited) settings.push(["tools.toolsBySender", JSON.stringify(limited), "--json"]);
+      // In one write: all are set, or none is.
       if (requester) await runOpenclawConfigSetBatch(settings);
     } catch (err) {
       throw new ContactConversationError(err);

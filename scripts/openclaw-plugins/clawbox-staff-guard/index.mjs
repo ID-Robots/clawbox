@@ -16,10 +16,16 @@
 // beside the other hook plugins, with the policy table copied in beside it.
 //
 // Every agent that is not a member of staff's — the owner's — gets "no
-// opinion" without anything else being looked at.
+// opinion" from that rule.
+//
+// CONTACTS (TASK-4226). On every box, a turn of somebody in a chat app who is not
+// the owner runs no commands and opens no files, unless the owner allowed it. The
+// core does that by its own setting per person; contact-tools.mjs is for people
+// with no setting yet, and for what the setting cannot say.
 
 import { fileURLToPath } from "node:url";
 import path from "node:path";
+import { contactDenyMessage, contactDenyReason, heldTurn, withoutFiles } from "./contact-tools.mjs";
 import { staffDenyMessage, staffOfficeReadParams, staffToolCallDenyReason } from "./staff-guard.mjs";
 
 const PLUGIN_ID = "clawbox-staff-guard";
@@ -61,12 +67,66 @@ export function onBeforeToolCall(event, ctx) {
   }
 }
 
+/**
+ * How each run is held, by run id. The model reaches most tools through the
+ * core's dispatcher: that call names who asked, the one it makes to the tool
+ * itself does not. A run a contact had a word in stays held: a call of theirs may
+ * still be on its way. Bounded: the oldest go first.
+ */
+const runs = new Map();
+
+function heldRun(ctx, config) {
+  const known = ctx?.runId ? runs.get(ctx.runId) : undefined;
+  if (known?.held || (known && !ctx.requester)) return known.held;
+  const held = heldTurn(ctx ?? {}, config, OPENCLAW_HOME);
+  if (ctx?.runId && ctx.requester) {
+    runs.set(ctx.runId, { held });
+    if (runs.size > 200) runs.delete(runs.keys().next().value);
+  }
+  return held;
+}
+
+/** The hook for contacts. `readConfig` throws when the gateway has no config to give. */
+export function onContactToolCall(event, ctx, readConfig) {
+  let reason;
+  try {
+    const held = heldRun(ctx, readConfig());
+    reason = held && contactDenyReason(held, event);
+  } catch (err) {
+    // Who is asking could not be looked up: held in a chat app, never on the desktop.
+    const asker = ctx?.requester;
+    const inChatApp = asker?.channel ? asker.channel !== "webchat" : /^agent:[^:]+:(?:[^:]+:){0,2}(?:direct|dm|group|channel):/i.test(ctx?.sessionKey ?? "");
+    if (!inChatApp || asker?.senderIsOwner === true) return undefined;
+    reason = `who is asking could not be checked (${err instanceof Error ? err.message : String(err)})`;
+  }
+  return reason ? { block: true, blockReason: contactDenyMessage(reason) } : undefined;
+}
+
+/** A reply to a contact carries no file of the box, whoever wrote its path into the text. */
+export function onContactReply(event, ctx, readConfig) {
+  const channelId = String(ctx?.channelId ?? "").split(":")[0];
+  const payload = event?.payload;
+  if (!payload || event.channel === "webchat" || (channelId || event.channel || "webchat") === "webchat") return undefined;
+  let held;
+  try {
+    const requester = ctx?.senderId ? { channel: channelId || event.channel, senderId: ctx.senderId } : undefined;
+    held = heldTurn({ requester, sessionKey: ctx?.sessionKey ?? event.sessionKey, channelId }, readConfig(), OPENCLAW_HOME);
+  } catch {
+    held = true;
+  }
+  const next = held ? withoutFiles(payload, OPENCLAW_HOME) : null;
+  return next ? { payload: next } : undefined;
+}
+
 const clawboxStaffGuardPlugin = {
   id: PLUGIN_ID,
   name: "ClawBox staff guard",
-  description: "On an organisation ClawBox, holds a member of staff's agent to the staff tool allow-list and its file tools to that member's own folder.",
+  description: "On an organisation ClawBox, holds a member of staff's agent to the staff tool allow-list and its file tools to that member's own folder; on every ClawBox, keeps commands and files from chat-app contacts the owner has not allowed them.",
   register(api) {
     api.on("before_tool_call", onBeforeToolCall);
+    const readConfig = () => api.runtime?.config?.current?.() ?? api.config;
+    api.on("before_tool_call", (event, ctx) => onContactToolCall(event, ctx, readConfig));
+    api.on("reply_payload_sending", (event, ctx) => onContactReply(event, ctx, readConfig));
   },
 };
 

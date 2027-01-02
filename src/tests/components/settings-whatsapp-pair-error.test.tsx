@@ -79,6 +79,9 @@ beforeEach(() => {
         // snapshot the route would never send.
         return json(pairSnapshot);
       }
+      // Nobody is approved yet, so the page's own "Commands and files" list
+      // stays away and the card's refusal is the only alert.
+      if (url.startsWith("/setup-api/settings/contact-tools")) return json({ contacts: [] });
       return json({});
     }),
   );

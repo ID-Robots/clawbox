@@ -347,29 +347,38 @@ fi
 # src/lib/hermes-staff-profile.ts), refuses every tool config/org-staff-policy.json
 # does not allow and holds the file tools to that member's folder. On every other
 # profile — the owner's — it only keeps one chat-app contact from searching
-# another's chats (TASK-4152). Installed on every box, so turning
+# another's chats (TASK-4152), and commands and files from contacts the owner
+# has not allowed them (TASK-4226, docs/agents/contacts.md); who they are is in
+# the "contacts" file, which the web server keeps. Installed on every box, so turning
 # the organisation switch on needs no restart; the policy table is copied in
 # beside it, and the chat's staging directory and attachment owner record
 # (src/lib/chat-media-owners.ts) are recorded for it, because the dashboard
 # process does not know where ClawBox keeps its data. The same rules as
-# the plugins above: sources read first, half-written copies removed, never fatal.
+# the plugins above: sources read first, never fatal. Only a copy that failed is
+# not the same: the guard of the last start stays, for without one every contact
+# has commands and files. So the new one is written beside the plugins and moved
+# in file by file when it is whole, __init__.py last. An unchanged __init__.py
+# keeps its time: a newer one tells the web server that an older ClawBox was here
+# in between, and the gateway has to load this one again (hermes-contact-tools.ts).
 STAFF_GUARD_PLUGIN="clawbox_staff_guard"
 STAFF_GUARD_SRC="$PROJECT_DIR/scripts/hermes-plugins/$STAFF_GUARD_PLUGIN"
 STAFF_GUARD_DST="$HERMES_PLUGINS_DIR/$STAFF_GUARD_PLUGIN"
-STAFF_GUARD_SOURCES=("$STAFF_GUARD_SRC/__init__.py" "$STAFF_GUARD_SRC/plugin.yaml" "$STAFF_GUARD_SRC/staff_guard.py" "$PROJECT_DIR/config/org-staff-policy.json")
+STAFF_GUARD_NEW="${HERMES_PLUGINS_DIR%/*}/.$STAFF_GUARD_PLUGIN.new"
+STAFF_GUARD_SOURCES=("$STAFF_GUARD_SRC/__init__.py" "$STAFF_GUARD_SRC/plugin.yaml" "$STAFF_GUARD_SRC/staff_guard.py" "$STAFF_GUARD_SRC/contact_tools.py" "$PROJECT_DIR/config/org-staff-policy.json" "$PROJECT_DIR/config/contact-tools.json")
 STAFF_GUARD_INSTALLED=0
 
 if [ "${1:-}" = "--config-only" ]; then :
 elif ! cat "${STAFF_GUARD_SOURCES[@]}" >/dev/null 2>&1; then
-  log "WARNING: $STAFF_GUARD_SRC is not a complete, readable plugin — leaving whatever is already installed in place; a member of staff's file tools are held only by their profile's toolsets"
-elif mkdir -p "$STAFF_GUARD_DST" 2>/dev/null && cp -f "${STAFF_GUARD_SOURCES[@]}" "$STAFF_GUARD_DST/" 2>/dev/null \
-  && python3 -c 'import json,sys; print(json.dumps({"attachments": sys.argv[1], "mediaOwners": sys.argv[2]}))' "$PROJECT_DIR/data/chat-media/chat-attachments" "$PROJECT_DIR/data/chat-media-owners.json" > "$STAFF_GUARD_DST/clawbox-paths.json" 2>/dev/null; then
-  rm -rf "$STAFF_GUARD_DST/__pycache__" 2>/dev/null || true
+  log "WARNING: $STAFF_GUARD_SRC is not a complete, readable plugin — leaving whatever is already installed in place; without it a contact in a chat app has commands and files, and a member of staff's file tools are held only by their profile's toolsets"
+elif rm -rf "$STAFF_GUARD_NEW" 2>/dev/null && mkdir -p "$STAFF_GUARD_NEW" 2>/dev/null && cp -f "${STAFF_GUARD_SOURCES[@]}" "$STAFF_GUARD_NEW/" 2>/dev/null \
+  && python3 -c 'import json,sys; print(json.dumps({"attachments": sys.argv[1], "mediaOwners": sys.argv[2], "contacts": sys.argv[3]}))' "$PROJECT_DIR/data/chat-media/chat-attachments" "$PROJECT_DIR/data/chat-media-owners.json" "$PROJECT_DIR/data/hermes-contacts.json" > "$STAFF_GUARD_NEW/clawbox-paths.json" 2>/dev/null \
+  && { ! cmp -s "$STAFF_GUARD_NEW/__init__.py" "$STAFF_GUARD_DST/__init__.py" || touch -r "$STAFF_GUARD_DST/__init__.py" "$STAFF_GUARD_NEW/__init__.py" 2>/dev/null; } \
+  && mkdir -p "$STAFF_GUARD_DST" 2>/dev/null && mv -f "$STAFF_GUARD_NEW"/[!_]* "$STAFF_GUARD_NEW/__init__.py" "$STAFF_GUARD_DST/" 2>/dev/null; then
+  rm -rf "$STAFF_GUARD_DST/__pycache__" "$STAFF_GUARD_NEW" 2>/dev/null || true
   STAFF_GUARD_INSTALLED=1
-elif rm -rf "$STAFF_GUARD_DST" 2>/dev/null; then
-  log "WARNING: could not install the $STAFF_GUARD_PLUGIN plugin into $STAFF_GUARD_DST — anything partial there has been removed; a member of staff's file tools are held only by their profile's toolsets until the next boot repairs it"
 else
-  log "WARNING: could not install the $STAFF_GUARD_PLUGIN plugin into $STAFF_GUARD_DST AND could not remove what is there — Hermes may import a partial copy"
+  rm -rf "$STAFF_GUARD_NEW" 2>/dev/null || true
+  log "WARNING: could not install the $STAFF_GUARD_PLUGIN plugin into $STAFF_GUARD_DST — the one of the last start stays, if there is one; without it a contact in a chat app has commands and files, and a member of staff's file tools are held only by their profile's toolsets, until the next boot repairs it"
 fi
 
 # ── 2d. Install the spend-cap gate (TASK-3706). ─────────────────────────────

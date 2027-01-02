@@ -9958,16 +9958,21 @@ fi
 # looked at. Installed and enabled on every box, like the path guard, so the
 # owner turning the organisation switch on needs no gateway restart; the table
 # is copied in beside it.
+# On every box it also keeps commands and files from a chat-app contact the owner
+# has not allowed them (TASK-4226, docs/agents/contacts.md): contact-tools.mjs and
+# its table, config/contact-tools.json.
 CLAWBOX_STAFF_GUARD_ID="clawbox-staff-guard"
 CLAWBOX_STAFF_GUARD_SRC="$CLAWBOX_ROOT/scripts/openclaw-plugins/$CLAWBOX_STAFF_GUARD_ID"
 CLAWBOX_STAFF_GUARD_DST="$OPENCLAW_HOME_DIR/extensions/$CLAWBOX_STAFF_GUARD_ID"
 install_clawbox_hook_plugin "$CLAWBOX_STAFF_GUARD_ID" "$CLAWBOX_STAFF_GUARD_DST" \
-  "a member of staff's file tools on an organisation box are held only by their agent's own tool policy" \
+  "a member of staff's file tools on an organisation box are held only by their agent's own tool policy, and a chat-app contact is held only by their tools.toolsBySender entry" \
   "$CLAWBOX_STAFF_GUARD_SRC/openclaw.plugin.json" \
   "$CLAWBOX_STAFF_GUARD_SRC/package.json" \
   "$CLAWBOX_STAFF_GUARD_SRC/index.mjs" \
   "$CLAWBOX_STAFF_GUARD_SRC/staff-guard.mjs" \
-  "$CLAWBOX_ROOT/config/org-staff-policy.json"
+  "$CLAWBOX_STAFF_GUARD_SRC/contact-tools.mjs" \
+  "$CLAWBOX_ROOT/config/org-staff-policy.json" \
+  "$CLAWBOX_ROOT/config/contact-tools.json"
 # Where ClawBox records whose upload each staged attachment is
 # (src/lib/chat-media-owners.ts): a member may open only their own. The gateway
 # does not know where ClawBox keeps its data, so it is written beside the
@@ -9993,6 +9998,10 @@ if [ "$CLAWBOX_HOOK_PLUGIN_READY" = "1" ] && [ -n "$CLAWBOX_STAFF_GUARD_NODE" ];
     if (!staffToolCallDenyReason({ toolName: "write", params: { path: "/nonexistent/.openclaw/openclaw.json" } }, { agentId: "clawbox-staff-probe" }, opts)) throw new Error("a staff write outside its folder was not refused");
     if (!staffToolCallDenyReason({ toolName: "exec", params: { command: "ls" } }, { agentId: "clawbox-staff-probe" }, opts)) throw new Error("a staff exec was not refused");
     if (staffToolCallDenyReason({ toolName: "exec", params: { command: "ls" } }, { agentId: "main" }, opts)) throw new Error("the owner agent was judged");
+    const { onContactToolCall } = await import(`${dir}/index.mjs`);
+    const contact = { sessionKey: "agent:main:telegram:direct:2", requester: { channel: "telegram", senderId: "2" } };
+    if (!onContactToolCall({ toolName: "exec", params: { command: "ls" } }, contact, () => ({}))?.block) throw new Error("a contact'"'"'s exec was not refused");
+    if (onContactToolCall({ toolName: "exec", params: { command: "ls" } }, { sessionKey: "agent:main:main", requester: { channel: "webchat" } }, () => ({}))) throw new Error("the desktop chat was judged as a contact");
     // Staff MCP grants (TASK-2377): only an entry granted to THAT member, read
     // from the grants file; a missing file grants nothing; never clawbox__*;
     // a member relay entry is never the owner agent'"'"'s to call.
@@ -10014,7 +10023,7 @@ if [ "$CLAWBOX_HOOK_PLUGIN_READY" = "1" ] && [ -n "$CLAWBOX_STAFF_GUARD_NODE" ];
       fs.rmSync(tmp, { recursive: true, force: true });
     }
   ' 2>&1; then
-    echo "  WARNING: the installed $CLAWBOX_STAFF_GUARD_ID plugin did not load or did not refuse a staff write — a member of staff's file tools are held only by their agent's own tool policy" >&2
+    echo "  WARNING: the installed $CLAWBOX_STAFF_GUARD_ID plugin did not load or did not refuse a staff write or a contact's command — a member of staff's file tools are held only by their agent's own tool policy, a chat-app contact only by their tools.toolsBySender entry" >&2
   fi
 fi
 

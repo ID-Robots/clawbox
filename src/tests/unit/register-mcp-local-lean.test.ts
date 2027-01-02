@@ -36,12 +36,12 @@ let home: string;
 let configPath: string;
 let pluginsDir: string;
 
-function run() {
+function run(bin = "") {
   const hermesBin = path.join(home, "fake-hermes");
   const r = spawnSync("bash", [SCRIPT], {
     encoding: "utf-8",
     env: testEnv({
-      PATH: process.env.PATH ?? "",
+      PATH: bin + (process.env.PATH ?? ""),
       HOME: home,
       CLAWBOX_ROOT: REPO,
       HERMES_CONFIG: configPath,
@@ -128,17 +128,49 @@ d("register-mcp.sh — the lean-mode plugin", () => {
 d("register-mcp.sh — the staff guard", () => {
   const STAFF = "clawbox_staff_guard";
 
+  it("keeps the guard of the last start when the new one cannot be copied (TASK-4226)", () => {
+    run();
+    const dir = path.join(pluginsDir, STAFF);
+    const files = () => Object.fromEntries(fs.readdirSync(dir).map((file) => [file, fs.readFileSync(path.join(dir, file), "utf-8")]));
+    const before = files();
+    // A full disk: cp writes a part of a file, and fails.
+    const bin = path.join(home, "bin");
+    fs.mkdirSync(bin);
+    fs.writeFileSync(path.join(bin, "cp"), `#!/bin/bash\n[[ "\${!#}" == *${STAFF}* ]] || exec /bin/cp "$@"\necho half > "\${!#}/contact_tools.py"\nexit 1\n`, { mode: 0o755 });
+    const r = run(`${bin}:`);
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain(`could not install the ${STAFF} plugin`);
+    expect(files()).toEqual(before);
+    expect(fs.readdirSync(path.dirname(pluginsDir)).filter((name) => name.includes(STAFF))).toEqual([]);
+    expect((readConfig().plugins as { enabled: string[] }).enabled).toContain(STAFF);
+  });
+
   it("installs the plugin, the policy table and where the attachments are staged, and enables it", () => {
     fs.writeFileSync(configPath, "plugins:\n  enabled:\n    - clawai\n");
     const r = run();
     expect(r.status).toBe(0);
     const dir = path.join(pluginsDir, STAFF);
-    expect(fs.readdirSync(dir).sort()).toEqual(["__init__.py", "clawbox-paths.json", "org-staff-policy.json", "plugin.yaml", "staff_guard.py"]);
+    expect(fs.readdirSync(dir).sort()).toEqual(["__init__.py", "clawbox-paths.json", "contact-tools.json", "contact_tools.py", "org-staff-policy.json", "plugin.yaml", "staff_guard.py"]);
     expect(fs.readFileSync(path.join(dir, "org-staff-policy.json"), "utf-8")).toBe(fs.readFileSync(path.join(REPO, "config/org-staff-policy.json"), "utf-8"));
-    expect(JSON.parse(fs.readFileSync(path.join(dir, "clawbox-paths.json"), "utf-8"))).toEqual({ attachments: path.join(REPO, "data/chat-media/chat-attachments"), mediaOwners: path.join(REPO, "data/chat-media-owners.json") });
+    expect(JSON.parse(fs.readFileSync(path.join(dir, "clawbox-paths.json"), "utf-8"))).toEqual({ attachments: path.join(REPO, "data/chat-media/chat-attachments"), mediaOwners: path.join(REPO, "data/chat-media-owners.json"), contacts: path.join(REPO, "data/hermes-contacts.json") });
     const enabled = (readConfig().plugins as { enabled: string[] }).enabled;
     expect(enabled).toEqual(["clawai", "clawbox_email_directives", LEAN, STAFF, "clawbox_spend_cap"]);
     expect(r.stdout).toContain(`enabled the ${STAFF} plugin`);
+  });
+
+  it("keeps the time of a guard that did not change, and not of one an older ClawBox wrote over (TASK-4226)", () => {
+    const init = path.join(pluginsDir, STAFF, "__init__.py");
+    const old = new Date("2026-12-01T00:00:00Z");
+    expect(run().status).toBe(0);
+    const ours = fs.readFileSync(init, "utf-8");
+    fs.utimesSync(init, old, old);
+    expect(run().status).toBe(0);
+    expect(fs.statSync(init).mtimeMs).toBe(old.getTime());
+    fs.writeFileSync(init, "# an older one\n");
+    fs.utimesSync(init, old, old);
+    expect(run().status).toBe(0);
+    expect(fs.readFileSync(init, "utf-8")).toBe(ours);
+    expect(fs.statSync(init).mtimeMs).toBeGreaterThan(old.getTime());
   });
 });
 

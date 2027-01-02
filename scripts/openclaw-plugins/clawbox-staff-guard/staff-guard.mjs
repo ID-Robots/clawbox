@@ -285,8 +285,8 @@ function patchPaths(params) {
  * dispatcher itself is force-allowed past an agent's `tools.allow`, so this
  * guard is the only place a member of staff's dispatch is judged.
  */
-const TOOL_SEARCH_READS = new Set(["tool_search", "tool_describe"]);
-const TOOL_SEARCH_CALLS = new Set(["dispatch_action", "tool_call"]);
+export const TOOL_SEARCH_READS = new Set(["tool_search", "tool_describe"]);
+export const TOOL_SEARCH_CALLS = new Set(["dispatch_action", "tool_call"]);
 /** The dispatcher's own keys: what it names and where the target's arguments sit. */
 const DISPATCH_KEYS = new Set(["id", "toolId", "name", "args", "input"]);
 
@@ -295,7 +295,7 @@ const DISPATCH_KEYS = new Set(["id", "toolId", "name", "args", "input"]);
  * `mcp:docs:search`), or "". Read in the core's own order (`id`, then
  * `toolId`, then `name`) so the guard judges the tool the core will run.
  */
-function calledToolId(params) {
+export function calledToolId(params) {
   const id = params && typeof params === "object" ? params.id ?? params.toolId ?? params.name : undefined;
   return typeof id === "string" ? id.trim() : "";
 }
@@ -305,7 +305,7 @@ function calledToolId(params) {
  * else `input`, else the keys flattened beside the id (the core repairs those
  * from small models); dotted `args.<key>` entries land on top.
  */
-function dispatchedArgs(params) {
+export function dispatchedArgs(params) {
   const outer = params && typeof params === "object" ? params : {};
   const isObject = (v) => v && typeof v === "object" && !Array.isArray(v);
   const base = isObject(outer.args) ? { ...outer.args }

@@ -64,7 +64,7 @@ beforeEach(() => {
   configPath = path.join(openclawHome, "openclaw.json");
   mkdirSync(path.join(root, "config"), { recursive: true });
   cpSync(path.join(REPO, "scripts", "openclaw-plugins", PLUGIN_ID), path.join(root, "scripts", "openclaw-plugins", PLUGIN_ID), { recursive: true });
-  cpSync(path.join(REPO, "config", "org-staff-policy.json"), path.join(root, "config", "org-staff-policy.json"));
+  for (const table of ["org-staff-policy.json", "contact-tools.json"]) cpSync(path.join(REPO, "config", table), path.join(root, "config", table));
   mkdirSync(openclawHome, { recursive: true });
   writeFileSync(configPath, JSON.stringify({ plugins: { entries: {} } }, null, 2));
 });
@@ -78,7 +78,7 @@ d("gateway-pre-start.sh — the staff guard", () => {
     const r = run();
     expect(r.status).toBe(0);
     const target = path.join(openclawHome, "extensions", PLUGIN_ID);
-    expect(readdirSync(target).sort()).toEqual(["clawbox-paths.json", "index.mjs", "openclaw.plugin.json", "org-staff-policy.json", "package.json", "staff-guard.mjs"]);
+    expect(readdirSync(target).sort()).toEqual(["clawbox-paths.json", "contact-tools.json", "contact-tools.mjs", "index.mjs", "openclaw.plugin.json", "org-staff-policy.json", "package.json", "staff-guard.mjs"]);
     // Where ClawBox records whose upload each staged attachment is, for the
     // guard's "only their own attachments" rule.
     expect(JSON.parse(readFileSync(path.join(target, "clawbox-paths.json"), "utf-8"))).toEqual({ mediaOwners: path.join(root, "data", "chat-media-owners.json") });
