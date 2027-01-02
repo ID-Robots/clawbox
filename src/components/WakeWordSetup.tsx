@@ -93,8 +93,9 @@ function SetupDialog({ start, free, taken, onClose }: { start: WakeStatus; free:
   // Nobody at this screen: gone for this start, as What's new.
   const left = useMemo(() => (visible && !touched ? ["setup"] : []), [visible, touched]);
   useAutoHide(left, onClose);
-  // Switched on elsewhere before anything was begun here; or the phrase was said and the call is up.
-  const settled = on && (!begun || (taken && !mine));
+  const trained = Boolean(voice.status?.check);
+  // Trained or switched on elsewhere before anything was begun here; or the phrase was said and the call is up.
+  const settled = begun ? on && taken && !mine : on || trained;
   useEffect(() => {
     if (!settled) return;
     endSetup();
@@ -163,7 +164,6 @@ function SetupDialog({ start, free, taken, onClose }: { start: WakeStatus; free:
 
   if (!visible) return null;
   const again = tr("call.wake.again", "Try again");
-  const trained = Boolean(voice.status?.check);
   const step = !begun ? "ask" : trained ? "try" : "voice";
   const trialTrouble = trial && typeof trial === "object" && trial.over
     ? trial.at === "failed" ? tr("call.wake.loadFailed", "“{phrase}” could not be loaded. Try again.", { phrase }) : tr(...WAKE_TROUBLE[trial.at]!)
@@ -185,7 +185,7 @@ function SetupDialog({ start, free, taken, onClose }: { start: WakeStatus; free:
         onPointerDown={() => setTouched(true)}
         onKeyDown={() => setTouched(true)}
       >
-        <div className="flex items-start justify-between gap-3">
+        <div className="flex items-center justify-between gap-3">
           <h3 id={titleId} className="k-say min-w-0">
             {step === "ask" ? tr("call.wake.setupTitle", "Start a call with your voice") : step === "voice" ? tr("call.wake.setupVoice", "Teach ClawBox your voice") : tr("call.wake.setupTry", "Try it out")}
           </h3>
