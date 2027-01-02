@@ -328,7 +328,7 @@ describe("a person's chat on a home box (TASK-4317)", () => {
     expect(nothingSent(relay.filterClientFrame(person(), turn(message)))).toMatch(/is not available in your chat/);
   });
 
-  it.each(["/model openai/gpt-5", "/think high", "/status", "/compact", "what does /config do?", "/home/me/a.txt: read it"])("passes %j", (message) => {
+  it.each(["/model openai/gpt-5", "/think high", "/status", "/compact", "what does /config do?", "/srv/a.txt: read it"])("passes %j", (message) => {
     expect(relay.filterClientFrame(person(), turn(message)).toGateway).toBeDefined();
   });
 
