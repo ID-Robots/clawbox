@@ -243,6 +243,25 @@ describe("what a contact's turn may use on OpenClaw", () => {
   });
 });
 
+it("takes its limit off somebody the box comes to know as the owner only later, and leaves one made by hand", async () => {
+  const byHand = { deny: ["write"] };
+  write("openclaw.json", { channels: { telegram: {}, whatsapp: { allowFrom: ["+359888000001", "+359888000002"] } }, tools: { toolsBySender: { "channel:telegram:1004": byHand } } });
+  approved("1001", "1002", "1004");
+  await lib.limitOpenclawContacts();
+  expect(has(...telegram("1001"))).toEqual([]);
+  expect(Object.keys(config().tools!.toolsBySender!)).toHaveLength(5);
+
+  // The phone is linked, and somebody writes the owner into the settings file.
+  write("credentials/whatsapp/default/creds.json", { me: { id: "359888000001:7@s.whatsapp.net" } });
+  write("openclaw.json", { ...config(), commands: { ownerAllowFrom: ["telegram:1001", "telegram:1004"] } });
+  await lib.limitOpenclawContacts();
+  const entries = config().tools!.toolsBySender!;
+  expect(Object.keys(entries).sort()).toEqual(["channel:telegram:1002", "channel:telegram:1004", "e164:+359888000002"]);
+  expect(entries["channel:telegram:1004"]).toEqual(byHand);
+  expect(has(...telegram("1001"))).toEqual(OF_THE_BOX);
+  expect(has(...telegram("1002"))).toEqual([]);
+});
+
 describe.each(["through the running gateway", "through the CLI"])("the owner's yes or no for one contact on OpenClaw, %s", (how) => {
   beforeEach(async () => {
     if (how === "through the CLI") state.gateway = null;

@@ -4133,16 +4133,23 @@ async function readContactsWithTools(config: OpenClawConfig, newcomer?: { channe
 
 /**
  * `tools.toolsBySender` with an entry for every contact who has none and is not
- * the owner, `newcomer` among them; null when nobody is missing.
+ * the owner, `newcomer` among them, and without ClawBox's limit for somebody it
+ * has since come to know as the owner: the core applies it to them too, and
+ * Settings has no switch for the owner. Null when nothing changes.
  */
 async function limitContactTools(
   config: OpenClawConfig,
   newcomer?: { channel: string; entry: string },
 ): Promise<Record<string, unknown> | null> {
-  const missing = (await readContactsWithTools(config, newcomer)).filter((c) => !c.owner && c.entry === undefined);
-  if (missing.length === 0) return null;
+  const people = await readContactsWithTools(config, newcomer);
+  const entries: Record<string, unknown> = { ...config.tools?.toolsBySender };
+  const freed = people.filter((c) => c.owner).map((c) => contactToolsKey(c.channel, c.id))
+    .filter((key) => entries[key] !== undefined && contactToolsOf(entries[key]) === "off");
+  for (const key of freed) delete entries[key];
+  const missing = people.filter((c) => !c.owner && contactToolsEntry(entries, c.channel, c.id) === undefined);
+  if (missing.length === 0 && freed.length === 0) return null;
   return {
-    ...config.tools?.toolsBySender,
+    ...entries,
     ...Object.fromEntries(missing.map((c) => [contactToolsKey(c.channel, c.id), { allow: [...CONTACT_TOOLS_OFF.allow] }])),
   };
 }
