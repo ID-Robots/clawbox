@@ -9954,10 +9954,12 @@ fi
 # the rule the core's tool policy cannot express — a member's file tools write
 # only inside their own folder and read only there or in the chat's staged
 # attachments — and a second refusal of every tool the table does not name.
-# It has an opinion only on a staff agent's calls; the owner's agent is never
-# looked at. Installed and enabled on every box, like the path guard, so the
-# owner turning the organisation switch on needs no gateway restart; the table
-# is copied in beside it.
+# On a home box it holds each person's own agent (`clawbox-person-<name>`,
+# TASK-4317) to the `personOpenclaw` half of the same table. It has an opinion
+# only on those agents' calls; the owner's agent is never looked at. Installed
+# and enabled on every box, like the path guard, so the owner turning the
+# organisation switch on, or adding a person, needs no gateway restart; the
+# table is copied in beside it.
 CLAWBOX_STAFF_GUARD_ID="clawbox-staff-guard"
 CLAWBOX_STAFF_GUARD_SRC="$CLAWBOX_ROOT/scripts/openclaw-plugins/$CLAWBOX_STAFF_GUARD_ID"
 CLAWBOX_STAFF_GUARD_DST="$OPENCLAW_HOME_DIR/extensions/$CLAWBOX_STAFF_GUARD_ID"
@@ -9972,10 +9974,13 @@ install_clawbox_hook_plugin "$CLAWBOX_STAFF_GUARD_ID" "$CLAWBOX_STAFF_GUARD_DST"
 # (src/lib/chat-media-owners.ts): a member may open only their own. The gateway
 # does not know where ClawBox keeps its data, so it is written beside the
 # plugin; when it cannot be, no staged file is a member's (the guard fails closed).
+# `checkout` is ClawBox's own folder, which a person's assistant may not open;
+# the chat relay sends a person's turn only when it is there (an older guard
+# records none and has no opinion on a person's agent).
 if [ "$CLAWBOX_HOOK_PLUGIN_READY" = "1" ]; then
-  python3 -c 'import json,sys; print(json.dumps({"mediaOwners": sys.argv[1]}))' "$CLAWBOX_ROOT/data/chat-media-owners.json" \
+  python3 -c 'import json,sys; print(json.dumps({"mediaOwners": sys.argv[1], "checkout": sys.argv[2]}))' "$CLAWBOX_ROOT/data/chat-media-owners.json" "$CLAWBOX_ROOT" \
     > "$CLAWBOX_STAFF_GUARD_DST/clawbox-paths.json" 2>/dev/null \
-    || echo "  WARNING: could not record the attachment owner file for $CLAWBOX_STAFF_GUARD_ID — members of staff cannot open their chat attachments with the read tools" >&2
+    || echo "  WARNING: could not record ClawBox's folders for $CLAWBOX_STAFF_GUARD_ID — members of staff cannot open their chat attachments with the read tools, and nobody but the owner can chat on a home box" >&2
 fi
 # The same cheap proof as the path guard's: the INSTALLED copy imports, reads
 # its table, refuses a staff agent's write outside its folder and leaves the
@@ -9993,6 +9998,10 @@ if [ "$CLAWBOX_HOOK_PLUGIN_READY" = "1" ] && [ -n "$CLAWBOX_STAFF_GUARD_NODE" ];
     if (!staffToolCallDenyReason({ toolName: "write", params: { path: "/nonexistent/.openclaw/openclaw.json" } }, { agentId: "clawbox-staff-probe" }, opts)) throw new Error("a staff write outside its folder was not refused");
     if (!staffToolCallDenyReason({ toolName: "exec", params: { command: "ls" } }, { agentId: "clawbox-staff-probe" }, opts)) throw new Error("a staff exec was not refused");
     if (staffToolCallDenyReason({ toolName: "exec", params: { command: "ls" } }, { agentId: "main" }, opts)) throw new Error("the owner agent was judged");
+    for (const event of [{ toolName: "exec", params: { command: "ls" } }, { toolName: "clawbox__vault_list", params: {} }, { toolName: "read", params: { path: "/nonexistent/.openclaw/workspace/MEMORY.md" } }]) {
+      if (!staffToolCallDenyReason(event, { agentId: "clawbox-person-probe" }, opts)) throw new Error(`a person was not refused ${event.toolName}`);
+    }
+    if (staffToolCallDenyReason({ toolName: "web_search", params: { query: "x" } }, { agentId: "clawbox-person-probe" }, opts)) throw new Error("a person was refused a web search");
     // Staff MCP grants (TASK-2377): only an entry granted to THAT member, read
     // from the grants file; a missing file grants nothing; never clawbox__*;
     // a member relay entry is never the owner agent'"'"'s to call.

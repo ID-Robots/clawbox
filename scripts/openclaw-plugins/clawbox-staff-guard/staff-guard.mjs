@@ -25,11 +25,16 @@
 //     plugin. A call to any other server — `clawbox__*` above all — is
 //     refused; a grants file that is missing or unreadable grants nothing.
 //
+// On a HOME box the same plugin holds each person's own agent
+// (`clawbox-person-<name>`, TASK-4317) to the wider list of the table's
+// `personOpenclaw`: web, pictures, voice, files, their memory, skills and the
+// ClawBox tools named there — see `personToolCallDenyReason`.
+//
 // Every other agent — the owner's above all — is not this plugin's business,
 // with one exception: a call to a member's relay entry (which carries THAT
 // member's token) is refused to anyone but that member's agent.
 
-import { closeSync, existsSync, fstatSync, lstatSync, openSync, readFileSync, realpathSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, lstatSync, openSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import os from "node:os";
 import path from "node:path";
@@ -44,7 +49,7 @@ export function staffPolicyTable() {
   ]) {
     try {
       const parsed = JSON.parse(readFileSync(url, "utf-8"));
-      if (typeof parsed?.agentPrefix === "string" && Array.isArray(parsed?.openclaw?.allow)) {
+      if (typeof parsed?.agentPrefix === "string" && Array.isArray(parsed?.openclaw?.allow) && Array.isArray(parsed?.personOpenclaw?.allow)) {
         table = parsed;
         return table;
       }
@@ -62,10 +67,13 @@ export function staffPolicyTable() {
  * ClawBox keeps its data. Undefined when it was not recorded: then no staged
  * file is a member's (fail closed).
  */
-function mediaOwnersFile() {
+const mediaOwnersFile = () => recordedPath("mediaOwners");
+
+/** A path gateway-pre-start.sh recorded beside the plugin: `mediaOwners`, or `checkout`, ClawBox's own folder. */
+function recordedPath(name) {
   try {
     const paths = JSON.parse(readFileSync(new URL("./clawbox-paths.json", import.meta.url), "utf-8"));
-    return typeof paths?.mediaOwners === "string" && paths.mediaOwners ? paths.mediaOwners : undefined;
+    return typeof paths?.[name] === "string" && paths[name] ? paths[name] : undefined;
   } catch {
     return undefined;
   }
@@ -172,6 +180,8 @@ export function mcpServerOf(toolId) {
 }
 
 const USERNAME_RE = /^[a-z_][a-z0-9_-]{0,31}$/;
+/** `personOpenclaw.agentPrefix` of the table, for a call judged while the table cannot be read (pinned by a test). */
+export const PERSON_PREFIX = "clawbox-person-";
 
 /** The agent a session key names (`agent:<id>:…`), lower-cased, or "". */
 function agentOfKey(key) {
@@ -186,10 +196,23 @@ function agentOfKey(key) {
  */
 export function staffMemberOf(ctx) {
   const prefix = staffPolicyTable().agentPrefix;
-  const agentId = typeof ctx?.agentId === "string" && ctx.agentId ? ctx.agentId.toLowerCase() : agentOfKey(ctx?.sessionKey);
+  const agentId = callingAgent(ctx);
   if (!agentId.startsWith(prefix)) return null;
   const name = agentId.slice(prefix.length);
   return USERNAME_RE.test(name) ? name : null;
+}
+
+function callingAgent(ctx) {
+  return typeof ctx?.agentId === "string" && ctx.agentId ? ctx.agentId.toLowerCase() : agentOfKey(ctx?.sessionKey);
+}
+
+/** The person whose own agent (home box) is making this call, "" when its name is no username, or null for every other agent. */
+function personOf(ctx) {
+  const prefix = staffPolicyTable().personOpenclaw.agentPrefix;
+  const agentId = callingAgent(ctx);
+  if (!agentId.startsWith(prefix)) return null;
+  const name = agentId.slice(prefix.length);
+  return USERNAME_RE.test(name) ? name : "";
 }
 
 /** The real path of `p`, or of its nearest existing ancestor with the rest re-attached. */
@@ -220,7 +243,8 @@ const URL_RE = /^[a-z][a-z0-9+.-]*:\/\//i;
 
 /** A path a tool was handed, as an absolute path — or `{ url }` when it is not a local file. */
 function resolveCandidate(raw, folder, home) {
-  let value = raw.trim();
+  // The core's file tools drop an `@` in front of a path before they open it.
+  let value = raw.trim().replace(/^@/, "");
   if (/^file:\/\//i.test(value)) {
     try {
       value = decodeURIComponent(new URL(value).pathname);
@@ -350,6 +374,8 @@ function staffMcpVerdict(toolId, username, ctx, opts) {
 }
 
 export function staffToolCallDenyReason(event, ctx, opts = {}) {
+  const person = personOf(ctx);
+  if (person !== null) return personToolCallDenyReason(event, person, opts);
   const username = staffMemberOf(ctx);
   const outerName = typeof event?.toolName === "string" ? event.toolName : "";
   const dispatching = TOOL_SEARCH_CALLS.has(outerName);
@@ -409,6 +435,137 @@ export function staffToolCallDenyReason(event, ctx, opts = {}) {
   return null;
 }
 
+// ── A person's own agent on a home box (TASK-4317) ──────────────────────────
+
+/** A path with every link on the way followed, also one whose target is not there yet; null when it goes round in circles. */
+function followLinks(p) {
+  let real = realish(p);
+  for (let hop = 0; hop < 40; hop += 1) {
+    // `realish` stops at a link that leads to nothing; a write would make the file it names.
+    let link = null;
+    for (let at = real; path.dirname(at) !== at; at = path.dirname(at)) {
+      try {
+        if (lstatSync(at).isSymbolicLink()) link = at;
+      } catch {
+        // nothing there
+      }
+    }
+    if (!link) return real;
+    real = realish(path.join(path.resolve(path.dirname(link), readlinkSync(link)), path.relative(link, real)));
+  }
+  return null;
+}
+
+/** The visible folders of ClawBox's own checkout that are everybody's: the projects made in chat, and what it serves anyway. */
+const CHECKOUT_SHARED = [path.join("data", "code-projects")];
+const CHECKOUT_READABLE = ["public", "docs"];
+/** ClawBox's own visible folder in the home: copies of the assistants' state. */
+const HARNESS_BACKUPS = "clawbox-harness-backups";
+
+/**
+ * May a person's assistant open this file? Theirs: their own folder, and to
+ * read, what the chat's media holds that is recorded as theirs. Shared: every
+ * folder of the box's home that is not hidden. Never OpenClaw's state, never
+ * ClawBox's data. `whole`: the tool walks the folder, so it may not sit above
+ * either of those. Judged on the real path.
+ */
+function personMayOpen(target, { username, writing, whole, home, openclawHome, opts }) {
+  const real = followLinks(target);
+  if (real === null) return false;
+  if (inside(real, realish(path.join(openclawHome, "person", username)))) return true;
+  const state = realish(openclawHome);
+  if (inside(real, state)) {
+    const media = realish(path.join(openclawHome, "media"));
+    return !writing && stagedFileOwnedBy(username, real, media, "mediaOwners" in opts ? opts.mediaOwners : mediaOwnersFile());
+  }
+  const recorded = "checkout" in opts ? opts.checkout : recordedPath("checkout");
+  // Without it ClawBox's data could not be told from a shared folder.
+  if (!recorded) return false;
+  const checkout = realish(recorded);
+  const homeReal = realish(home);
+  const visibleBelow = (root) => inside(real, root) && !path.relative(root, real).split(path.sep).some((part) => part.startsWith("."));
+  if (inside(real, checkout)) {
+    return visibleBelow(checkout)
+      && [...CHECKOUT_SHARED, ...(writing ? [] : CHECKOUT_READABLE)].some((part) => inside(real, path.join(checkout, part)));
+  }
+  if (whole && (inside(state, real) || inside(checkout, real))) return false;
+  return visibleBelow(homeReal) && !inside(real, path.join(homeReal, HARNESS_BACKUPS));
+}
+
+/** The files an `apply_patch` names, or null when a header of it is not one this guard knows. */
+function personPatchPaths(params) {
+  for (const value of Object.values(params ?? {})) {
+    if (typeof value !== "string") continue;
+    for (const line of value.split("\n")) {
+      if (line.startsWith("***") && !/^\*\*\* (?:(?:Add|Update|Delete) File: \S|Move to: \S|Begin Patch\s*$|End Patch\s*$|End of File\s*$)/.test(line)) return null;
+    }
+  }
+  return patchPaths(params);
+}
+
+/** `mcp:clawbox:vault_list` and `clawbox__vault_list` alike as the second; any other id as its last part. */
+function dispatchedToolName(params) {
+  const mcp = /^mcp:([^:]+):(.+)$/.exec(calledToolId(params));
+  return mcp ? `${mcp[1]}__${mcp[2]}` : calledTool(params);
+}
+
+/** Why a person's tool call is refused, or null to let it run. */
+function personToolCallDenyReason(event, username, opts) {
+  if (!username) return "this assistant's person could not be told";
+  const policy = staffPolicyTable().personOpenclaw;
+  let toolName = typeof event?.toolName === "string" ? event.toolName : "";
+  if (TOOL_SEARCH_READS.has(toolName)) return null;
+  let params = event?.params;
+  let derived = Array.isArray(event?.derivedPaths) ? event.derivedPaths.filter((p) => typeof p === "string" && p.trim()) : [];
+  if (TOOL_SEARCH_CALLS.has(toolName)) {
+    const inner = dispatchedToolName(params);
+    if (!inner) return `\`${toolName}\` without a tool it names`;
+    toolName = inner;
+    params = dispatchedArgs(params);
+    derived = [];
+  }
+  const ours = toolName.startsWith("clawbox__") ? toolName.slice("clawbox__".length) : null;
+  if (!(ours === null ? policy.allow.includes(toolName) : policy.mcpTools.includes(ours))) {
+    return `\`${toolName || "this tool"}\` is not available to this person's assistant`;
+  }
+
+  const home = opts.home ?? os.homedir();
+  const openclawHome = opts.openclawHome ?? path.join(home, ".openclaw");
+  const writing = ours === null && policy.writeTools.includes(toolName);
+  let candidates;
+  if (ours !== null) {
+    const named = policy.pathArgs[ours];
+    if (!named) return null;
+    candidates = named.flatMap((key) => params?.[key] ?? []).filter((value) => typeof value === "string" && value.trim());
+  } else if (writing) {
+    const patched = toolName === "apply_patch" ? personPatchPaths(params) : pathParams(params);
+    candidates = patched && [...patched, ...derived];
+    if (!candidates?.length) return `\`${toolName}\` without a file it names`;
+  } else if (policy.readTools.includes(toolName)) {
+    candidates = [...pathParams(params), ...derived];
+    // A new picture is drawn from words alone, and a folder is listed from the person's own.
+    if (candidates.length === 0 && (toolName === "read" || toolName === "view_image" || toolName === "pdf")) return `\`${toolName}\` without a file it names`;
+  } else {
+    return null;
+  }
+
+  // ClawBox's own tools read a relative path from the home, as the Files app does; the core's from the workspace.
+  const base = ours === null ? path.join(openclawHome, "person", username) : home;
+  for (const raw of candidates) {
+    const resolved = resolveCandidate(raw, base, home);
+    if (resolved.inline) continue;
+    if (resolved.url !== undefined) {
+      if (ours === null && policy.urlTools.includes(toolName) && /^@?https?:\/\//i.test(resolved.url.trim())) continue;
+      return `\`${toolName}\` on ${raw.slice(0, 200)}, which is no file of theirs`;
+    }
+    const whole = ours !== null && policy.folderTools.includes(ours);
+    if (!personMayOpen(resolved.path, { username, writing, whole, home, openclawHome, opts })) {
+      return `\`${toolName}\` on ${raw.slice(0, 200)}, which is neither a shared folder nor theirs`;
+    }
+  }
+  return null;
+}
+
 /** The office documents the chat stages with their text beside them (src/lib/office-documents.ts). */
 const OFFICE_EXTENSIONS = new Set([".docx", ".xlsx", ".pptx", ".odt", ".ods"]);
 
@@ -423,14 +580,15 @@ const OFFICE_EXTENSIONS = new Set([".docx", ".xlsx", ".pptx", ".odt", ".ods"]);
  * text are both recorded as this member's own upload.
  */
 export function staffOfficeReadParams(event, ctx, opts = {}) {
-  const username = staffMemberOf(ctx);
+  const person = personOf(ctx);
+  const username = person ?? staffMemberOf(ctx);
   const params = event?.params;
   if (!username || event?.toolName !== "read" || !params || typeof params !== "object") return null;
   const key = ["path", "file_path", "filePath", "file"].find((k) => typeof params[k] === "string" && params[k].trim());
   if (!key) return null;
   const home = opts.home ?? os.homedir();
   const openclawHome = opts.openclawHome ?? path.join(home, ".openclaw");
-  const resolved = resolveCandidate(params[key], path.join(openclawHome, "staff", username), home);
+  const resolved = resolveCandidate(params[key], path.join(openclawHome, person === null ? "staff" : "person", username), home);
   if (!resolved.path || !OFFICE_EXTENSIONS.has(path.extname(resolved.path).toLowerCase())) return null;
   const real = realish(resolved.path);
   const text = `${real}.txt`;
@@ -445,8 +603,17 @@ export function staffOfficeReadParams(event, ctx, opts = {}) {
   return { ...params, [key]: text };
 }
 
-/** The refusal the agent is handed: what to tell the member of staff. */
-export function staffDenyMessage(reason) {
+/** The refusal the agent is handed: what to tell the member of staff, or on a home box the person. */
+export function staffDenyMessage(reason, ctx) {
+  if (callingAgent(ctx).startsWith(PERSON_PREFIX)) {
+    return (
+      `Blocked by ClawBox: ${reason}. This assistant belongs to one person on a shared ClawBox. It can `
+      + `search the web, make pictures, speak, keep its own memory, use its skills, and work with the shared `
+      + `folders and its own folder. It has no shell, browser control, sub-agents, automations, box `
+      + `passwords or other people's files. Do not retry or look for another way; tell the user plainly `
+      + `that this is not available to them here and that the owner of this ClawBox can do it.`
+    );
+  }
   return (
     `Blocked by ClawBox: ${reason}. On this organisation's ClawBox a member of staff's assistant `
     + `answers questions, reads the files they attach, keeps their own memory and writes files only `

@@ -62,6 +62,72 @@
     "readTools": ["read", "pdf", "view_image"]
   },
 
+  "_personOpenclaw": [
+    "On a HOME box (org_mode off), on OpenClaw: everybody who is neither the owner nor",
+    "marked Admin by the owner talks to an agent of their own, <agentPrefix><name>",
+    "(TASK-4317). allow: its tools.allow; each mcpTools name is added to it as",
+    "clawbox__<name>. A tool in neither list is refused, by the core's policy and by",
+    "clawbox-staff-guard. What can run a program is out: it would read every file of the",
+    "box's account. writeTools and readTools are held to the shared folders and the",
+    "person's own files; urlTools may also be given a web address; pathArgs names the",
+    "ClawBox tools that take a file, and folderTools those that walk a whole folder.",
+    "slashCommands: every other command is refused before it reaches the gateway."
+  ],
+  "personOpenclaw": {
+    "agentPrefix": "clawbox-person-",
+    "slashCommands": [
+      "new", "reset", "help", "commands", "status", "context", "usage", "whoami", "compact", "stop",
+      "model", "models", "think", "reasoning", "fast", "verbose"
+    ],
+    "allow": [
+      "web_search", "web_fetch", "x_search", "ls", "read", "write", "edit", "apply_patch", "view_image", "pdf",
+      "image_generate", "tts", "memory_search", "memory_get", "skills_search", "skills_read", "ask_user", "progress_card"
+    ],
+    "deny": [
+      "group:runtime", "group:ui", "group:automation", "group:messaging", "group:nodes", "group:sessions",
+      "music_generate", "video_generate", "skill_workshop", "skill_library",
+      "agents_list", "get_goal", "create_goal", "update_goal", "transcripts",
+      "clawbox__vault_*", "cbstaff-*"
+    ],
+    "writeTools": ["write", "edit", "apply_patch"],
+    "readTools": ["ls", "read", "view_image", "pdf", "image_generate"],
+    "urlTools": ["view_image", "pdf", "image_generate"],
+    "mcpTools": [
+      "device_status", "clawbox_health", "clawbox_context", "docs_search", "docs_read", "memory_shard_status", "memory_shard_reindex",
+      "memory_shard_reindex_stop", "memory_shard_sources_list", "memory_shard_sources_add", "memory_shard_sources_remove",
+      "memory_shard_schedule_get", "memory_shard_schedule_set", "memory_shard_provider_get", "memory_shard_provider_set", "memory_shard_enable",
+      "memory_shard_reset", "memory_shard_ram_get", "memory_shard_ram_set", "prime_radiant_status", "prime_radiant_pages", "prime_radiant_page",
+      "prime_radiant_search", "prime_radiant_map", "prime_radiant_lint", "prime_radiant_costs", "prime_radiant_settings", "prime_radiant_review_list",
+      "prime_radiant_history", "prime_radiant_diff", "prime_radiant_ingest_status", "prime_radiant_page_create", "prime_radiant_page_edit",
+      "prime_radiant_page_delete", "prime_radiant_page_merge", "prime_radiant_pages_bulk_edit", "prime_radiant_claim_add", "prime_radiant_claim_edit",
+      "prime_radiant_claim_delete", "prime_radiant_claim_verify", "prime_radiant_review_resolve", "prime_radiant_review_answer",
+      "prime_radiant_review_raise", "prime_radiant_undo", "prime_radiant_ingest_preview", "prime_radiant_ingest_start", "prime_radiant_ingest_stop",
+      "prime_radiant_ingest_retry", "prime_radiant_nightly_run", "prime_radiant_nightly_merge", "prime_radiant_connect_run",
+      "prime_radiant_settings_update", "prime_radiant_golden_list", "prime_radiant_golden_add", "prime_radiant_golden_edit",
+      "prime_radiant_golden_delete", "prime_radiant_daily_questions", "prime_radiant_window", "prime_radiant_window_look", "anthropic_accounts",
+      "clawbox_ai_usage", "image_generate", "local_ai_status", "system_stats", "system_info", "system_power", "disk_usage", "disk_cleanup",
+      "update_check", "wifi_scan", "wifi_status", "vnc_status", "preferences_get", "preferences_set", "backup_status", "backup_list", "backup_now",
+      "telegram_status", "ui_open_app", "ui_desktop_state", "ui_desktop_arrange", "ui_open_card", "ui_list_apps", "ui_notify", "ui_mascot_move",
+      "call_end", "call_pause", "call_screen", "call_ring", "call_state", "app_search", "app_install", "app_uninstall", "webapp_create",
+      "webapp_update", "code_project_init", "code_project_list", "code_project_build", "code_project_delete", "clawdle_list", "clawdle_open",
+      "clawdle_view", "clawdle_draw", "clawdle_update", "clawdle_erase", "clawdle_undo", "clawdle_page", "clawdle_image", "clawdle_export",
+      "describe_image", "email_connect", "email_draft_card", "email_send", "email_list", "email_read", "microsoft_mail_search", "microsoft_mail_read",
+      "microsoft_events_list", "microsoft_event_add", "microsoft_file_find", "microsoft_file_read", "slack_search", "slack_channels", "slack_read",
+      "slack_post", "coding_agent_status", "coding_agent_stop", "coding_run_list", "coding_secret_list", "coding_project_status",
+      "coding_project_create", "coding_project_folders", "coding_settings_get", "coding_settings_set", "coding_team_status", "coding_team_stop",
+      "coding_machine_list", "coding_machine_test"
+    ],
+    "pathArgs": {
+      "describe_image": ["path"],
+      "clawdle_image": ["path"],
+      "memory_shard_sources_add": ["path"],
+      "prime_radiant_ingest_preview": ["folders"],
+      "prime_radiant_ingest_start": ["folders", "files"],
+      "prime_radiant_settings_update": ["nightly_folders"]
+    },
+    "folderTools": ["memory_shard_sources_add", "prime_radiant_ingest_preview", "prime_radiant_ingest_start", "prime_radiant_settings_update"]
+  },
+
   "_hermes": [
     "toolsets: platform_toolsets.cli of every staff profile — the dashboard builds",
     "a session's agent from it (tui_gateway/agent_factory.py). disabledToolsets:",

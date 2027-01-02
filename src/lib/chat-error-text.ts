@@ -460,6 +460,22 @@ export function userChatLimitSentence(raw: unknown): string | null {
 }
 
 /**
+ * Why a person's own assistant on a home box was not asked (TASK-4317): the
+ * relay's sentence (scripts/org-staff-policy.js), said in the chat's language,
+ * or null for any other failure. A unit test holds the two wordings together.
+ */
+export function ownAssistantRefusal(raw: unknown, words?: Pick<ChatFailureWords, "t">): string | null {
+  const text = typeof raw === "string" ? raw.trim() : "";
+  const command = /^(!|\/\S{1,39}) is not available in your chat on this ClawBox\. Type \/help to see what you can use\.$/.exec(text)?.[1];
+  const key = text === "Your assistant is being set up on this ClawBox. Try again in a minute." ? "users.ownChat.settingUp"
+    : text === "This is an earlier conversation. You can read it, but not go on in it. Open a new chat to continue." ? "users.ownChat.earlier"
+    : command ? "users.ownChat.command" : null;
+  if (!key) return null;
+  const said = words?.t(key, command ? { command } : undefined);
+  return said && said !== key ? said : text;
+}
+
+/**
  * A rate limit is transient and external: the box is fine, the provider is just
  * throttling it. So the sentence names the cause, says the box is not broken,
  * and gives the two real remedies — wait, or switch to another provider in
@@ -909,6 +925,8 @@ export function describeChatFailure(raw: unknown, context?: ChatRunFailureContex
   // ahead of everything, because "send it again" is the wrong advice for it.
   const limit = userChatLimitSentence(text);
   if (limit) return limit;
+  const own = ownAssistantRefusal(text, words);
+  if (own) return own;
   // The predicates read the provider's detail too: a 429 or a 401 lives in
   // the detail line when the gateway's own sentence is the generic one.
   const evidence = [text, context?.detail ?? "", context?.reason ?? ""].join("\n").trim();

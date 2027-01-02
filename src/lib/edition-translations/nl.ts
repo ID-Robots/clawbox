@@ -2241,6 +2241,9 @@ export const nl: Record<string, string> = {
   "users.audit.event.twoFactor": "Inloggen in twee stappen",
   "users.audit.badCode": "onjuiste tweestapscode",
   "users.audit.recoveryCode": "met een herstelcode",
+  "users.ownChat.settingUp": "Je assistent wordt op deze ClawBox klaargezet. Probeer het over een minuut opnieuw.",
+  "users.ownChat.earlier": "Dit is een eerder gesprek. Je kunt het lezen, maar niet voortzetten. Open een nieuwe chat om verder te gaan.",
+  "users.ownChat.command": "{command} is niet beschikbaar in jouw chat op deze ClawBox. Typ /help om te zien wat je kunt gebruiken.",
 
   // === Settings → System → Agent databases (OpenClaw database maintenance) ===
   "dbMaintenance.title": "Agentdatabases",

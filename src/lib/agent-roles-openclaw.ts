@@ -57,7 +57,7 @@ import { roleAgentId, isRoleAgentId, safeRoleId, type AgentRole, type AgentRoleN
 import { findAgentRole, roleSoulMarkdown } from "@/lib/agent-roles-server";
 import { fileHash, keepRoleFiles, setAsideChanged } from "@/lib/agent-role-files";
 import { resolveDefaultAgentId, rosterWorkspace } from "@/lib/openclaw-default-agent";
-import { isStaffAgentId, STAFF_MCP_ENTRY_PREFIX } from "@/lib/org-staff-policy";
+import { isPersonAgentId, isStaffAgentId, STAFF_MCP_ENTRY_PREFIX } from "@/lib/org-staff-policy";
 
 type Json = Record<string, unknown>;
 
@@ -138,15 +138,15 @@ function viewRoster(config: unknown): RosterView {
   return { shape: "none", ids: [], entryOf: () => null };
 }
 
-/** The owner's agents: every roster id that is neither a member of staff's nor a role's. */
+/** The owner's agents: every roster id that is no member of staff's, no other person's and no role's. */
 function ownerIds(view: RosterView): string[] {
-  return view.ids.filter((id) => !isStaffAgentId(id) && !isRoleAgentId(id));
+  return view.ids.filter((id) => !isStaffAgentId(id) && !isPersonAgentId(id) && !isRoleAgentId(id));
 }
 
 /** The owner's agent: the core's default, never a member of staff's or a role's. Pure. */
 export function ownerAgentOf(config: unknown): string {
   const resolved = resolveDefaultAgentId(config);
-  if (!isStaffAgentId(resolved) && !isRoleAgentId(resolved)) return resolved;
+  if (!isStaffAgentId(resolved) && !isPersonAgentId(resolved) && !isRoleAgentId(resolved)) return resolved;
   return ownerIds(viewRoster(config))[0] ?? "main";
 }
 

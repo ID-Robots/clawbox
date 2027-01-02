@@ -80,8 +80,9 @@ d("gateway-pre-start.sh — the staff guard", () => {
     const target = path.join(openclawHome, "extensions", PLUGIN_ID);
     expect(readdirSync(target).sort()).toEqual(["clawbox-paths.json", "index.mjs", "openclaw.plugin.json", "org-staff-policy.json", "package.json", "staff-guard.mjs"]);
     // Where ClawBox records whose upload each staged attachment is, for the
-    // guard's "only their own attachments" rule.
-    expect(JSON.parse(readFileSync(path.join(target, "clawbox-paths.json"), "utf-8"))).toEqual({ mediaOwners: path.join(root, "data", "chat-media-owners.json") });
+    // guard's "only their own attachments" rule, and where ClawBox itself is,
+    // which a person's own agent never opens (TASK-4317).
+    expect(JSON.parse(readFileSync(path.join(target, "clawbox-paths.json"), "utf-8"))).toEqual({ mediaOwners: path.join(root, "data", "chat-media-owners.json"), checkout: root });
     expect(JSON.parse(readFileSync(configPath, "utf-8")).plugins.entries[PLUGIN_ID].enabled).toBe(true);
     expect(r.stderr).toBe("");
   });

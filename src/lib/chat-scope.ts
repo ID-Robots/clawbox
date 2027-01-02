@@ -148,6 +148,18 @@ export function isUserTabKey(key: unknown): boolean {
 }
 
 /**
+ * A user's main conversation on an agent that is not a person's own
+ * (`clawbox-person-…`, PERSON_AGENT_PREFIX in org-staff-policy.ts, whose table
+ * the browser does not load): what they said there before they had one, on a
+ * home box (TASK-4317). Only the box knows whether it is that or still their
+ * main (an Admin's): chat-tab-store.ts.
+ */
+export function isEarlierUserMainKey(key: unknown): boolean {
+  const agent = typeof key === "string" ? OPENCLAW_USER_MAIN_RE.exec(key)?.[1] : undefined;
+  return agent !== undefined && !agent.startsWith("clawbox-person-");
+}
+
+/**
  * What the id of a turn begins with that the desktop sends by itself: its first
  * greeting, the question after a skill change. It goes out in the person's
  * chat, but nobody wrote it and nobody may be reading: Prime Radiant asks a

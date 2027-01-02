@@ -2241,6 +2241,9 @@ export const ja: Record<string, string> = {
   "users.audit.event.twoFactor": "2 段階サインイン",
   "users.audit.badCode": "2 段階コードの誤り",
   "users.audit.recoveryCode": "リカバリーコードを使用",
+  "users.ownChat.settingUp": "この ClawBox であなたのアシスタントを準備しています。1分後にもう一度お試しください。",
+  "users.ownChat.earlier": "これは以前の会話です。読むことはできますが、続けることはできません。続けるには新しいチャットを開いてください。",
+  "users.ownChat.command": "この ClawBox のあなたのチャットでは {command} を使えません。使えるものを見るには /help と入力してください。",
 
   // === Settings → System → Agent databases (OpenClaw database maintenance) ===
   "dbMaintenance.title": "エージェントのデータベース",

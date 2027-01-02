@@ -3,9 +3,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import plugin, { onBeforeToolCall } from "../../../scripts/openclaw-plugins/clawbox-staff-guard/index.mjs";
-import { staffDenyMessage, staffMemberOf, staffOfficeReadParams, staffToolCallDenyReason } from "../../../scripts/openclaw-plugins/clawbox-staff-guard/staff-guard.mjs";
-import { STAFF_OPENCLAW_TOOLS } from "@/lib/org-staff-policy";
-import { staffWorkspaceDir } from "@/lib/org-staff-agents";
+import { PERSON_PREFIX, staffDenyMessage, staffMemberOf, staffOfficeReadParams, staffToolCallDenyReason } from "../../../scripts/openclaw-plugins/clawbox-staff-guard/staff-guard.mjs";
+import { PERSON_AGENT_PREFIX, STAFF_OPENCLAW_TOOLS } from "@/lib/org-staff-policy";
+import { personWorkspaceDir, staffWorkspaceDir } from "@/lib/org-staff-agents";
 
 // clawbox-staff-guard (TASK-2444, TASK-2445): the before_tool_call hook that
 // holds a member of staff's OpenClaw agent to the staff allow-list and its
@@ -309,4 +309,140 @@ describe("staff MCP grants", () => {
     expect(staffToolCallDenyReason(call("docs__search"), OWNER, g())).toBeNull();
     expect(staffToolCallDenyReason(call("clawbox__system_info"), OWNER, g())).toBeNull();
   });
+});
+
+// On a home box each person who is neither the owner nor an Admin has an agent
+// of their own, `clawbox-person-<name>` (TASK-4317). The same hook holds it to
+// the table's `personOpenclaw`.
+describe("a person's own agent on a home box (TASK-4317)", () => {
+  const PERSON = { agentId: "clawbox-person-maria", sessionKey: "agent:clawbox-person-maria:clawbox-user-maria" };
+  let own: string;
+  let checkout: string;
+  let personOpts: typeof opts & { checkout: string };
+  const reason = (toolName: string, params: Record<string, unknown> = {}) => staffToolCallDenyReason(call(toolName, params), PERSON, personOpts);
+  /** The same call through the dispatch tool the core offers deferred tools by. */
+  const dispatched = (id: string, args: Record<string, unknown> = {}) => staffToolCallDenyReason(call("dispatch_action", { id, args }), PERSON, personOpts);
+
+  beforeAll(() => {
+    own = personWorkspaceDir(openclawHome, "maria");
+    checkout = path.join(home, "clawbox");
+    personOpts = { ...opts, checkout };
+    for (const dir of [
+      own, personWorkspaceDir(openclawHome, "ivan"), path.join(home, "Documents", ".private"), path.join(home, ".ssh"),
+      path.join(home, "clawbox-harness-backups"), path.join(checkout, "data", "code-projects", "todo"), path.join(checkout, "docs"),
+      path.join(openclawHome, "media", "chat-generated"),
+    ]) fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(openclawHome, "openclaw.json"), "{}");
+    fs.writeFileSync(path.join(checkout, "data", "config.json"), "{}");
+    fs.symlinkSync(path.join(openclawHome, "workspace"), path.join(home, "Documents", "notes"));
+    // Leads to a file that is not there yet: a write would make it.
+    fs.symlinkSync(path.join(openclawHome, "agents", "new.json"), path.join(home, "Documents", "later"));
+    fs.symlinkSync(path.join(home, "Documents", "round"), path.join(home, "Documents", "round"));
+  });
+
+  it("has the web, pictures, voice, its memory and skills, and ClawBox's listed tools", () => {
+    for (const tool of ["web_search", "web_fetch", "image_generate", "tts", "memory_search", "skills_read", "clawbox__device_status", "clawbox__email_send"]) {
+      expect(reason(tool), tool).toBeNull();
+      expect(dispatched(tool.replace(/^clawbox__/, "mcp:clawbox:")), tool).toBeNull();
+    }
+    expect(reason("tool_search", { query: "memory" })).toBeNull();
+  });
+
+  it("is refused a shell, the browser, sub-agents, the Vault and every tool nobody listed, by a dispatch too", () => {
+    for (const tool of [
+      "exec", "process", "code_execution", "browser", "screen", "computer", "sessions_spawn", "sessions_send", "sessions_history", "cron", "gateway",
+      "message", "a_tool_of_tomorrow", "clawbox__browser_open", "clawbox__vault_list", "clawbox__vault_get", "clawbox__vault_delete",
+      "clawbox__coding_agent_run", "clawbox__coding_team_run", "clawbox__a_tool_of_tomorrow", "owners__search", "cbstaff-00000000-docs__search", "",
+    ]) {
+      expect(reason(tool), tool).not.toBeNull();
+      expect(dispatched(tool), tool).not.toBeNull();
+    }
+    for (const id of ["mcp:clawbox:vault_list", "mcp:clawbox:vault_delete", "mcp:owners:web_search", "openclaw:core:exec", "openclaw:core:browser", "openclaw:core:sessions_spawn"]) {
+      expect(dispatched(id), id).not.toBeNull();
+      expect(staffToolCallDenyReason(call("tool_call", { toolId: id, input: {} }), PERSON, personOpts), id).not.toBeNull();
+    }
+    expect(onBeforeToolCall(call("exec", { command: "ls" }), PERSON)).toMatchObject({ block: true });
+  });
+
+  it("opens its own folder and the shared ones, to read and to write", () => {
+    for (const file of [path.join(own, "MEMORY.md"), "memory/2027-01-02.md", `@${path.join(own, "USER.md")}`, path.join(home, "Documents", "trip.md"), "~/Documents/trip.md", path.join(checkout, "data", "code-projects", "todo", "a.js")]) {
+      expect(reason("read", { path: file }), file).toBeNull();
+      expect(reason("write", { path: file, content: "x" }), file).toBeNull();
+      expect(dispatched("openclaw:core:read", { path: file }), file).toBeNull();
+    }
+    expect(reason("ls")).toBeNull();
+    expect(reason("ls", { path: home })).toBeNull();
+    expect(reason("read", { path: path.join(checkout, "docs", "a.md") })).toBeNull();
+    expect(reason("write", { path: path.join(checkout, "docs", "a.md") })).not.toBeNull();
+  });
+
+  it("never opens the owner's memory, OpenClaw's state, ClawBox's data, a hidden folder or another person's", () => {
+    for (const file of [
+      path.join(openclawHome, "workspace", "MEMORY.md"), "../../workspace/MEMORY.md", "~/.openclaw/workspace/MEMORY.md",
+      `file://${path.join(openclawHome, "workspace", "MEMORY.md")}`,
+      path.join(openclawHome, "openclaw.json"),
+      // The core's file tools drop an `@` in front of a path.
+      `@${path.join(openclawHome, "openclaw.json")}`, "@~/.openclaw/openclaw.json",
+      path.join(home, "Documents", "notes", "MEMORY.md"), path.join(home, "Documents", "later"), path.join(home, "Documents", "round"),
+      path.join(personWorkspaceDir(openclawHome, "ivan"), "MEMORY.md"), path.join(staffWorkspaceDir(openclawHome, "maria"), "MEMORY.md"),
+      path.join(checkout, "data", "config.json"), path.join(checkout, "package.json"), path.join(home, "clawbox-harness-backups", "x.tgz"),
+      path.join(home, ".ssh", "id"), path.join(home, "Documents", ".private", "x"), "/etc/passwd",
+    ]) {
+      for (const tool of ["read", "view_image", "write", "edit"]) expect(reason(tool, { path: file }), `${tool} ${file}`).not.toBeNull();
+      expect(reason("image_generate", { prompt: "x", image: file }), file).not.toBeNull();
+      expect(reason("pdf", { pdfs: [path.join(own, "a.pdf"), file] }), file).not.toBeNull();
+      expect(dispatched("openclaw:core:read", { path: file }), file).not.toBeNull();
+      expect(reason("clawbox__describe_image", { path: file.replace("../../", "~/.openclaw/") }), file).not.toBeNull();
+    }
+  });
+
+  it("opens the chat's files that are theirs, and nobody else's", () => {
+    expect(reason("read", { path: path.join(openclawHome, "media", "chat-attachments", "batch1", "q3.xlsx.txt") })).toBeNull();
+    expect(reason("write", { path: path.join(openclawHome, "media", "chat-attachments", "batch1", "q3.xlsx.txt") })).not.toBeNull();
+    for (const file of [path.join("chat-attachments", "batch2", "payroll.txt"), path.join("chat-attachments", "owners-own.txt"), "chat-generated"]) {
+      expect(reason("read", { path: path.join(openclawHome, "media", file) }), file).not.toBeNull();
+    }
+  });
+
+  it("holds a patch to the same files, by every header it has", () => {
+    const patch = (...lines: string[]) => reason("apply_patch", { input: ["*** Begin Patch", ...lines, "*** End Patch"].join("\n") });
+    expect(patch("*** Add File: notes.md", "+x")).toBeNull();
+    expect(patch("*** Update File: notes.md", `*** Move to: ${path.join(openclawHome, "workspace", "MEMORY.md")}`)).not.toBeNull();
+    expect(patch("*** Add File: notes.md", "+x", "*** add file: ../../openclaw.json", "+x")).not.toBeNull();
+    expect(patch("+x")).not.toBeNull();
+  });
+
+  it("fetches a picture or a document from the web, never any other kind of address", () => {
+    expect(reason("view_image", { path: "https://example.com/a.png" })).toBeNull();
+    expect(reason("pdf", { pdf: "https://example.com/a.pdf" })).toBeNull();
+    for (const address of ["ftp://example.com/a.png", "media://inbound/a"]) expect(reason("view_image", { path: address }), address).not.toBeNull();
+    expect(reason("read", { path: "https://example.com/a" })).not.toBeNull();
+  });
+
+  it("gives a ClawBox tool that walks a folder no folder above the closed ones", () => {
+    expect(reason("clawbox__memory_shard_sources_add", { path: path.join(home, "Documents") })).toBeNull();
+    expect(reason("clawbox__prime_radiant_ingest_start", { folders: [path.join(home, "Documents"), home] })).not.toBeNull();
+    expect(reason("clawbox__prime_radiant_settings_update", { nightly_folders: ["~"] })).not.toBeNull();
+  });
+
+  it("opens no shared folder while it is not known where ClawBox keeps its data", () => {
+    const blind = { ...personOpts, checkout: undefined } as never;
+    expect(staffToolCallDenyReason(call("read", { path: path.join(home, "Documents", "trip.md") }), PERSON, blind)).not.toBeNull();
+    expect(staffToolCallDenyReason(call("read", { path: "MEMORY.md" }), PERSON, blind)).toBeNull();
+  });
+
+  it("refuses everything when the agent's id names no username", () => {
+    expect(staffToolCallDenyReason(call("web_search", { query: "x" }), { agentId: "clawbox-person-???" }, personOpts)).not.toBeNull();
+  });
+
+  it("says what the assistant can do, and that the owner can do the rest", () => {
+    const said = staffDenyMessage("`exec` is not available", PERSON);
+    expect(said).toMatch(/owner of this ClawBox/);
+    expect(said).not.toMatch(/staff|organisation/);
+    expect(PERSON_PREFIX).toBe(PERSON_AGENT_PREFIX);
+  });
+});
+
+it("a member of staff's guard drops the `@` the core drops (TASK-4317)", () => {
+  expect(staffToolCallDenyReason(call("read", { path: `@${path.join(openclawHome, "openclaw.json")}` }), MARIA, opts)).not.toBeNull();
 });

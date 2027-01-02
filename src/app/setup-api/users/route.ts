@@ -93,8 +93,8 @@ export async function POST(request: Request) {
     // discovery was retired before publication") — so it lands before the new
     // person can send one. A box already narrowed writes nothing.
     await isolateUserChats();
-    // On an organisation box the new member of staff gets their own agent
-    // (src/lib/org-staff-agents.ts); a home box's sync changes nothing.
+    // The new person gets an agent of their own, on an organisation box and on
+    // a home box alike (src/lib/org-staff-agents.ts).
     void syncStaffAgents();
     return NextResponse.json(
       { user: { username: created.username, createdAt: created.createdAt }, ...(await listing(request)) },

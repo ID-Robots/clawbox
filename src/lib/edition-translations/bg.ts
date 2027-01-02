@@ -2227,6 +2227,9 @@ export const bg: Record<string, string> = {
   "users.audit.event.twoFactor": "Двуфакторно влизане",
   "users.audit.badCode": "грешен двуфакторен код",
   "users.audit.recoveryCode": "с код за възстановяване",
+  "users.ownChat.settingUp": "Вашият асистент се подготвя на този ClawBox. Опитайте отново след минута.",
+  "users.ownChat.earlier": "Това е по-стар разговор. Можете да го прочетете, но не и да го продължите. Отворете нов чат, за да продължите.",
+  "users.ownChat.command": "{command} не може да се използва във вашия чат на този ClawBox. Напишете /help, за да видите какво можете да използвате.",
 
   // === Settings → System → Agent databases (OpenClaw database maintenance) ===
   "dbMaintenance.title": "Бази данни на агентите",

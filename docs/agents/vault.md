@@ -49,7 +49,7 @@ Until the owner has chosen a vault PIN in the desktop app, the vault does nothin
 
 - One family, `mcp/tools/vault.ts`, registered by `buildServer` for OpenClaw and Hermes alike: `vault_list`, `vault_match`, `vault_fill`, `vault_save`, `vault_generate`, `vault_delete`, `vault_audit`. No second MCP server and no entry of its own in either runtime's config: the tools arrive with the `clawbox` server both already register.
 - **Full profile only.** No tool declares `readOnly`, on purpose: a delegated run's `run-read` server takes in every tool that does (`src/lib/clawbox-run-read-tools.ts`). They are not on the `core` surface either.
-- **Who can call them**: the owner's assistant. On an organisation box a member of staff's agent is denied `clawbox__*` on both runtimes (`config/org-staff-policy.json`). On a home box another user's chat runs on the owner's assistant with the device's tools, as it does for every other tool (multi-user.md): the vault tools are among them, and they still return no password. Not yet scopable per user.
+- **Who can call them**: the owner's assistant. On an organisation box a member of staff's agent is denied `clawbox__*` on both runtimes (`config/org-staff-policy.json`). On a home box with OpenClaw another person has an agent of their own that is refused every vault tool (`personOpenclaw`, multi-user.md, TASK-4317). A person the owner marked Admin, and another user's chat on Hermes, still run on the owner's assistant with the device's tools, the vault tools among them; those still return no password.
 - The agent's notes: `TOOL_NOTES` (`vault_fill`, `vault_save`), the Passwords section of `Clawbox.md`, and `docs-site/guides/vault.mdx` through `docs_search`.
 
 ## The folder is a secret folder

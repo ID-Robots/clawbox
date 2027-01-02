@@ -37,7 +37,7 @@ import path, { untraced } from "@/lib/runtime-path";
 import { DATA_DIR } from "@/lib/config-store";
 import { readTranscript, TRANSCRIPT_DIR, TRANSCRIPT_LIMITS } from "@/lib/harness/transcript-store";
 import { AGENTS_DIR_DEFAULT, listAgentIds, readSessionEntries } from "@/lib/openclaw-session-store";
-import { chatKeyUser, type ChatPrincipal } from "@/lib/chat-scope";
+import { chatKeyUser, isEarlierUserMainKey, type ChatPrincipal } from "@/lib/chat-scope";
 import {
   isChatTabKey,
   isOwnerChatTabKey,
@@ -232,8 +232,11 @@ export async function syncChatTabs(
   } catch (err) {
     console.warn("[chat-tabs] could not look for conversations on the box:", err);
   }
+  // A user's main conversation on the owner's agent is a tab for those who
+  // have an agent of their own by now, and their main one for an Admin.
+  const moved = !!principal && !principal.isOwner && await (await import("@/lib/org-staff-agents")).chatsOnOwnAgent(principal.username);
   // Only this person's conversations reach their list, whatever a device sent.
-  const mine = (key: string) => isTabOf(principal, key);
+  const mine = (key: string) => isTabOf(principal, key) && (moved || !isEarlierUserMainKey(key));
   const scoped: TabInventoryChange = {
     ...(change.upsert ? { upsert: change.upsert.filter((tab) => mine(tab.key)) } : {}),
     ...(change.close ? { close: change.close.filter(mine) } : {}),
@@ -243,9 +246,10 @@ export async function syncChatTabs(
   // guessed from the transcript, and a key it closes is closed before
   // discovery could offer it again.
   const own = mergeTabInventory(readInventory(file), scoped);
-  const adopted = mergeTabInventory(own.inventory, { upsert: discovered });
+  const adopted = mergeTabInventory(own.inventory, { upsert: discovered.filter((tab) => mine(tab.key)) });
   if (own.changed || adopted.changed) writeInventory(file, adopted.inventory);
-  return { tabs: adopted.inventory.tabs, active: adopted.inventory.active ?? null };
+  const active = adopted.inventory.active ?? null;
+  return { tabs: adopted.inventory.tabs.filter((tab) => mine(tab.key)), active: active?.key && !mine(active.key) ? null : active };
 }
 
 /**

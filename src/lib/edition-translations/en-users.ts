@@ -193,4 +193,8 @@ export const usersEn: Record<string, string> = {
   "users.audit.event.twoFactor": "Two-factor sign-in",
   "users.audit.badCode": "wrong two-factor code",
   "users.audit.recoveryCode": "with a recovery code",
+  // A person's own assistant on a home box (src/lib/chat-error-text.ts `ownAssistantRefusal`).
+  "users.ownChat.settingUp": "Your assistant is being set up on this ClawBox. Try again in a minute.",
+  "users.ownChat.earlier": "This is an earlier conversation. You can read it, but not go on in it. Open a new chat to continue.",
+  "users.ownChat.command": "{command} is not available in your chat on this ClawBox. Type /help to see what you can use.",
 };

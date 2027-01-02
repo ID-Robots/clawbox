@@ -2,10 +2,14 @@ import { createRequire } from "node:module";
 import { describe, expect, it } from "vitest";
 import table from "../../../config/org-staff-policy.json";
 import {
+  PERSON_OPENCLAW_TOOLS,
   STAFF_AGENT_PREFIX,
   STAFF_HERMES_TOOLS,
   STAFF_OPENCLAW_TOOLS,
+  isPersonAgentId,
+  isStaffAgentId,
   isStaffCatalogueCommand,
+  personAgentId,
   staffAgentId,
   staffMessageVerdict,
   staffUsernameFromAgentId,
@@ -24,6 +28,8 @@ const cjs = require("../../../scripts/org-staff-policy.js") as {
   isStaffCatalogueCommand(name: unknown): boolean;
   staffAgentConfigured(config: unknown, agentId: string): boolean;
   staffMcpAllowPrefix(agentId: string): string | null;
+  personAgentId(username: string): string | null;
+  personMessageVerdict(message: unknown): { ok: boolean; command?: string };
 };
 
 type Case = [message: string, inline: { ok: boolean; command?: string }, leading: { ok: boolean; command?: string }];
@@ -191,5 +197,33 @@ describe("the relay's readiness check against the roster entry ClawBox writes", 
     expect(cjs.staffAgentConfigured(widen({ profile: "coding" }), "clawbox-staff-maria")).toBe(false);
     // entries wins over list, as in the core.
     expect(cjs.staffAgentConfigured({ agents: { entries: { main: {} }, list: [{ id: "clawbox-staff-maria", ...entry }] } }, "clawbox-staff-maria")).toBe(false);
+  });
+});
+
+describe("a person's own agent on a home box (TASK-4317)", () => {
+  it("has one id in both readers, never staff's", () => {
+    expect(personAgentId("maria")).toBe("clawbox-person-maria");
+    expect(cjs.personAgentId("maria")).toBe("clawbox-person-maria");
+    for (const bad of ["", "Maria", "../x", "x".repeat(33)]) {
+      expect(personAgentId(bad)).toBeNull();
+      expect(cjs.personAgentId(bad)).toBeNull();
+    }
+    expect(isPersonAgentId("clawbox-person-maria")).toBe(true);
+    for (const other of ["clawbox-person-", "clawbox-staff-maria", "main", undefined]) expect(isPersonAgentId(other)).toBe(false);
+    expect(isStaffAgentId("clawbox-person-maria")).toBe(false);
+  });
+
+  it("names no shell, browser control, sub-agent, coding start or Vault tool in its lists", () => {
+    expect(PERSON_OPENCLAW_TOOLS.allow.filter((tool) => /^(exec|process|code_execution|browser|screen|computer|sessions_|subagents|cron|gateway|message)|clawbox__(browser_|vault_|coding_agent_run|coding_team_run|ai_set)|\*|group:/.test(tool))).toEqual([]);
+    const listed = new Set(table.personOpenclaw.mcpTools);
+    for (const tool of [...Object.keys(table.personOpenclaw.pathArgs), ...table.personOpenclaw.folderTools]) expect(listed.has(tool), tool).toBe(true);
+    for (const tool of [...table.personOpenclaw.readTools, ...table.personOpenclaw.writeTools]) expect(table.personOpenclaw.allow, tool).toContain(tool);
+  });
+
+  it("judges what follows /new, and stays quick on a message of nothing but commands", () => {
+    expect(cjs.personMessageVerdict("/new")).toEqual(OK);
+    expect(cjs.personMessageVerdict("/new hello")).toEqual(OK);
+    expect(cjs.personMessageVerdict("[10:00] /new@box: /config show")).toEqual(no("/config"));
+    expect(cjs.personMessageVerdict("/new ".repeat(50_000))).toEqual(no("/new"));
   });
 });

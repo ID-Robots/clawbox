@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
-import { describeChatFailure, describeFallbackReply, isAccountQuotaFailure, isPictureRefused } from "@/lib/chat-error-text";
+import { createRequire } from "module";
+import { describeChatFailure, describeFallbackReply, isAccountQuotaFailure, isPictureRefused, ownAssistantRefusal } from "@/lib/chat-error-text";
 import { sanitizeErrorMessage } from "@/lib/safe-error-text";
 import { translations } from "@/lib/translations";
 
@@ -22,6 +23,29 @@ function leaks(text: string): boolean {
     || /\bagent:[\w.-]+:/.test(text)
     || /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i.test(text);
 }
+
+describe("the relay's word on a person's own assistant (TASK-4317)", () => {
+  const relay = createRequire(import.meta.url)("../../../scripts/org-staff-policy.js") as {
+    SETTING_UP_SENTENCE: string; EARLIER_CHAT_SENTENCE: string; personCommandRefusal(command: string): string;
+  };
+  const german = (key: string, params?: Record<string, string | number>) =>
+    (translations.de[key as keyof typeof translations.de] ?? key).replace(/\{(\w+)\}/g, (whole, name: string) => String(params?.[name] ?? whole));
+
+  it("is said in the chat's language, every sentence of it, and as it came without one", () => {
+    const said: Array<[string, RegExp]> = [
+      [relay.SETTING_UP_SENTENCE, /Assistent wird .* eingerichtet/],
+      [relay.EARLIER_CHAT_SENTENCE, /frühere Unterhaltung/],
+      [relay.personCommandRefusal("/config"), /^\/config ist .*\/help/],
+      [relay.personCommandRefusal("!"), /^! ist /],
+    ];
+    for (const [raw, german_] of said) {
+      expect(describeChatFailure(raw, undefined, { t: german } as never)).toMatch(german_);
+      expect(ownAssistantRefusal(raw)).toBe(raw);
+      expect(describeChatFailure(raw)).toBe(raw);
+    }
+    expect(ownAssistantRefusal("session not found")).toBeNull();
+  });
+});
 
 describe("describeChatFailure", () => {
   it("does not answer a requested model's failure with the reload note a fallback attempt carried", () => {

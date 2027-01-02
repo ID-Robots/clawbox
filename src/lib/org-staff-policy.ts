@@ -25,6 +25,15 @@ export const STAFF_OPENCLAW_TOOLS = Object.freeze({
   readTools: Object.freeze([...table.openclaw.readTools]) as readonly string[],
 });
 
+/** The id of each person's own OpenClaw agent on a home box starts with this (TASK-4317). */
+export const PERSON_AGENT_PREFIX: string = table.personOpenclaw.agentPrefix;
+
+/** What a person's own OpenClaw agent may use on a home box; the ClawBox tools among it under their MCP names. */
+export const PERSON_OPENCLAW_TOOLS = Object.freeze({
+  allow: Object.freeze([...table.personOpenclaw.allow, ...table.personOpenclaw.mcpTools.map((tool) => `clawbox__${tool}`)]) as readonly string[],
+  deny: Object.freeze([...table.personOpenclaw.deny]) as readonly string[],
+});
+
 export const STAFF_HERMES_TOOLS = Object.freeze({
   toolsets: Object.freeze([...table.hermes.toolsets]) as readonly string[],
   disabledToolsets: Object.freeze([...table.hermes.disabledToolsets]) as readonly string[],
@@ -39,6 +48,16 @@ const USERNAME_RE = /^[a-z_][a-z0-9_-]{0,31}$/;
 /** The agent (OpenClaw) / profile (Hermes) id of one member of staff, or null for a name that is not a username. */
 export function staffAgentId(username: string): string | null {
   return typeof username === "string" && USERNAME_RE.test(username) ? `${STAFF_AGENT_PREFIX}${username}` : null;
+}
+
+/** The OpenClaw agent of one person on a home box, or null for a name that is not a username. */
+export function personAgentId(username: string): string | null {
+  return typeof username === "string" && USERNAME_RE.test(username) ? `${PERSON_AGENT_PREFIX}${username}` : null;
+}
+
+/** Is this id a person's own agent on a home box? */
+export function isPersonAgentId(agentId: unknown): boolean {
+  return typeof agentId === "string" && agentId.startsWith(PERSON_AGENT_PREFIX) && USERNAME_RE.test(agentId.slice(PERSON_AGENT_PREFIX.length));
 }
 
 /** The member of staff an agent or profile id belongs to, or null when it is not a staff id. */

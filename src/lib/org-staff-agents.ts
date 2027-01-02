@@ -41,6 +41,16 @@
  *
  * Applied through the running gateway (`agents.*` is hot in the core's reload
  * table, src/lib/gateway-hot-apply.ts): no restart, no dropped chat.
+ *
+ * ON A HOME BOX (`org_mode` off) the same sync gives an agent of their own,
+ * `clawbox-person-<name>`, to everybody who is neither the owner nor marked
+ * Admin (TASK-4317): the owner's agent has the owner's memory in its prompt
+ * and a shell on the box's account. Its tools are the table's
+ * `personOpenclaw`, its workspace is `<OpenClaw home>/person/<name>`, and the
+ * owner's skills are read where they are (`skills.load.extraDirs`, the lowest
+ * place, so the owner's own agent reads them as before). A box with nobody but
+ * the owner gets no agent and no write. Only removing the person takes the
+ * agent away again, and their files are then set aside, not deleted.
  */
 
 import fs from "fs";
@@ -48,13 +58,16 @@ import { promises as fsp } from "fs";
 import path from "@/lib/runtime-path";
 import { isDeepStrictEqual } from "node:util";
 import { get, set } from "@/lib/config-store";
-import { listUsers } from "@/lib/clawbox-users";
-import { readOrgMode } from "@/lib/org-mode-server";
+import { listUsers, listUsersStrict } from "@/lib/clawbox-users";
+import { readOrgMode, readOrgModeStrict } from "@/lib/org-mode-server";
 import { resolveDefaultAgentId } from "@/lib/openclaw-default-agent";
 import {
+  PERSON_OPENCLAW_TOOLS,
   STAFF_MCP_ENTRY_PREFIX,
   STAFF_OPENCLAW_TOOLS,
+  isPersonAgentId,
   isStaffAgentId,
+  personAgentId,
   staffAgentId,
 } from "@/lib/org-staff-policy";
 import type { StaffMcpEntry } from "@/lib/staff-mcp";
@@ -101,6 +114,11 @@ export function staffWorkspaceDir(openclawHome: string, username: string): strin
   return path.join(openclawHome, "staff", username);
 }
 
+/** A person's workspace on a home box: their assistant's memory and their own folder. */
+export function personWorkspaceDir(openclawHome: string, username: string): string {
+  return path.join(openclawHome, "person", username);
+}
+
 /**
  * The deny every agent that is NOT a member of staff's carries while any
  * member has a granted MCP server (src/lib/staff-mcp.ts): those entries carry
@@ -133,6 +151,21 @@ export function staffAgentEntry(openclawHome: string, username: string, mcpEntri
       profile: "full",
       allow: [...STAFF_OPENCLAW_TOOLS.allow, ...mcpEntries.map((name) => `${name}__*`)],
       deny: [...STAFF_OPENCLAW_TOOLS.deny],
+      elevated: { enabled: false },
+    },
+  };
+}
+
+/** The roster entry of one person's own agent on a home box. No `skills`: those of the box, like the owner's agent. */
+export function personAgentEntry(openclawHome: string, username: string): Json {
+  return {
+    name: username,
+    workspace: personWorkspaceDir(openclawHome, username),
+    subagents: { allowAgents: [] },
+    tools: {
+      profile: "full",
+      allow: [...PERSON_OPENCLAW_TOOLS.allow],
+      deny: [...PERSON_OPENCLAW_TOOLS.deny],
       elevated: { enabled: false },
     },
   };
@@ -171,6 +204,10 @@ function viewRoster(config: unknown): RosterView {
 export interface StaffRosterInput {
   /** The members of staff who get an agent: everyone in `clawbox_users` while `org_mode` is on, else none. */
   staff: readonly string[];
+  /** The people who get an agent on a home box: everyone in `clawbox_users` but the Admins, while `org_mode` is off. */
+  people?: readonly string[];
+  /** A person who was just removed: their own agent goes. A person who is merely not in `people` keeps it. */
+  leaving?: string;
   /** Where OpenClaw keeps its state (`~/.openclaw`). */
   openclawHome: string;
   /** The owner's agent's workspace as the gateway resolves it today. */
@@ -212,21 +249,29 @@ export function planStaffRoster(config: unknown, input: StaffRosterInput): Staff
       for (const entry of grants) mcpWanted.set(entry.name, entry.config);
     }
   }
+  for (const username of input.people ?? []) {
+    const id = personAgentId(username);
+    if (id) wanted.set(id, personAgentEntry(input.openclawHome, username));
+  }
+  const leaving = input.leaving === undefined ? null : personAgentId(input.leaving);
   const anyMcp = mcpWanted.size > 0;
-  const present = view.ids.filter((id) => isStaffAgentId(id));
-  const others = view.ids.filter((id) => !isStaffAgentId(id));
+  const present = view.ids.filter((id) => isStaffAgentId(id) || id === leaving);
+  const others = view.ids.filter((id) => !isStaffAgentId(id) && !isPersonAgentId(id));
   // The owner's agent — never a member of staff's, even on a roster that (by
   // hand) holds nothing else.
   const resolved = resolveDefaultAgentId(config);
-  const owner = isStaffAgentId(resolved) ? others[0] ?? "main" : resolved;
+  const owner = isStaffAgentId(resolved) || isPersonAgentId(resolved) ? others[0] ?? "main" : resolved;
 
   if (view.shape === "list") {
     // A legacy roster is one array: rewritten whole, the owner's entries as
     // they are (but for the staff MCP deny, below).
     const list = (agents.list as unknown[])
-      .filter((entry) => !(isRecord(entry) && isStaffAgentId(String(entry.id ?? "").toLowerCase())))
+      .filter((entry) => {
+        const id = isRecord(entry) ? String(entry.id ?? "").toLowerCase() : "";
+        return !isStaffAgentId(id) && !wanted.has(id) && (leaving === null || id !== leaving);
+      })
       .map((entry) => {
-        if (!isRecord(entry)) return entry;
+        if (!isRecord(entry) || isPersonAgentId(String(entry.id ?? "").toLowerCase())) return entry;
         const tools = isRecord(entry.tools) ? entry.tools : {};
         const deny = nextDeny(tools.deny, anyMcp);
         if (!deny.changed) return entry;
@@ -247,7 +292,7 @@ export function planStaffRoster(config: unknown, input: StaffRosterInput): Staff
     // The owner's agents never see a member's relay entries.
     const entries = isRecord(agents.entries) ? agents.entries : {};
     for (const [key, value] of Object.entries(entries)) {
-      if (isStaffAgentId(key.toLowerCase()) || !isRecord(value)) continue;
+      if (isStaffAgentId(key.toLowerCase()) || isPersonAgentId(key.toLowerCase()) || !isRecord(value)) continue;
       const tools = isRecord(value.tools) ? value.tools : {};
       const deny = nextDeny(tools.deny, anyMcp);
       if (deny.changed) writes.push({ path: `${entryPath(key)}.tools.deny`, ...(deny.value ? { value: deny.value } : {}) });
@@ -263,6 +308,14 @@ export function planStaffRoster(config: unknown, input: StaffRosterInput): Staff
   }
   for (const [name, entry] of mcpWanted) {
     if (!isDeepStrictEqual(servers[name], entry)) writes.push({ path: mcpServerPath(name), value: entry });
+  }
+
+  // A person's agent has the box's skills too; they live in the owner's workspace.
+  if (input.people?.length) {
+    const load = isRecord(config) && isRecord(config.skills) && isRecord(config.skills.load) ? config.skills.load : {};
+    const dirs = Array.isArray(load.extraDirs) ? load.extraDirs : [];
+    const skills = path.join(input.ownerWorkspace, "skills");
+    if (!dirs.includes(skills)) writes.push({ path: "skills.load.extraDirs", value: [...dirs, skills] });
   }
 
   const systemAgentNow = isRecord(defaults.systemAgent) ? defaults.systemAgent.agentId : undefined;
@@ -297,10 +350,10 @@ export function planStaffRoster(config: unknown, input: StaffRosterInput): Staff
   return { writes, marks };
 }
 
-/** The staff agent id an `agents.entries["<id>"]` path removes, or null. */
+/** The staff agent id, or person's, an `agents.entries["<id>"]` path removes, or null. */
 function staffIdOfEntryPath(configPath: string): string | null {
   const m = /^agents\.entries\["([^"]+)"\]$/.exec(configPath);
-  return m && isStaffAgentId(m[1]) ? m[1] : null;
+  return m && (isStaffAgentId(m[1]) || isPersonAgentId(m[1])) ? m[1] : null;
 }
 
 /**
@@ -325,6 +378,19 @@ function describe(writes: readonly RosterWrite[]): string {
   return writes.map((w) => `${w.value === undefined ? "unset" : "set"} ${w.path}`).join(", ");
 }
 
+/**
+ * Does this user, who is not the owner, chat on a person's agent of their own:
+ * a home box, and no Admin mark? What cannot be read counts as yes.
+ */
+export async function chatsOnOwnAgent(username: string): Promise<boolean> {
+  try {
+    if ((await readOrgModeStrict()) === true) return false;
+    return !(await listUsersStrict()).find((user) => user.username === username)?.admin;
+  } catch {
+    return true;
+  }
+}
+
 // ─── The server side ────────────────────────────────────────────────────────
 
 let syncChain: Promise<unknown> = Promise.resolve();
@@ -341,14 +407,28 @@ function readMarks(raw: unknown): StaffRosterMarks | null {
   };
 }
 
+/** What the USER.md of a member of staff's workspace is seeded with, after their name. */
+const STAFF_USER_MD = [
+  "- **Role:** a member of staff on this organisation's ClawBox. The box's owner is the administrator.",
+  "- This assistant is theirs alone: what they ask you to remember stays in this workspace.",
+  "- Files you write for them belong in this folder.",
+];
+
+/** The same for a person on a home box. */
+const PERSON_USER_MD = [
+  "- **Role:** one of the people who use this ClawBox. They are not its owner.",
+  "- This assistant is theirs alone: what they ask you to remember stays in this workspace, and the owner's memory and chats are not yours to look for.",
+  "- Files you write for them belong in this folder, or in a shared folder they name.",
+];
+
 /**
- * Seed a member of staff's workspace once: their own USER.md (so the core
+ * Seed a member of staff's workspace, or a person's, once: their own USER.md (so the core
  * does not start its first-conversation ritual, and so the assistant knows
  * whom it serves) and the assistant's persona copied from the owner's
  * workspace. Their MEMORY.md is theirs to grow; nothing of the owner's is
  * copied into it. 0700: their folder is no other account's business.
  */
-async function seedStaffWorkspace(dir: string, username: string, ownerWorkspace: string): Promise<void> {
+async function seedStaffWorkspace(dir: string, username: string, ownerWorkspace: string, about = STAFF_USER_MD): Promise<void> {
   await fsp.mkdir(dir, { recursive: true, mode: 0o700 });
   await fsp.chmod(dir, 0o700).catch(() => undefined);
   const userMd = path.join(dir, "USER.md");
@@ -360,9 +440,7 @@ async function seedStaffWorkspace(dir: string, username: string, ownerWorkspace:
         "# USER.md",
         "",
         `- **Name:** ${username}`,
-        "- **Role:** a member of staff on this organisation's ClawBox. The box's owner is the administrator.",
-        "- This assistant is theirs alone: what they ask you to remember stays in this workspace.",
-        "- Files you write for them belong in this folder.",
+        ...about,
         "- Whenever you write to MEMORY.md or a file under memory/, say in the same reply which file you wrote, that it is kept across chats, and that they can ask you to remove it.",
         "",
       ].join("\n"),
@@ -385,19 +463,21 @@ async function seedStaffWorkspace(dir: string, username: string, ownerWorkspace:
 
 /**
  * Make the OpenClaw roster match the organisation switch and the users: one
- * staff agent per member while `org_mode` is on, none otherwise. Serialised,
+ * staff agent per member while `org_mode` is on, none otherwise; while it is
+ * off, one per person who is neither the owner nor an Admin. `leaving` is a
+ * person who was just removed. Serialised,
  * best effort, never throws — the switch and the users exist either way, and
  * the relay refuses a member's turn until their agent is there
  * (scripts/gateway-user-relay.js `staffReady`). Answers whether the roster now
  * says what it should.
  */
-export function syncStaffAgents(): Promise<boolean> {
-  const run = syncChain.then(() => syncStaffAgentsNow(), () => syncStaffAgentsNow());
+export function syncStaffAgents(leaving?: string): Promise<boolean> {
+  const run = syncChain.then(() => syncStaffAgentsNow(leaving), () => syncStaffAgentsNow(leaving));
   syncChain = run.catch(() => undefined);
   return run;
 }
 
-async function syncStaffAgentsNow(): Promise<boolean> {
+async function syncStaffAgentsNow(leaving?: string): Promise<boolean> {
   try {
     const { getActiveHarness } = await import("@/lib/harness");
     const harness = await getActiveHarness();
@@ -415,6 +495,8 @@ async function syncStaffAgentsNow(): Promise<boolean> {
     const { openclawWorkspaceDir } = await import("@/lib/language-persona");
     const orgMode = await readOrgMode();
     const staff = orgMode ? (await listUsers()).map((user) => user.username) : [];
+    // Read strictly: a switch or a list that cannot be read makes nobody an agent.
+    const people = !orgMode && (await readOrgModeStrict()) === false ? (await listUsersStrict()).filter((user) => !user.admin).map((user) => user.username) : [];
     const ownerWorkspace = openclawWorkspaceDir();
     const config = await readConfigStrict();
     const marksBefore = readMarks(await get(ORG_STAFF_ROSTER_KEY));
@@ -426,10 +508,13 @@ async function syncStaffAgentsNow(): Promise<boolean> {
     // still go through), and the sync says it did not land.
     const grantsWritten = await writeStaffMcpGrants(OPENCLAW_HOME, mcpPlan.entries);
     const mcp = grantsWritten ? mcpPlan.entries : new Map<string, StaffMcpEntry[]>();
-    const plan = planStaffRoster(config, { staff, openclawHome: OPENCLAW_HOME, ownerWorkspace, marks: marksBefore, mcp });
+    const plan = planStaffRoster(config, { staff, people, leaving, openclawHome: OPENCLAW_HOME, ownerWorkspace, marks: marksBefore, mcp });
 
     for (const username of staff) {
       await seedStaffWorkspace(staffWorkspaceDir(OPENCLAW_HOME, username), username, ownerWorkspace);
+    }
+    for (const username of people) {
+      await seedStaffWorkspace(personWorkspaceDir(OPENCLAW_HOME, username), username, ownerWorkspace, PERSON_USER_MD);
     }
     let ok = grantsWritten && mcpPlan.ok;
     if (plan.writes.length > 0) {
@@ -523,7 +608,9 @@ async function writeStaffMcpGrants(openclawHome: string, mcp: ReadonlyMap<string
  * workspace — their memory and their folder — and the agent's own state
  * directory, so a user created later under the same name starts empty. Best
  * effort, never throws. Their sessions were deleted through the gateway first
- * (src/lib/user-chats.ts).
+ * (src/lib/user-chats.ts). Of a person's own agent on a home box nothing is
+ * deleted: its workspace and its state, the conversations included, are moved
+ * to `<OpenClaw home>/person-removed/<name>-<time>/`.
  */
 export async function forgetStaffAgent(username: string): Promise<void> {
   const id = staffAgentId(username);
@@ -532,9 +619,15 @@ export async function forgetStaffAgent(username: string): Promise<void> {
   // their relay entries away with the agent.
   const { forgetStaffMcpUser } = await import("@/lib/staff-mcp");
   await forgetStaffMcpUser(username);
-  await syncStaffAgents();
+  await syncStaffAgents(username);
   try {
     const { OPENCLAW_HOME } = await import("@/lib/openclaw-config");
+    const kept = path.join(OPENCLAW_HOME, "person-removed", `${username}-${Date.now()}`);
+    for (const [from, name] of [[personWorkspaceDir(OPENCLAW_HOME, username), "workspace"], [path.join(OPENCLAW_HOME, "agents", `${personAgentId(username)}`), "agent"]]) {
+      if (!fs.existsSync(from)) continue;
+      await fsp.mkdir(kept, { recursive: true, mode: 0o700 });
+      await fsp.rename(from, path.join(kept, name));
+    }
     await fsp.rm(staffWorkspaceDir(OPENCLAW_HOME, username), { recursive: true, force: true });
     await fsp.rm(path.join(OPENCLAW_HOME, "agents", id), { recursive: true, force: true });
   } catch (err) {

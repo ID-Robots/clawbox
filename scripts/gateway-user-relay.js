@@ -75,7 +75,21 @@
 // This is a wire filter, not a sandbox: the assistant runs as the box's own
 // account for everyone, and its tools reach what that account reaches. What
 // it guarantees is that a user's chat, its history and its live stream are
-// theirs, and that the owner's are not on the wire to them.
+// theirs, and that the owner's are not on the wire to them. What their
+// assistant may reach is the next two parts' business.
+//
+// ON A HOME BOX everybody who is neither the owner nor an admin talks to an
+// agent of their own, `clawbox-person-<name>` (TASK-4317): the owner's agent
+// has the owner's memory in its prompt and a shell on the box's account, which
+// no tool rule takes out of a chat on it. `staffAgent` in the state is that
+// agent, and `person` says it is a person's, not staff's:
+//
+//   * the hello names their main key on it, and a turn, a reset, a card refresh
+//     or a call starts only on it, and only while it and its guard are ready
+//     (`staffReady`); until then it is refused, never sent to the owner's agent;
+//   * what they said before, on the owner's agent, stays theirs to read, to stop
+//     and to delete (`personRequest`) — nothing new starts there;
+//   * the commands of `personOpenclaw.slashCommands` are all they may send.
 //
 // ON AN ORGANISATION BOX (org_mode, src/lib/org-mode.ts) a member of staff's
 // conversations live on THEIR OWN agent, `clawbox-staff-<name>`
@@ -106,8 +120,16 @@ const { agentIdOfKey, noteCallSecret, openclawUserMainKey, userMayUseKey } = req
 const { historyClaims, replyMediaPaths } = require("./chat-reply-media.js");
 const { chatLimitSentence } = require("./user-limits.js");
 const {
+  EARLIER_CHAT_SENTENCE,
+  SETTING_UP_SENTENCE,
   STAFF_GUARD_PLUGIN_ID,
+  isPersonAgentId,
+  isPersonCatalogueCommand,
   isStaffCatalogueCommand,
+  personAgentId,
+  personCommandRefusal,
+  personMessageVerdict,
+  staffAgentId,
   staffAgentConfigured,
   staffCommandRefusal,
   staffGuardEnabled,
@@ -274,11 +296,13 @@ function resetNoticeFrames(id, { runId, sessionKey, action }) {
  * derived from `main`, which the hello then corrects.
  */
 function createRelayState(username, options = {}) {
+  const staffAgent = typeof options.staffAgent === "string" && options.staffAgent ? options.staffAgent.toLowerCase() : null;
   return {
     username,
-    // A member of staff on an organisation box: their own agent's id, else null.
-    staffAgent: typeof options.staffAgent === "string" && options.staffAgent ? options.staffAgent.toLowerCase() : null,
-    // Whether that agent is configured with the staff policy right now.
+    // The user's own agent's id — staff's on an organisation box, a person's on a home box — or null (an admin).
+    staffAgent,
+    person: isPersonAgentId(staffAgent),
+    // Whether that agent is configured with its policy right now.
     staffReady: typeof options.staffReady === "function" ? options.staffReady : () => false,
     // The owner's chat limits for this user (scripts/user-limits.js): asked
     // once per turn the user starts, with `peek` for a new call; null counts nothing.
@@ -300,12 +324,24 @@ function createRelayState(username, options = {}) {
 
 /**
  * May this connection use the session behind `key`? The user's own key, and
- * for a member of staff only on their own agent.
+ * for a member of staff only on their own agent. What a person may still do in
+ * an earlier conversation of theirs is `personRequest`'s to say.
  */
 function mayUseKey(state, key) {
   if (!userMayUseKey(state.username, key)) return false;
-  return !state.staffAgent || agentIdOfKey(key.trim()) === state.staffAgent;
+  return !state.staffAgent || state.person || agentIdOfKey(key.trim()) === state.staffAgent;
 }
+
+/**
+ * May a run in this conversation ask the user something? Not in a person's
+ * earlier one: the answer, or an approval, would carry on a run of the owner's agent.
+ */
+function mayAnswerIn(state, key) {
+  return mayUseKey(state, key) && (!state.person || agentIdOfKey(key.trim()) === state.staffAgent);
+}
+
+/** Requests that start a turn, or the conversation anew. */
+const TURN_METHODS = new Set(["chat.send", "sessions.reset", "progressCard.refresh", "talk.client.create"]);
 
 /** The fields of a member of staff's `chat.send` that travel: what ClawBox's chat sends, nothing that routes, binds tools or claims system input. */
 const STAFF_CHAT_SEND_FIELDS = Object.freeze(["sessionKey", "message", "idempotencyKey", "attachments", "thinking", "timeoutMs"]);
@@ -325,7 +361,7 @@ function staffRequest(state, method, params) {
   if (method === "chat.send") {
     const verdict = staffMessageVerdict(params.message, { inline: true });
     if (!verdict.ok) return { refuse: staffCommandRefusal(verdict.command) };
-    if (!state.staffReady()) return { refuse: "Your assistant is being set up on this ClawBox. Try again in a minute." };
+    if (!state.staffReady()) return { refuse: SETTING_UP_SENTENCE };
     const out = { deliver: false };
     for (const field of STAFF_CHAT_SEND_FIELDS) if (params[field] !== undefined) out[field] = params[field];
     return { params: out };
@@ -349,6 +385,34 @@ function staffRequest(state, method, params) {
     return { params: { ...params, agentId: state.staffAgent } };
   }
   return { params };
+}
+
+/** The same two for a person on a home box: also what a voice call sends, and the model. */
+const PERSON_CHAT_SEND_FIELDS = Object.freeze([...STAFF_CHAT_SEND_FIELDS, "queueMode", "workContext"]);
+const PERSON_PATCH_FIELDS = Object.freeze([...STAFF_PATCH_FIELDS, "model"]);
+
+/** `staffRequest` for a person on a home box. `params[keyParam]` is a key of theirs, on whichever agent. */
+function personRequest(state, method, params, keyParam) {
+  const agent = keyParam ? agentIdOfKey(params[keyParam].trim()) : state.staffAgent;
+  if (params.agentId !== undefined && (typeof params.agentId !== "string" || params.agentId.toLowerCase() !== agent)) {
+    return { refuse: "That assistant belongs to someone else on this ClawBox." };
+  }
+  if (TURN_METHODS.has(method)) {
+    if (agent !== state.staffAgent) return { refuse: EARLIER_CHAT_SENTENCE };
+    const verdict = method === "chat.send" ? personMessageVerdict(params.message) : { ok: true };
+    if (!verdict.ok) return { refuse: personCommandRefusal(verdict.command) };
+    if (!state.staffReady()) return { refuse: SETTING_UP_SENTENCE };
+  }
+  if (method === "commands.list") return { params: { ...params, agentId: state.staffAgent } };
+  if (method === "question.resolve" && !state.questions.has(params.id)) return { refuse: EARLIER_CHAT_SENTENCE };
+  if (method === "sessions.messages.subscribe" && agent !== state.staffAgent) {
+    const { includeApprovals: _, ...read } = params;
+    return { params: read };
+  }
+  if (method !== "chat.send" && method !== "sessions.patch") return { params };
+  const out = method === "chat.send" ? { deliver: false } : { key: params.key };
+  for (const field of method === "chat.send" ? PERSON_CHAT_SEND_FIELDS : PERSON_PATCH_FIELDS) if (params[field] !== undefined) out[field] = params[field];
+  return { params: out };
 }
 
 /**
@@ -497,7 +561,7 @@ function filterClientFrame(state, frame) {
     if (keyParam && !mayUseKey(state, params[keyParam])) {
       return { toClient: refusalFrame(id, "That conversation belongs to someone else on this ClawBox.") };
     }
-    const narrowed = staffRequest(state, method, params);
+    const narrowed = state.person ? personRequest(state, method, params, keyParam) : staffRequest(state, method, params);
     if (narrowed.refuse) return { toClient: refusalFrame(id, narrowed.refuse) };
     forwarded = { type: "req", id, method, params: narrowed.params };
   }
@@ -530,7 +594,7 @@ function filterClientFrame(state, frame) {
     }
     if (method === "chat.send") {
       // A typed /new or /reset — for a member of staff already judged above,
-      // so only their bare /new arrives here. The same reset, of the same
+      // so only their bare /new arrives here, and for a person, with its tail. The same reset, of the same
       // key that just passed the ownership check; the admin socket is given
       // the key and the command's name and nothing else of the message.
       const typed = typedResetCommand(params.message);
@@ -637,16 +701,17 @@ function replyMediaClaims(state, frame) {
   return [{ paths, since: state.turnStarts.get(payload.sessionKey) ?? null, until: Date.now() }];
 }
 
-/** A `commands.list` answer cut to what a member of staff may send: /new and /reasoning. */
-function staffCommands(payload) {
+/** A `commands.list` answer cut to what a member of staff may send, /new and /reasoning, or to a person's list. */
+function staffCommands(state, payload) {
   if (!isRecord(payload) || !Array.isArray(payload.commands)) return { commands: [] };
-  return { ...payload, commands: payload.commands.filter((c) => isRecord(c) && isStaffCatalogueCommand(c.name)) };
+  const mine = state.person ? isPersonCatalogueCommand : isStaffCatalogueCommand;
+  return { ...payload, commands: payload.commands.filter((c) => isRecord(c) && mine(c.name)) };
 }
 
 /** The pending questions of a `question.list` answer, cut to this user's sessions. */
 function userQuestions(state, payload) {
   if (!isRecord(payload) || !Array.isArray(payload.questions)) return { questions: [] };
-  const questions = payload.questions.filter((q) => isRecord(q) && mayUseKey(state, q.sessionKey));
+  const questions = payload.questions.filter((q) => isRecord(q) && mayAnswerIn(state, q.sessionKey));
   for (const q of questions) if (typeof q.id === "string") state.questions.add(q.id);
   return { ...payload, questions };
 }
@@ -687,7 +752,7 @@ function userHello(state, payload) {
   out.snapshot = {
     sessionDefaults: {
       ...defaults,
-      // A member of staff's main is on their own agent, whatever the gateway's is.
+      // A member of staff's main, and a person's, is on their own agent, whatever the gateway's is.
       mainSessionKey: openclawUserMainKey(state.staffAgent ? `agent:${state.staffAgent}:main` : gatewayMain, state.username),
     },
   };
@@ -712,7 +777,7 @@ function filterGatewayFrame(state, frame) {
       return { toClient: { ...frame, payload: userQuestions(state, frame.payload) } };
     }
     if (method === "commands.list" && frame.ok && state.staffAgent) {
-      return { toClient: { ...frame, payload: staffCommands(frame.payload) } };
+      return { toClient: { ...frame, payload: staffCommands(state, frame.payload) } };
     }
     if (method === "talk.client.create") noteCall(state, frame);
     return { toClient: frame };
@@ -729,7 +794,8 @@ function filterGatewayFrame(state, frame) {
   if (frame.event === "talk.event") return state.calls.has(payload.voiceSessionId) ? { toClient: frame } : {};
   const fields = KEYED_EVENTS[frame.event];
   if (!fields) return {};
-  const mine = fields.some((field) => mayUseKey(state, payload[field]));
+  const mayUse = frame.event === "question.requested" || frame.event === "session.approval" ? mayAnswerIn : mayUseKey;
+  const mine = fields.some((field) => mayUse(state, payload[field]));
   if (!mine) return {};
   const overLimit = overLimitCallRun(state, frame);
   if (overLimit) return { overLimit };
@@ -827,6 +893,17 @@ function buildRelayConnect(state, clientFrame, { token, identity, scopes: wanted
 /** Is `username` an admin by production-server.js's config read? Never on an organisation box, whose users are staff. */
 function isChatAdmin({ orgMode, admins }, username) {
   return orgMode === false && admins.has(username);
+}
+
+/**
+ * The agent a user's chat runs on: staff's own on an organisation box, the
+ * person's own on a home box. Null for one the owner marked Admin, whose chat
+ * has the owner's authority and stays on the owner's agent — and for a name no
+ * agent can have, who gets no chat.
+ */
+function ownAgentId(config, username) {
+  if (config.orgMode) return staffAgentId(username);
+  return isChatAdmin(config, username) ? null : personAgentId(username);
 }
 
 // ── The token ───────────────────────────────────────────────────────────────
@@ -1071,7 +1148,7 @@ function relayUserChat({ clientWs, username, connectUpstream, token, identity, s
   });
 }
 
-// ── A member of staff's agent ───────────────────────────────────────────────
+// ── A user's own agent ───────────────────────────────────────────────
 
 /**
  * `staffReady` for production-server.js: is `agentId` configured with the
@@ -1079,7 +1156,9 @@ function relayUserChat({ clientWs, username, connectUpstream, token, identity, s
  * and enabled beside it (its file tools reach past the member's folder
  * without it)? Re-read when the file changes (its mtime), so a roster the
  * owner's switch just wrote is seen on the next turn; an unreadable file is
- * "not ready".
+ * "not ready". A person's agent (home box) asks for its own lists, and for a
+ * guard that knows persons: one an older ClawBox installed has no opinion on
+ * their calls. The one that does has `checkout` recorded beside it.
  */
 function staffReadyReader(configPath, agentId) {
   const guard = path.join(path.dirname(configPath), "extensions", STAFF_GUARD_PLUGIN_ID, "index.mjs");
@@ -1103,7 +1182,7 @@ function staffReadyReader(configPath, agentId) {
       if (!ready) return false;
       // The guard's own entry point, opened rather than looked for.
       fs.closeSync(fs.openSync(guard, "r"));
-      return true;
+      return !isPersonAgentId(agentId) || typeof JSON.parse(fs.readFileSync(path.join(path.dirname(guard), "clawbox-paths.json"), "utf-8")).checkout === "string";
     } catch {
       seen = null;
       return false;
@@ -1126,6 +1205,7 @@ module.exports = {
   userHello,
   buildRelayConnect,
   isChatAdmin,
+  ownAgentId,
   relayDeviceParams,
   loadOrCreateRelayIdentity,
   readGatewayToken,

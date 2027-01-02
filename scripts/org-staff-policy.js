@@ -8,16 +8,28 @@
 
 const crypto = require("crypto");
 const table = require("../config/org-staff-policy.json");
+const person = table.personOpenclaw;
 
 const STAFF_AGENT_PREFIX = table.agentPrefix;
 const STAFF_SLASH_COMMANDS = Object.freeze([...table.slashCommands]);
 const USERNAME_RE = /^[a-z_][a-z0-9_-]{0,31}$/;
 const COMMAND_WORD_RE = /(?<!\S)\/([A-Za-z][\w-]*)(?=$|[\s:])/g;
 const BANG_COMMAND_RE = /^!/;
+const RESETS = ["new", "reset"];
 
 /** The OpenClaw agent of one member of staff, or null for a name that is not a username. */
 function staffAgentId(username) {
   return typeof username === "string" && USERNAME_RE.test(username) ? `${STAFF_AGENT_PREFIX}${username}` : null;
+}
+
+/** The OpenClaw agent of one person on a home box (TASK-4317), or null for a name that is not a username. */
+function personAgentId(username) {
+  return typeof username === "string" && USERNAME_RE.test(username) ? `${person.agentPrefix}${username}` : null;
+}
+
+/** Is this id a person's own agent on a home box? */
+function isPersonAgentId(agentId) {
+  return typeof agentId === "string" && agentId.startsWith(person.agentPrefix);
 }
 
 /** May a member of staff send this chat message? See src/lib/org-staff-policy.ts. */
@@ -51,7 +63,43 @@ function isStaffCatalogueCommand(name) {
 }
 
 /**
- * Is `agentId` configured as a staff agent in this openclaw.json — present in
+ * May a person on a home box send this chat message? A command may only be one
+ * of their list, and so may what follows `/new` and `/reset`, which the relay
+ * sends on by itself. Read as the core reads it: `[…]` before a command is
+ * skipped, and its name ends at white space, `:` or `@`. `/a/path` is no command.
+ */
+function personMessageVerdict(message) {
+  if (typeof message !== "string") return { ok: true };
+  let rest = message;
+  // What follows a second `/new` is never sent on by the relay: two looks are all there is to judge.
+  for (let look = 0; look < 2; look += 1) {
+    const text = rest.trim().replace(/^(?:\[[^\]\n]*\]\s*)+/, "");
+    if (BANG_COMMAND_RE.test(text)) return { ok: false, command: "!" };
+    const match = /^\/([^\s@:]+)/.exec(text);
+    if (!match || match[1].includes("/")) return { ok: true };
+    const name = match[1].toLowerCase();
+    if (!person.slashCommands.includes(name) || (look > 0 && RESETS.includes(name))) return { ok: false, command: `/${match[1]}` };
+    if (!RESETS.includes(name)) return { ok: true };
+    rest = text.slice(match[0].length).replace(/^(?:@\S*)?\s*:?/, "");
+  }
+  return { ok: true };
+}
+
+// What a person reads when the relay refuses them. src/lib/chat-error-text.ts
+// (`ownAssistantRefusal`) knows these sentences and says them in the chat's language.
+const SETTING_UP_SENTENCE = "Your assistant is being set up on this ClawBox. Try again in a minute.";
+const EARLIER_CHAT_SENTENCE = "This is an earlier conversation. You can read it, but not go on in it. Open a new chat to continue.";
+function personCommandRefusal(command) {
+  return `${command.slice(0, 40)} is not available in your chat on this ClawBox. Type /help to see what you can use.`;
+}
+
+function isPersonCatalogueCommand(name) {
+  return typeof name === "string" && person.slashCommands.includes(name.trim().replace(/^\//, "").toLowerCase());
+}
+
+/**
+ * Is `agentId` configured as a staff agent (or, with the person's lists, as a
+ * person's own agent) in this openclaw.json — present in
  * the roster (keyed `agents.entries`, or a legacy `agents.list`) WITH the staff
  * tool allow-list? The relay sends a member's turn only to an agent that
  * passes: a key on an agent the gateway does not have, or one whose policy
@@ -74,7 +122,8 @@ function staffAgentConfigured(config, agentId) {
   if (!entry || typeof entry !== "object") return false;
   const tools = entry.tools;
   if (!tools || typeof tools !== "object" || !Array.isArray(tools.allow)) return false;
-  const allowed = new Set(table.openclaw.allow);
+  const forPerson = isPersonAgentId(agentId);
+  const allowed = new Set(forPerson ? [...person.allow, ...person.mcpTools.map((tool) => `clawbox__${tool}`)] : table.openclaw.allow);
   // Never more than the table names — but for this member's OWN MCP relay
   // entries (TASK-2377, src/lib/staff-mcp.ts `staffEntryName`): a
   // hand-widened allow-list is not staff.
@@ -85,7 +134,7 @@ function staffAgentConfigured(config, agentId) {
   // `alsoAllow` may widen it.
   if (tools.profile !== "full" || tools.alsoAllow !== undefined) return false;
   const deny = Array.isArray(tools.deny) ? new Set(tools.deny) : new Set();
-  return table.openclaw.deny.every((tool) => deny.has(tool));
+  return (forPerson ? person : table.openclaw).deny.every((tool) => deny.has(tool));
 }
 
 /** The OpenClaw plugin that holds a staff agent's file tools to the member's folder. */
@@ -126,4 +175,11 @@ module.exports = {
   isStaffCatalogueCommand,
   staffAgentConfigured,
   staffMcpAllowPrefix,
+  SETTING_UP_SENTENCE,
+  EARLIER_CHAT_SENTENCE,
+  personAgentId,
+  isPersonAgentId,
+  personMessageVerdict,
+  personCommandRefusal,
+  isPersonCatalogueCommand,
 };

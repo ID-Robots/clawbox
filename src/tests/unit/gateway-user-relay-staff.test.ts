@@ -3,7 +3,7 @@ import { createRequire } from "module";
 import fs from "fs";
 import os from "os";
 import path from "path";
-import { staffAgentEntry } from "@/lib/org-staff-agents";
+import { personAgentEntry, staffAgentEntry } from "@/lib/org-staff-agents";
 
 // A member of staff's chat socket on an organisation box
 // (scripts/gateway-user-relay.js with `staffAgent`, TASK-2444): their turns go
@@ -23,6 +23,7 @@ const relay = requireCjs("../../../scripts/gateway-user-relay.js") as {
   filterGatewayFrame(state: unknown, frame: unknown): { toClient?: Record<string, unknown> };
   userHello(state: unknown, payload: unknown): Record<string, unknown>;
   staffReadyReader(configPath: string, agentId: string): () => boolean;
+  ownAgentId(config: { orgMode: boolean; admins: Set<string> }, username: string): string | null;
 };
 
 const STAFF = "clawbox-staff-alice";
@@ -75,7 +76,7 @@ describe("a member of staff's conversations live on their own agent", () => {
     expect(relay.filterGatewayFrame(member(), event("agent:main:main")).toClient).toBeUndefined();
   });
 
-  it("keeps a home box's user exactly as before (no staff agent)", () => {
+  it("keeps an Admin of a home box exactly as before (no agent of their own)", () => {
     const state = relay.createRelayState("alice");
     state.connectId = "c1";
     state.connected = true;
@@ -230,6 +231,149 @@ describe("staffReadyReader", () => {
     expect(ready()).toBe(true);
     fs.writeFileSync(file, "{ not json");
     fs.utimesSync(file, new Date(Date.now() + 10_000), new Date(Date.now() + 10_000));
+    expect(ready()).toBe(false);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+// On a home box everybody who is neither the owner nor an Admin talks to an
+// agent of their own too, `clawbox-person-<name>` (TASK-4317): the owner's
+// agent has the owner's memory in its prompt and a shell on the box's account.
+describe("a person's chat on a home box (TASK-4317)", () => {
+  const PERSON = "clawbox-person-alice";
+  const NEW_MAIN = `agent:${PERSON}:clawbox-user-alice`;
+  const NEW_TAB = `agent:${PERSON}:clawbox-utab-0123456789ab-alice`;
+  const OLD_TAB = "agent:main:clawbox-utab-0123456789ab-alice";
+  const person = (ready = true) => {
+    const state = relay.createRelayState("alice", { staffAgent: PERSON, staffReady: () => ready });
+    state.connectId = "c1";
+    state.connected = true;
+    return state;
+  };
+  const turn = (message: string, extra: Record<string, unknown> = {}) => send(message, { sessionKey: NEW_MAIN, ...extra });
+  const request = (method: string, params: Record<string, unknown>) => ({ type: "req", id: "r", method, params });
+  const nothingSent = (out: ReturnType<typeof relay.filterClientFrame>) => {
+    expect(out.reset).toBeUndefined();
+    return refused(out);
+  };
+
+  it("runs on their own agent: the hello, a turn, a reset and a typed /new", () => {
+    const hello = relay.userHello(person(), { type: "hello-ok", snapshot: { sessionDefaults: { mainSessionKey: "agent:main:main" } } });
+    expect((hello.snapshot as { sessionDefaults: { mainSessionKey: string } }).sessionDefaults.mainSessionKey).toBe(NEW_MAIN);
+    for (const sessionKey of [NEW_MAIN, NEW_TAB]) {
+      expect(relay.filterClientFrame(person(), turn("hello", { sessionKey })).toGateway).toMatchObject({ method: "chat.send", params: { sessionKey, message: "hello" } });
+      expect(relay.filterClientFrame(person(), request("sessions.reset", { key: sessionKey, reason: "new" })).reset).toEqual({ id: "r", params: { key: sessionKey, reason: "new" } });
+      expect(relay.filterClientFrame(person(), turn("/new", { sessionKey })).reset).toMatchObject({ params: { key: sessionKey, reason: "new" } });
+      expect(relay.filterClientFrame(person(), turn("/new hello", { sessionKey })).reset).toMatchObject({ params: { key: sessionKey }, chat: { send: { params: { sessionKey, message: "hello" } } } });
+    }
+  });
+
+  it.each([OLD_MAIN, OLD_TAB, "agent:clawbox-staff-alice:clawbox-user-alice", "AGENT:Main:clawbox-user-alice"])("starts nothing in their earlier conversation %s", (old) => {
+    for (const frame of [
+      turn("hello", { sessionKey: old }), turn("/new", { sessionKey: old }), turn("/new hello", { sessionKey: old }),
+      request("sessions.reset", { key: old }), request("progressCard.refresh", { sessionKey: old, idempotencyKey: "k" }), request("talk.client.create", { sessionKey: old }),
+    ]) expect(nothingSent(relay.filterClientFrame(person(), frame))).toMatch(/earlier conversation/);
+  });
+
+  it("still reads an earlier conversation of theirs, and nobody else's", () => {
+    const state = person();
+    for (const method of ["chat.history", "sessions.messages.subscribe", "sessions.delete", "chat.abort"]) {
+      const key = method.startsWith("sessions.") ? "key" : "sessionKey";
+      expect(relay.filterClientFrame(state, request(method, { [key]: OLD_TAB })).toGateway, method).toBeDefined();
+      for (const other of ["agent:main:main", "agent:main:clawbox-user-bob", "agent:clawbox-person-bob:clawbox-user-bob"]) {
+        expect(nothingSent(relay.filterClientFrame(state, request(method, { [key]: other }))), method).toMatch(/someone else/);
+      }
+    }
+    expect(relay.filterGatewayFrame(state, { type: "event", event: "chat", payload: { sessionKey: "agent:main:main" } }).toClient).toBeUndefined();
+    expect(relay.filterGatewayFrame(state, { type: "event", event: "chat", payload: { sessionKey: NEW_MAIN } }).toClient).toBeDefined();
+  });
+
+  it("is asked nothing by a run that still goes on in an earlier conversation: an answer would carry it on", () => {
+    const state = person();
+    const event = (name: string, payload: object) => relay.filterGatewayFrame(state, { type: "event", event: name, payload }).toClient;
+    for (const name of ["question.requested", "session.approval"]) {
+      expect(event(name, { id: "q-old", sessionKey: OLD_TAB }), name).toBeUndefined();
+      expect(event(name, { id: "q-new", sessionKey: NEW_MAIN }), name).toBeDefined();
+    }
+    relay.filterClientFrame(state, { type: "req", id: "list", method: "question.list", params: {} });
+    const listed = relay.filterGatewayFrame(state, { type: "res", id: "list", ok: true, payload: { questions: [{ id: "q-old", sessionKey: OLD_TAB }, { id: "q-new", sessionKey: NEW_MAIN }] } });
+    expect(listed.toClient).toMatchObject({ payload: { questions: [{ id: "q-new" }] } });
+    expect(nothingSent(relay.filterClientFrame(state, request("question.resolve", { id: "q-old", answers: {} })))).toMatch(/earlier conversation/);
+    // Nor is the gateway asked for the approvals still open there.
+    const subscribe = (key: string) => relay.filterClientFrame(state, request("sessions.messages.subscribe", { key, includeApprovals: true })).toGateway;
+    expect(subscribe(OLD_TAB)).toMatchObject({ params: { key: OLD_TAB } });
+    expect(JSON.stringify(subscribe(OLD_TAB))).not.toContain("includeApprovals");
+    expect(subscribe(NEW_MAIN)).toMatchObject({ params: { key: NEW_MAIN, includeApprovals: true } });
+    expect(relay.filterClientFrame(state, request("question.resolve", { id: "q-new", answers: {} })).toGateway).toBeDefined();
+  });
+
+  it("is refused, and nothing is forwarded, until their agent and the guard are ready", () => {
+    for (const frame of [
+      turn("hello"), turn("/new"), turn("/new hello"), request("sessions.reset", { key: NEW_MAIN }),
+      request("talk.client.create", { sessionKey: NEW_MAIN }), request("progressCard.refresh", { sessionKey: NEW_MAIN, idempotencyKey: "k" }),
+    ]) expect(nothingSent(relay.filterClientFrame(person(false), frame))).toMatch(/being set up/);
+  });
+
+  it("may name no other agent", () => {
+    expect(nothingSent(relay.filterClientFrame(person(), turn("hi", { agentId: "main" })))).toMatch(/someone else/);
+    expect(nothingSent(relay.filterClientFrame(person(), request("commands.list", { agentId: "main" })))).toMatch(/someone else/);
+    expect(relay.filterClientFrame(person(), request("commands.list", {})).toGateway).toMatchObject({ params: { agentId: PERSON } });
+  });
+
+  it.each(["/config show", "/acp spawn codex", "/subagents spawn x", "/codex resume", "/mcp", "/elevated full", "/bash ls", "! ls", "/new /config show", "/new: !ls", "/reset /acp spawn codex"])("refuses %j", (message) => {
+    expect(nothingSent(relay.filterClientFrame(person(), turn(message)))).toMatch(/is not available in your chat/);
+  });
+
+  it.each(["/model openai/gpt-5", "/think high", "/status", "/compact", "what does /config do?", "/home/me/a.txt: read it"])("passes %j", (message) => {
+    expect(relay.filterClientFrame(person(), turn(message)).toGateway).toBeDefined();
+  });
+
+  it("sends only what ClawBox's chat sends, a voice call's words included", () => {
+    const workContext = { page: "voice call", detail: "spoken" };
+    expect(relay.filterClientFrame(person(), turn("hi", { queueMode: "followup", workContext, toolBindings: [{ tool: "exec" }], cwd: "/" })).toGateway).toEqual({
+      type: "req", id: "s1", method: "chat.send",
+      params: { deliver: false, sessionKey: NEW_MAIN, message: "hi", idempotencyKey: "k1", queueMode: "followup", workContext },
+    });
+    expect(relay.filterClientFrame(person(), request("sessions.patch", { key: NEW_MAIN, thinkingLevel: "high", model: "clawai/pro", execHost: "node" })).toGateway)
+      .toEqual({ type: "req", id: "r", method: "sessions.patch", params: { key: NEW_MAIN, thinkingLevel: "high", model: "clawai/pro" } });
+    expect(relay.filterClientFrame(person(), request("talk.client.create", { sessionKey: NEW_MAIN })).toGateway).toMatchObject({ params: { sessionKey: NEW_MAIN } });
+  });
+
+  it("is theirs unless the owner marked them Admin, who keeps the owner's agent; staff keep their own", () => {
+    const admins = new Set(["alice"]);
+    expect(relay.ownAgentId({ orgMode: false, admins: new Set() }, "alice")).toBe(PERSON);
+    expect(relay.ownAgentId({ orgMode: false, admins }, "alice")).toBeNull();
+    expect(relay.ownAgentId({ orgMode: true, admins }, "alice")).toBe(STAFF);
+    expect(relay.ownAgentId({ orgMode: false, admins: new Set() }, "not a name")).toBeNull();
+    // An Admin's socket, as today: the gateway's own agent, and its keys.
+    const admin = relay.createRelayState("alice");
+    const hello = relay.userHello(admin, { snapshot: { sessionDefaults: { mainSessionKey: "agent:main:main" } } });
+    expect((hello.snapshot as { sessionDefaults: { mainSessionKey: string } }).sessionDefaults.mainSessionKey).toBe(OLD_MAIN);
+    const frame = send("/config show", { sessionKey: OLD_MAIN });
+    expect(relay.filterClientFrame(admin, frame)).toEqual({ toGateway: frame });
+  });
+
+  it("is ready only with their agent's own lists and a guard that knows where ClawBox keeps its data", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "relay-person-"));
+    const file = path.join(dir, "openclaw.json");
+    const guard = path.join(dir, "extensions", "clawbox-staff-guard");
+    fs.mkdirSync(guard, { recursive: true });
+    fs.writeFileSync(path.join(guard, "index.mjs"), "export default {}\n");
+    const write = (entry: unknown) => fs.writeFileSync(file, JSON.stringify({ agents: { entries: { main: {}, [PERSON]: entry } }, plugins: { entries: { "clawbox-staff-guard": { enabled: true } } } }));
+    const ready = () => relay.staffReadyReader(file, PERSON)();
+    const entry = personAgentEntry(dir, "alice") as { tools: { allow: string[]; deny: string[] } };
+    write(entry);
+    // The guard an older ClawBox installed knows no person's agent, and records no checkout.
+    expect(ready()).toBe(false);
+    fs.writeFileSync(path.join(guard, "clawbox-paths.json"), JSON.stringify({ mediaOwners: "/x" }));
+    expect(ready()).toBe(false);
+    fs.writeFileSync(path.join(guard, "clawbox-paths.json"), JSON.stringify({ mediaOwners: "/x", checkout: "/y" }));
+    expect(ready()).toBe(true);
+    write({ ...entry, tools: { ...entry.tools, allow: [...entry.tools.allow, "exec"] } });
+    expect(ready()).toBe(false);
+    write({ ...entry, tools: { ...entry.tools, allow: [...entry.tools.allow, "clawbox__vault_list"] } });
+    expect(ready()).toBe(false);
+    write({ ...entry, tools: { ...entry.tools, deny: [] } });
     expect(ready()).toBe(false);
     fs.rmSync(dir, { recursive: true, force: true });
   });
