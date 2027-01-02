@@ -467,13 +467,19 @@ describe("running a dashboard turn", () => {
     await expect(running).rejects.toThrow(/closed/);
   });
 
-  it("reports an abort AS an abort, not as a dropped socket", async () => {
+  it.each([
+    ["the turn's interrupted end", "message.complete", { text: "Operation interrupted.", status: "interrupted" }],
+    // tui_gateway/methods_prompt.py: a Stop before the agent was ready.
+    ["an error, when its agent was still being built", "error", { message: "Turn cancelled before the agent was ready" }],
+  ])("interrupts the turn on an abort, and reports it AS an abort once Hermes sent %s", async (_end, type, payload) => {
     const controller = new AbortController();
     const { turn, socket } = await connect({ signal: controller.signal });
     const running = turn!.run(() => {});
     await Promise.resolve();
     controller.abort();
-    socket.emit("close", 1000);
+    expect(socket.method("session.interrupt")?.params).toEqual({ session_id: "e0719549" });
+    expect(socket.closed).toBe(false);
+    socket.event(type, payload);
     // `rejects.toThrow()` alone passes for any error, which is exactly what
     // hid this: an abort and a dropped socket were indistinguishable to the
     // caller, and the chat route branches on the difference. A Stop that

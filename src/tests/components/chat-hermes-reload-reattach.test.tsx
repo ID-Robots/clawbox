@@ -271,6 +271,8 @@ describe("reloading the chat while Hermes is answering", () => {
     await waitFor(() => expect(occurrences(FIRST.trim())).toBe(1));
 
     fireEvent.click(screen.getByTitle("chat.stop"));
+    await push(frame("stopped", { sessionId: SESSION }));
+    await push(null);
 
     await waitFor(() => expect(screen.queryByTitle("chat.stop")).toBeNull());
     expect(stops).toEqual(["/setup-api/hermes/chat?sessionKey=desktop"]);

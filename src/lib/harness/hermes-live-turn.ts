@@ -48,7 +48,12 @@ interface LiveTurnState {
   readonly sessionKey: string;
   /** When the route began it — which of two running turns is the newer. */
   readonly startedAt: number;
-  readonly controller: AbortController;
+  /** What a Stop fires; a new one after a Stop Hermes did not confirm. */
+  controller: AbortController;
+  /** See {@link LiveTurn.cleared}. */
+  cleared: boolean;
+  /** See {@link LiveTurn.callerSpeaks}. */
+  readonly callerSpeaks: boolean;
   readonly frames: LiveTurnFrame[];
   readonly listeners: Set<Listener>;
   ended: boolean;
@@ -65,6 +70,17 @@ export interface LiveTurn {
   readonly callerSpeaks: boolean;
   /** Fires on the owner's Stop and on nothing else. */
   readonly signal: AbortSignal;
+  /**
+   * Hermes did not confirm the Stop (TASK-4293): as far as anyone knows the turn
+   * still runs, so it is running again, and the next Stop fires the signal given
+   * back.
+   */
+  stopUnconfirmed(): AbortSignal;
+  /**
+   * Its conversation was cleared or deleted. A turn whose Stop Hermes did not
+   * confirm outlives that, and must not write the conversation back.
+   */
+  readonly cleared: boolean;
   /** Forward a frame to everyone attached, and keep it for whoever attaches later. */
   emit(event: string, data: unknown): void;
   /** The turn is over. Idempotent; every attached stream is closed. */
@@ -87,12 +103,13 @@ export const ENDED_TURN_RETENTION_MS = 60_000;
  * How long a Stop waits for the turn to write down that it was stopped.
  *
  * The stopped turn records what was streamed and the "Stopped." marker on its
- * way out, and a caller that deletes the conversation right after stopping it
- * (closing a chat tab) must not have that write land on the deleted transcript
+ * way out, once Hermes confirmed it (`STOP_CONFIRM_TIMEOUT_MS`, which this has
+ * to outlast), and a caller that deletes the conversation right after stopping
+ * it (closing a chat tab) must not have that write land on the deleted transcript
  * afterwards. Bounded, because a turn wedged inside its transport must not hold
  * the owner's Stop hostage; the abort has already been delivered either way.
  */
-export const STOP_SETTLE_TIMEOUT_MS = 5_000;
+export const STOP_SETTLE_TIMEOUT_MS = 7_000;
 
 /**
  * How long a Stop for a turn that has not reached the registry yet is held for
@@ -217,7 +234,7 @@ function attach(state: LiveTurnState, listener: Listener): () => void {
  *
  * More than one turn can run under the same key — a second message sent while
  * the first is still answering — and each keeps its own log. A re-attaching
- * page is handed the newest; a Stop ends them all.
+ * page is handed the newest; for a Stop see {@link stopLiveTurns}.
  *
  * `turnId` is the id the page sent the turn with. A Stop that named it before
  * the turn got here (see {@link EARLY_STOP_RETENTION_MS}) aborts it at once.
@@ -232,6 +249,8 @@ export function beginLiveTurn(sessionKey: string, opts: { turnId?: string; now?:
     sessionKey,
     startedAt: opts.now ?? Date.now(),
     controller: new AbortController(),
+    cleared: false,
+    callerSpeaks: opts.callerSpeaks === true,
     frames: [],
     listeners: new Set(),
     ended: false,
@@ -245,8 +264,17 @@ export function beginLiveTurn(sessionKey: string, opts: { turnId?: string; now?:
   return {
     id: state.id,
     startedAt: state.startedAt,
-    callerSpeaks: opts.callerSpeaks === true,
-    signal: state.controller.signal,
+    callerSpeaks: state.callerSpeaks,
+    get signal() {
+      return state.controller.signal;
+    },
+    stopUnconfirmed() {
+      state.controller = new AbortController();
+      return state.controller.signal;
+    },
+    get cleared() {
+      return state.cleared;
+    },
     emit(event, data) {
       if (state.ended) return;
       const frame: LiveTurnFrame = { event, data };
@@ -300,13 +328,11 @@ function deltaText(data: unknown): string | null {
   return typeof text === "string" ? text : null;
 }
 
-/** The turn a re-attaching page should follow: the newest running one, else the newest kept. With `turnId`, only that one. */
+/** The turn a re-attaching page should follow: the newest running one, the chat's own before a voice call's, else the newest kept. With `turnId`, only that one. */
 function latest(sessionKey: string, turnId?: string): LiveTurnState | null {
   const turns = (registry().get(sessionKey) ?? []).filter((turn) => !turnId || turn.id === turnId);
-  for (let i = turns.length - 1; i >= 0; i -= 1) {
-    if (!turns[i].ended) return turns[i];
-  }
-  return turns[turns.length - 1] ?? null;
+  const running = turns.filter((turn) => !turn.ended);
+  return running.findLast((turn) => !turn.callerSpeaks) ?? running.at(-1) ?? turns.at(-1) ?? null;
 }
 
 /**
@@ -429,23 +455,31 @@ export function holdEarlyStop(sessionKey: string, turnId: string, now: number = 
 /**
  * The owner's Stop: abort every running turn under `sessionKey` and wait —
  * boundedly — for each to finish writing its own ending down. Returns how many
- * were stopped.
+ * stopped, not counting an answer that was finished first, and how many Hermes
+ * did not confirm: still running, or ended in an error, the connection to
+ * Hermes lost.
  *
- * `turnId` names the turn the page that pressed Stop had sent. When no turn by
- * that id has reached the registry yet, the Stop is held for it instead of
- * being lost (see {@link EARLY_STOP_RETENTION_MS}). With `onlyNamed` that turn
- * alone is stopped: the caller may end no other turn under this key.
+ * `turnId` names the turn the page that pressed Stop had sent; while it runs,
+ * it alone is stopped. When no turn by that id has reached the registry yet,
+ * the Stop is held for it instead of being lost (see
+ * {@link EARLY_STOP_RETENTION_MS}), and what else runs under the key is
+ * stopped, a voice call's turn excepted. With `onlyNamed` the caller may end no
+ * other turn under this key.
  */
 export async function stopLiveTurns(
   sessionKey: string,
-  opts: { turnId?: string; onlyNamed?: boolean; waitMs?: number; now?: number } = {},
-): Promise<number> {
-  const turns = registry().get(sessionKey) ?? [];
+  opts: { turnId?: string; onlyNamed?: boolean; clearing?: boolean; waitMs?: number; now?: number } = {},
+): Promise<{ stopped: number; unconfirmed: number }> {
+  const turns = (registry().get(sessionKey) ?? []).filter((turn) => !turn.ended);
   if (opts.turnId) holdEarlyStop(sessionKey, opts.turnId, opts.now);
-  const running = turns.filter((turn) => !turn.ended && (!opts.onlyNamed || turn.id === opts.turnId));
-  if (!running.length) return 0;
+  const named = turns.filter((turn) => turn.id === opts.turnId);
+  const running = named.length || opts.onlyNamed ? named : turns.filter((turn) => !opts.turnId || !turn.callerSpeaks);
+  if (!running.length) return { stopped: 0, unconfirmed: 0 };
   const waitMs = opts.waitMs ?? STOP_SETTLE_TIMEOUT_MS;
-  for (const turn of running) turn.controller.abort();
+  for (const turn of running) {
+    if (opts.clearing) turn.cleared = true;
+    turn.controller.abort();
+  }
   let timer: ReturnType<typeof setTimeout> | undefined;
   await Promise.race([
     Promise.all(running.map((turn) => turn.settled)),
@@ -454,7 +488,9 @@ export async function stopLiveTurns(
     }),
   ]);
   if (timer) clearTimeout(timer);
-  return running.length;
+  const unconfirmed = running.filter((turn) => !turn.ended || turn.frames.at(-1)?.event === "error").length;
+  const answered = running.filter((turn) => turn.ended && turn.frames.at(-1)?.event === "done").length;
+  return { stopped: running.length - unconfirmed - answered, unconfirmed };
 }
 
 /** The response headers every streamed turn is sent with. */
@@ -570,12 +606,15 @@ export function liveTurnResponse(
  * ran, or it ended long enough ago that the transcript is the only account of
  * it. A turn that ended within {@link ENDED_TURN_RETENTION_MS} is replayed to
  * its end, so a page that read the history a moment before the answer landed
- * is still handed it. With `turnId`, that turn alone.
+ * is still handed it. With `turnId`, that turn alone. `x-clawbox-turn-id` names
+ * the turn, for the Stop of the page that follows it (TASK-4293).
  */
 export function liveTurnResponseFor(sessionKey: string, options: LiveTurnListenerOptions = {}, turnId?: string): Response | null {
   const state = latest(sessionKey, turnId);
   if (!state) return null;
-  return liveTurnResponse((listener) => attach(state, listener), options);
+  const response = liveTurnResponse((listener) => attach(state, listener), options);
+  response.headers.set("x-clawbox-turn-id", state.id);
+  return response;
 }
 
 /**

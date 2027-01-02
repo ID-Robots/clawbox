@@ -682,7 +682,7 @@ describe("a role tab's typed reset and Stop name the install the tab was opened 
       const during: boolean[] = [];
       vi.mocked(stopLiveTurns).mockImplementationOnce(async () => {
         during.push(held());
-        return 0;
+        return { stopped: 0, unconfirmed: 0 };
       });
       expect(await (await stop(`&agent=${AGENT}&install=${OLD}`)).json()).toEqual({ stopped: 0 });
       expect(during).toEqual([true]);

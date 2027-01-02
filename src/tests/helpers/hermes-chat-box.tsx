@@ -60,6 +60,8 @@ export interface HermesBox {
   deletedKeys: string[];
   /** The session key of every Stop that reached the box, in order. */
   stops: string[];
+  /** What the box answers a Stop, when it takes its time or could not confirm it. */
+  stopAnswer: Promise<unknown> | null;
   /** The session key of every transcript READ, in order. */
   historyReads: string[];
   /**
@@ -135,6 +137,7 @@ export function installHermesBox(reply: (message: string) => string = () => "hel
     transcriptDeletes: 0,
     deletedKeys: [],
     stops: [],
+    stopAnswer: null,
     historyReads: [],
     historyDelayMs: {},
     commandRows: [],
@@ -246,7 +249,7 @@ export function installHermesBox(reply: (message: string) => string = () => "hel
       // follow is answered 204, as the route answers it.
       if (url.startsWith("/setup-api/hermes/chat?") && init?.method === "DELETE") {
         box.stops.push(new URL(url, "http://box").searchParams.get("sessionKey") || DESKTOP_TRANSCRIPT_KEY);
-        return { ok: true, status: 200, json: async () => ({ stopped: 0 }) };
+        return { ok: true, status: 200, json: async () => box.stopAnswer ?? { stopped: 0 } };
       }
       if (url.startsWith("/setup-api/hermes/chat?")) {
         return { ok: true, status: 204, headers: { get: () => null }, body: null, json: async () => ({}) };

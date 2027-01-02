@@ -119,7 +119,7 @@ const TRANSCRIPT_TIMEOUT_MS = 10_000;
 
 /**
  * How long a Stop may take to reach the box. The route answers once the
- * stopped turn has written its ending, which it waits on for at most five
+ * stopped turn has written its ending, which it waits on for at most seven
  * seconds (`STOP_SETTLE_TIMEOUT_MS`), so this is that and a margin.
  */
 const STOP_TIMEOUT_MS = 10_000;
@@ -270,7 +270,7 @@ async function readStreamedTurn(
   let settled: Record<string, unknown> | null = null;
   let failure = "";
   let failedOn: unknown;
-  let stopped = false;
+  let stopped: Record<string, unknown> | null = null;
 
   const consume = (frame: string) => {
     let name = "message";
@@ -350,7 +350,7 @@ async function readStreamedTurn(
     } else if (name === "stopped") {
       // The box stopped the turn on the owner's word — this page's Stop or
       // another window's. Not a dropped stream, so not "cut off".
-      stopped = true;
+      stopped = payload;
     }
   };
 
@@ -374,7 +374,7 @@ async function readStreamedTurn(
   }
   if (buffer.trim()) consume(buffer);
 
-  if (stopped) throw new HarnessError("aborted", "Stopped.");
+  if (stopped) return { sessionId: (stopped as Record<string, unknown>).sessionId, stopped: true };
   if (failure) throw new HarnessError("upstream", failure, failedOn);
   if (!settled) {
     await onCutOff?.().catch(() => {});
@@ -429,9 +429,10 @@ export class HermesAdapter implements HarnessAdapter {
    * box, outlives the request (a reload must not stop it — TASK-2117), and is
    * stopped by `stopOnBox`, which is what Stop and closing a tab also call.
    * `turnId` is the one this page sent, so a Stop that beats the request to
-   * the box still lands on it.
+   * the box still lands on it. `followed` is one it only reads, after a reload,
+   * as the box named it: for Stop, which ends that turn alone.
    */
-  private readonly inFlight = new Map<string, { controller: AbortController; turnId?: string }>();
+  private readonly inFlight = new Map<string, { controller: AbortController; turnId?: string; followed?: string; stopping?: boolean }>();
   /** Turns not sent yet, by conversation: the box knows none of them, so a Stop ends each of them here. */
   private readonly unsent = new Map<AbortController, string>();
   private readonly statusListeners = new Set<(s: HarnessStatus, detail?: string) => void>();
@@ -606,7 +607,8 @@ export class HermesAdapter implements HarnessAdapter {
     // Sent with the turn, so a Stop pressed before the route has registered it
     // is still matched to it. Only a value the route will accept is sent.
     const turnId = TURN_ID_RE.test(req.idempotencyKey) ? req.idempotencyKey : undefined;
-    this.inFlight.set(key, { controller, ...(turnId ? { turnId } : {}) });
+    // A voice call's turn runs beside the chat's own, and Stop is for the chat's.
+    if (!req.callerSpeaks || !this.inFlight.has(key)) this.inFlight.set(key, { controller, ...(turnId ? { turnId } : {}) });
     this.unsent.set(controller, key);
     const abortFromCaller = () => controller.abort();
     // A signal that is ALREADY aborted never fires its event again, so a Stop
@@ -730,7 +732,7 @@ export class HermesAdapter implements HarnessAdapter {
       // The box stopped the turn on the owner's word from somewhere else — a
       // second window's Stop — and the route answers that with 499. A Stop, so
       // not "Hermes chat failed" under the reply that was stopped.
-      if (res.status === 499) throw new HarnessError("aborted", "Stopped.");
+      if (res.status === 499 || data.stopped === true) throw this.stoppedTurn(key, data);
       // A tunnel's or a proxy's own page, for a box that is not there: the
       // route itself always says why it failed.
       if (res.status >= 502 && typeof data.error !== "string" && turnId) throw this.droppedTurn(undefined);
@@ -763,6 +765,15 @@ export class HermesAdapter implements HarnessAdapter {
       this.unsent.delete(controller);
       if (this.inFlight.get(key)?.controller === controller) this.inFlight.delete(key);
     }
+  }
+
+  /**
+   * The box stopped the turn. The session it ran on is the conversation's, also
+   * when it was its first answer: the next message continues in it (TASK-4293).
+   */
+  private stoppedTurn(key: string, data: Record<string, unknown>): HarnessError {
+    if (typeof data.sessionId === "string" && data.sessionId) this.sessions.set(key, data.sessionId);
+    return new HarnessError("aborted", "Stopped.");
   }
 
   /**
@@ -835,7 +846,8 @@ export class HermesAdapter implements HarnessAdapter {
     const key = this.context().sessionKey;
     const resumed = this.sessions.get(key);
     const controller = new AbortController();
-    this.inFlight.set(key, { controller });
+    const following: { controller: AbortController; followed?: string } = { controller };
+    this.inFlight.set(key, following);
     let cut = false;
     try {
       const res = await this.fetchImpl(`${CHAT_ROUTE}?sessionKey=${encodeURIComponent(key)}`, {
@@ -845,8 +857,11 @@ export class HermesAdapter implements HarnessAdapter {
       }).catch((err: unknown) => { cut = true; throw err; });
       if (controller.signal.aborted) throw new HarnessError("aborted", "Stopped.");
       if (!res.ok || res.status === 204 || !isEventStream(res)) return null;
+      const followed = res.headers.get("x-clawbox-turn-id") ?? "";
+      if (TURN_ID_RE.test(followed)) following.followed = followed;
       const data = await readStreamedTurn(res, onEvent, async () => { cut = await this.confirmSession(); });
       if (controller.signal.aborted) throw new HarnessError("aborted", "Stopped.");
+      if (data.stopped === true) throw this.stoppedTurn(key, data);
       return this.settledTurn(key, resumed, data);
     } catch (err) {
       if (controller.signal.aborted) throw new HarnessError("aborted", "Stopped.");
@@ -862,52 +877,65 @@ export class HermesAdapter implements HarnessAdapter {
   }
 
   /**
-   * Stop the conversation's turn: this page stops reading at once, and the box
-   * is asked to stop the turn itself — which it no longer does just because a
-   * request went away (TASK-2117). The route records what was streamed and the
+   * Ask the box to stop the conversation's turn. This page reads on until the
+   * box says that it stopped, which ends the turn with the same `aborted` as
+   * ever (TASK-4293): the page used to stop reading at once and say "Stopped."
+   * while the assistant worked on. The route records what was streamed and the
    * "Stopped." marker itself.
-   *
-   * Not awaited: the page has already stopped, and a box slow to confirm must
-   * not hold the button. `deleteSession` is the caller that does wait.
    */
-  async abortTurn(turn?: { sessionKey: string; turnId: string }): Promise<void> {
+  async abortTurn(turn?: { sessionKey: string; turnId: string }): Promise<void | "unconfirmed"> {
     if (turn) {
       const told = await this.stopOnBox(turn.sessionKey, turn.turnId, `${await this.roleQuery(this.context(turn.sessionKey))}&only=1`);
       if (told === "away") throw this.droppedTurn(undefined);
       // Refused by a box that is there: still owed, and asked again after the next drop.
       if (told === "refused") throw new HarnessError("upstream", "The box did not take the Stop.");
-      return;
+      return told === "unconfirmed" ? told : undefined;
     }
     const ctx = this.context();
     const key = ctx.sessionKey;
-    const running = this.stopHere(key);
-    if (!ctx.agent) void this.stopOnBox(key, running?.turnId, "");
+    const running = this.inFlight.get(key);
+    // Pressed again while the box is still being asked.
+    if (running?.stopping) return;
+    this.dropUnsent(key);
+    if (running) running.stopping = true;
+    const role = await this.roleQuery(ctx);
     // An install read only now may answer late, with a newer turn of this tab running: this one alone is stopped.
-    else void this.roleQuery(ctx).then((role) => this.stopOnBox(key, running?.turnId, ctx.install === undefined && running?.turnId ? `${role}&only=1` : role));
+    const turnId = running?.turnId ?? running?.followed;
+    const told = await this.stopOnBox(key, turnId, ctx.agent && ctx.install === undefined && turnId ? `${role}&only=1` : role);
+    if (!running) return told === "unconfirmed" ? told : undefined;
+    running.stopping = false;
+    // One that never left this page has nothing to confirm.
+    if (told !== "taken" && !running.controller.signal.aborted) return "unconfirmed";
   }
 
-  /** This page's end of a Stop: it reads the conversation's turn no more, and sends none that still waits. Gives the one it was reading. */
+  /** This page's end of a closed or cleared conversation: it reads its turn no more, and sends none that still waits. Gives the one it was reading. */
   private stopHere(key: string) {
     const running = this.inFlight.get(key);
     running?.controller.abort();
-    for (const [controller, conversation] of this.unsent) if (conversation === key) controller.abort();
+    this.dropUnsent(key);
     return running;
   }
 
+  /** The conversation's turns that still wait here are not sent: the box knows none of them. */
+  private dropUnsent(key: string): void {
+    for (const [controller, conversation] of this.unsent) if (conversation === key) controller.abort();
+  }
+
   /**
-   * Ask the route to stop every turn running under `key`. Best effort and never
-   * rejects: Stop is a button, and a box that cannot be reached has nothing to
-   * stop that this page could act on. `role` is {@link roleQuery}'s. Answers
-   * whether the box took the Stop, refused it, or was not there to be told.
+   * Ask the route to stop the turn `turnId`, or every turn running under `key`.
+   * Best effort and never rejects: Stop is a button, and a box that cannot be
+   * reached has nothing to stop that this page could act on. `role` is {@link roleQuery}'s. Answers
+   * whether the box took the Stop, took it without Hermes confirming that it
+   * stopped, refused it, or was not there to be told.
    */
-  private async stopOnBox(key: string, turnId: string | undefined, role: string): Promise<"taken" | "refused" | "away"> {
+  private async stopOnBox(key: string, turnId: string | undefined, role: string): Promise<"taken" | "unconfirmed" | "refused" | "away"> {
     const query = `sessionKey=${encodeURIComponent(key)}${turnId ? `&turnId=${encodeURIComponent(turnId)}` : ""}${role}`;
     try {
       const res = await this.fetchImpl(`${CHAT_ROUTE}?${query}`, {
         method: "DELETE",
         signal: AbortSignal.timeout(STOP_TIMEOUT_MS),
       });
-      if (res.ok) return "taken";
+      if (res.ok) return (await readJsonBody(res)).unconfirmed ? "unconfirmed" : "taken";
       console.warn("[hermes-adapter] the box did not take the Stop:", res.status);
       return res.status < 502 ? "refused" : "away";
     } catch {

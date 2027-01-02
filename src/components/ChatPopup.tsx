@@ -512,6 +512,15 @@ export function stoppedMarker(): ChatMessage {
 }
 
 /**
+ * The line for a Stop the box did not confirm (TASK-4293): it never said that
+ * the turn stopped, so the chat must not say it either. Tagged with its run, or
+ * the next history read drops it (`keepFailureNotes`).
+ */
+function stopUnconfirmedNotice(t: (key: string) => string, runId: string | null): ChatMessage {
+  return { role: 'system', text: t('chat.stopUnconfirmed'), timestamp: Date.now(), variant: 'notice', ...(runId ? { failedRun: runId } : {}) }
+}
+
+/**
  * The status line under a running turn: when it started (the clock counts from
  * here), what the harness last said it was doing, the spinner verb picked for
  * it, and whether the model has been heard from. Kept with a tab its owner
@@ -5140,15 +5149,19 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
     if (sessionKeyRef.current === key) {
       // The neighbour on the left, else the one that slid into its place, else main.
       const next = remaining[idx - 1]?.key ?? remaining[idx]?.key ?? mainSessionKeyRef.current
-      void switchSession(next).then(dispose)
+      const switched = switchSession(next)
       // On its way out switchSession has just stashed this tab again, queued
       // turns and all; nothing would ever take that copy back out.
       tabStashRef.current.delete(key)
+      // It has let go of this tab by now; what it still waits for is the
+      // neighbour's history, and a Hermes answer is stopped without that.
+      if (caps.hasLiveConnection) void switched.then(dispose)
+      else void dispose()
     } else {
       void dispose()
     }
     setDroppedStashes(n => n + 1)
-  }, [tabs, switchSession, adapter, markTabsDirty, dropHeldSends, noteConversationModel, onTabGone, roleTabIdentity])
+  }, [tabs, switchSession, adapter, caps.hasLiveConnection, markTabsDirty, dropHeldSends, noteConversationModel, onTabGone, roleTabIdentity])
 
   // A new tab is named after the first thing the owner says in it, once —
   // and everywhere: the name goes to the box with the next sync, and a tab
@@ -5983,6 +5996,8 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
     words: string
     /** The stream spoke a typed reply: a respoken final plays only with the owner at the chat, as it did. */
     onlyWithOwner: boolean
+    /** Its owner pressed Stop: a final with other words is not said. */
+    stopped?: boolean
     landed: (bubbleText: string | null) => void
   } | null>(null)
   /** The run `runKey` is over without a final reply: its streamed voice keeps `kept`'s bubble, or none. */
@@ -6015,6 +6030,7 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
         return
       }
       streamed.landed(null)
+      if (streamed.stopped) return
       stopSpokenReply()
       await speakReply(text, [], { onlyWithOwner: streamed.onlyWithOwner })
       return
@@ -6978,6 +6994,7 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
       // A new turn is the owner's answer to a restore choice left on screen.
       setRestoreState(prev => (prev && prev.key === keyAtSend ? null : prev))
     }
+    const startingWait = new AbortController()
     let result: TurnResult | null
     try {
       const onEvent = (event: TurnEvent) => {
@@ -7044,7 +7061,6 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
       // it out under "Starting up, one moment…" and send again, under the same
       // idempotency key, rather than show the owner that refusal.
       const startingUp = failureWordsRef.current.t('chat.startingUp')
-      const startingWait = new AbortController()
       startingWaitsRef.current.set(keyAtSend, startingWait)
       // A trial ClawBox's claim may still be setting up ClawBox AI (TASK-3377):
       // hold the message under "Getting ClawBox AI ready…" and send it once,
@@ -7083,7 +7099,8 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
           // device's own reasoning effort with "medium".
           reasoning: hermesReasoningKnownRef.current ? hermesReasoningRef.current : '',
         }, onEvent), {
-          signal: startingWait.signal,
+          // Hermes answers within this call: what ended a stopped turn there is its own to say (TASK-4293).
+          signal: adapter.capabilities.hasLiveConnection ? startingWait.signal : undefined,
           onWaiting: () => { if (runIdRef.current === idempotencyKey) setTurnStatus(startingUp) },
         }).then((sent) => {
           setTurnStatus(prev => (prev === startingUp ? null : prev))
@@ -7099,6 +7116,8 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
       // or not; either way it goes out again under the SAME key once the chat
       // is back, and a key starts one turn. Nothing failed, so nothing is said.
       if (!attach && isConnectionDrop(err)) {
+        // Stopped meanwhile: the box is told first, and the message sent again ends with that Stop.
+        if (startingWait.signal.aborted) stoppedAwayRef.current.set(idempotencyKey, keyAtSend)
         pendingSendsRef.current.push({ text, attachments: sendAttachments, idempotencyKey, sessionKey: keyAtSend, role: roleAtSend, sent: true })
         setHeldSends(n => n + 1)
         return
@@ -7816,15 +7835,34 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
       const key = sessionKeyRef.current
       if (!held || held.sent) stoppedAwayRef.current.set(runId, key)
       endMissedRunRef.current({ runId, key })
-      setMessages(prev => [...prev, stoppedMarker()])
+      // A Hermes box that cannot be told may be working on.
+      const confirmed = caps.hasLiveConnection || (held && !held.sent)
+      setMessages(prev => [...prev, confirmed ? stoppedMarker() : stopUnconfirmedNotice(t, runId)])
       return
     }
+    const key = sessionKeyRef.current
+    // Hermes takes a moment to end a running command; "Stopped." waits for it.
+    if (runId && !caps.hasLiveConnection) {
+      setTurnStatus(t('desktop.liveActivity.stopping'))
+      // Its answer may still land whole: shown, and not read out.
+      voiceTurnKeyRef.current = null
+      askedTurnKeyRef.current = null
+      if (streamedSpeechRef.current?.runKey === runId) streamedSpeechRef.current.stopped = true
+    }
     try {
-      await adapter.abortTurn()
+      if (await adapter.abortTurn() !== 'unconfirmed') return
+      if (sessionKeyRef.current !== key) {
+        // The owner is in another tab: this one says so when they come back.
+        const left = tabStashRef.current.get(key)
+        if (left) tabStashRef.current.set(key, { ...left, turn: left.turn && { ...left.turn, status: null }, messages: [...(left.messages ?? []), stopUnconfirmedNotice(t, runId)] })
+        return
+      }
+      if (runIdRef.current === runId) setTurnStatus(null)
+      setMessages(prev => [...prev, stopUnconfirmedNotice(t, runId)])
     } catch (err) {
       console.warn('[chat] abort failed:', err)
     }
-  }, [adapter, away, retryAhead])
+  }, [adapter, away, retryAhead, caps.hasLiveConnection, t])
 
   // `provider` is the UI id of the ROW the pick came from, and it is the only
   // thing that can say a `openai/<id>` pick is the ChatGPT subscription rather

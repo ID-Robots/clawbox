@@ -929,6 +929,7 @@ const table: Record<string, string> = {
   "chat.step.failed": "misslyckades",
   "chat.step.label": "{app}: {action}",
   "chat.stop": "Stoppa",
+  "chat.stopUnconfirmed": "Ingen bekräftelse ännu på att assistenten har stoppat. Den kan fortfarande arbeta.",
   "chat.stopped": "Stoppat.",
   "chat.suggest.abilities": "Vad kan du göra på den här boxen?",
   "chat.suggest.app": "Bygg en liten app åt mig",
