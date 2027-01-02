@@ -3,7 +3,7 @@ import { knownDesktopAppId, listCustomIcons, readCustomIcon, removeCustomIcon, s
 import { MAX_ICON_PROMPT_CHARS } from "@/lib/desktop-apps";
 import { ClawaiImageError, generateClawaiImageBytes } from "@/lib/harness/clawai-images";
 import { requireSession } from "@/lib/route-auth";
-import { buildIconPrompt, GenerationSlotBusy, shrinkIcon, withGenerationSlot } from "@/lib/webapp-icon";
+import { buildIconPrompt, GenerationSlotBusy, iconColorFor, shrinkIcon, withGenerationSlot } from "@/lib/webapp-icon";
 
 export const dynamic = "force-dynamic";
 
@@ -13,7 +13,8 @@ export const dynamic = "force-dynamic";
  *
  *   GET                 → { icons: { [id]: version } }
  *   GET ?id=&v=         → the picture
- *   POST { id, prompt, name?, color? } → draws one and answers the new list
+ *   POST { id, prompt, name?, color? } → draws one and answers the new list;
+ *                         without a colour the box picks one
  *   DELETE { id }       → back to the original, and the new list
  *
  * Drawing spends the box's daily pictures, so both writes are the owner's.
@@ -64,7 +65,7 @@ export async function POST(request: Request) {
   const prompt = buildIconPrompt({
     subject,
     name: typeof body.name === "string" ? body.name : "",
-    color: typeof body.color === "string" ? body.color : undefined,
+    color: iconColorFor(null, body.color),
   });
 
   try {

@@ -57,6 +57,7 @@ vi.mock("@/lib/webapp-registry", () => ({
 vi.mock("@/lib/webapp-icon", () => ({
   ensureWebappIcon: vi.fn(async () => "skipped"),
   htmlHint: vi.fn(() => ""),
+  iconColorFor: (_id: string, named?: string) => named || "#f97316",
 }));
 
 import {

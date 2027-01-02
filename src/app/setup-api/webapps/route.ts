@@ -332,6 +332,7 @@ export async function POST(request: NextRequest) {
     // `name` property — not its truthiness. A POST with `name: ""` is an
     // invalid create (400), not a silent update that would leave the app
     // without meta.json or desktop registration.
+    let savedColor: string | undefined;
     const hasName = Object.prototype.hasOwnProperty.call(body, "name");
     if (hasName) {
       // Create: write index.html + meta.json and durably register on the
@@ -345,7 +346,7 @@ export async function POST(request: NextRequest) {
       // defaults go into the page.
       if (typeof style === "string") html = injectAppStyle(html, style);
       if (typeof style === "string" && readsAsStub(html)) return styledStubRefusal();
-      await withDesktopRegistration(() => deployWebapp(appId, html, { name, color, icon }));
+      savedColor = await withDesktopRegistration(() => deployWebapp(appId, html, { name, color, icon }));
     } else {
       // Update: only rewrite the HTML. Re-stamping meta.json here would clobber
       // the saved display name (an update carries no `name`), and re-registering
@@ -381,6 +382,8 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({
       success: true,
       url: `/setup-api/webapps?app=${appId}`,
+      // A create only: the tile's colour, for the caller's own desktop notice.
+      color: savedColor,
     });
   } catch (err) {
     // A rejected field is the caller's to fix, so answer 400 rather than

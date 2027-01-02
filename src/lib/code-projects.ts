@@ -11,7 +11,7 @@ import path from "./runtime-path";
 import { isProxyablePort } from "./clawbox-manifest";
 import { DATA_DIR } from "./config-store";
 import { registerWebappInPreferences } from "./webapp-registry";
-import { ensureWebappIcon, htmlHint, safeAppId } from "./webapp-icon";
+import { ensureWebappIcon, htmlHint, iconColorFor, safeAppId } from "./webapp-icon";
 import { WEBAPP_KV_CLIENT_SNIPPET } from "./webapp-sandbox";
 import { appStyleById, appStyleCss, unknownAppStyleMessage } from "./app-styles";
 
@@ -75,6 +75,8 @@ export interface BuildResult {
   html: string;
   url: string;
   filesInlined: number;
+  /** The app's tile colour, for the desktop notice. */
+  color: string;
 }
 
 // ── Validation ──
@@ -248,7 +250,7 @@ export async function initProject(
   const meta: ProjectMeta = {
     projectId,
     name: projectName,
-    color: opts?.color || "#f97316",
+    color: iconColorFor(projectId, opts?.color),
     description: opts?.description || "",
     created: now,
     updated: now,
@@ -614,7 +616,7 @@ export async function buildProject(
   const dir = projectDir(projectId);
   const meta = await getProject(projectId);
   const name = opts?.name || meta.name;
-  const color = opts?.color || meta.color;
+  const color = iconColorFor(projectId, opts?.color || meta.color);
 
   // Read index.html — required entry point
   const indexPath = path.join(dir, "index.html");
@@ -658,7 +660,7 @@ export async function buildProject(
   }
 
   const url = `/setup-api/webapps?app=${projectId}`;
-  return { html, url, filesInlined };
+  return { html, url, filesInlined, color };
 }
 
 /**
@@ -798,19 +800,23 @@ export function serverAppDownHtml(name: string, detail: string): string {
  * Create-time only: it (re)writes meta.json and re-registers in preferences.
  * For rebuilds of an existing app use writeWebappIndex so existing metadata
  * and hidden/uninstalled state are preserved.
+ *
+ * Answers the colour the app was saved with, which the box picks when the
+ * caller named none.
  */
 export async function deployWebapp(
   appId: string,
   html: string,
   meta: { name: string; color?: string; icon?: string; description?: string },
-): Promise<void> {
+): Promise<string> {
   // Same rule and same reason as initProject: the name reaches meta.json and
   // the desktop label, so bound it before any of that is written.
   const name = assertProjectName(meta.name);
+  const color = meta.icon ? meta.color || "#f97316" : iconColorFor(appId, meta.color);
   await writeWebappIndex(appId, html);
   await fs.writeFile(
     path.join(webappPath(appId), "meta.json"),
-    JSON.stringify({ name, color: meta.color || "#f97316", icon: meta.icon || "" }),
+    JSON.stringify({ name, color, icon: meta.icon || "" }),
     "utf-8",
   );
   // The icon is drawn inside `registerWebappInPreferences`, for every app that
@@ -819,11 +825,12 @@ export async function deployWebapp(
   // and `htmlHint` is the best one available on this path. An app that supplied
   // an icon of its own is left alone there.
   await registerWebappInPreferences(appId, name, {
-    color: meta.color,
+    color,
     iconUrl: meta.icon,
     webappUrl: `/setup-api/webapps?app=${appId}`,
     description: meta.description || htmlHint(html),
   });
+  return color;
 }
 
 /** Is this deployed app's meta.json still without an icon of its own? */

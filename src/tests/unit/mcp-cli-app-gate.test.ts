@@ -65,6 +65,8 @@ let installedApps: string[];
 let installedMeta: Record<string, { webappUrl?: string }>;
 /** Every `ui:pending-action` the CLI posted, newest last. */
 let posted: Array<Record<string, unknown>>;
+/** The colour each `webapp create` sent, or undefined. */
+const createdWith: (string | undefined)[] = [];
 
 beforeAll(async () => {
   server = http.createServer((req, res) => {
@@ -92,6 +94,16 @@ beforeAll(async () => {
           posted.push({});
         }
         json({ ok: true });
+      });
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/setup-api/webapps") {
+      const chunks: Buffer[] = [];
+      req.on("data", (c: Buffer) => chunks.push(c));
+      req.on("end", () => {
+        const body = JSON.parse(Buffer.concat(chunks).toString("utf-8")) as { color?: string };
+        createdWith.push(body.color);
+        json({ success: true, color: body.color ?? "#15803D" });
       });
       return;
     }
@@ -191,6 +203,17 @@ function cli(
     });
   });
 }
+
+d("clawbox webapp create — the icon colour", () => {
+  it("names none of its own, and puts the one the device answers on the tile", budget(2), async () => {
+    for (const named of [[], ["#FDE047"]]) {
+      const r = await cli(["webapp", "create", "habits", "Habits", ...named, "--html", "<h1>x</h1>"], "openclaw");
+      expect(r.status, r.stderr).toBe(0);
+    }
+    expect(createdWith).toEqual([undefined, "#FDE047"]);
+    expect(posted.filter((a) => a.type === "register_webapp").map((a) => a.color)).toEqual(["#15803D", "#FDE047"]);
+  });
+});
 
 d("clawbox app open — the edition gate", () => {
   it("opens the Hermes dashboard on a dual box that is running Hermes", async () => {

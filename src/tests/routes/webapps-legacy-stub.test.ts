@@ -38,6 +38,7 @@ vi.mock("@/lib/pending-actions", () => ({ pushPendingAction: async () => undefin
 vi.mock("@/lib/webapp-icon", () => ({
   ensureWebappIcon: async () => undefined,
   htmlHint: () => "",
+  iconColorFor: (_id: string, named?: string) => named || "#f97316",
   safeAppId: (id: string) => (/^[a-zA-Z0-9_-]{1,64}$/.test(id) ? id : null),
 }));
 

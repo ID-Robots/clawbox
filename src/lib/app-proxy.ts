@@ -64,6 +64,7 @@ import { isInside } from "@/lib/file-guard";
 import { PROJECT_FOLDER_CONFIG_KEY, projectFolderFrom } from "@/lib/project-folder";
 import { appProxyPath, type ClawboxManifest, isProxyablePort } from "@/lib/clawbox-manifest";
 import { pushPendingAction } from "@/lib/pending-actions";
+import { iconColorFor } from "@/lib/webapp-icon";
 import { registerWebappInPreferences } from "@/lib/webapp-registry";
 
 /**
@@ -1231,12 +1232,13 @@ export async function registerServerApp(input: { id: string; directory: string; 
   if (verdict !== "owned") return { ok: false, reason: verdict, detail: listenerRefusal(verdict, manifest.port) };
   try {
     const existing = await readMeta(id);
+    const color = iconColorFor(id, existing?.color);
     await writeWebappIndex(id, serverAppStubHtml(manifest.name, id));
     await fs.promises.writeFile(
       path.join(webappPath(id), "meta.json"),
       JSON.stringify({
         name: manifest.name,
-        color: typeof existing?.color === "string" ? existing.color : "#f97316",
+        color,
         icon: typeof existing?.icon === "string" ? existing.icon : "",
         port: manifest.port,
         directory: path.resolve(directory),
@@ -1258,11 +1260,12 @@ export async function registerServerApp(input: { id: string; directory: string; 
     // failed before has nothing left to say in its window.
     await clearAppStartFailure(id);
     await registerWebappInPreferences(id, manifest.name, {
+      color,
       webappUrl: appProxyPath(id),
       manifestLaunch: manifest.launch,
       description: manifest.description ?? undefined,
     });
-    await pushPendingAction({ type: "register_webapp", appId: id, name: manifest.name, color: "#f97316", url: appProxyPath(id), ...(manifest.launch === "window" ? { manifestLaunch: "window" } : {}) }).catch(() => undefined);
+    await pushPendingAction({ type: "register_webapp", appId: id, name: manifest.name, color, url: appProxyPath(id), ...(manifest.launch === "window" ? { manifestLaunch: "window" } : {}) }).catch(() => undefined);
     return { ok: true };
   } catch (err) {
     const detail = err instanceof Error ? err.message : String(err);

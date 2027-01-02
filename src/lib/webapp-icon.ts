@@ -1,10 +1,13 @@
+import fs from "fs";
 import fsp from "fs/promises";
 import path from "@/lib/runtime-path";
-import { randomUUID } from "crypto";
+import { randomInt, randomUUID } from "crypto";
 import { DATA_DIR } from "@/lib/config-store";
 import { pushPendingAction } from "@/lib/pending-actions";
 import { appProxyPath, isProxyablePort } from "@/lib/clawbox-manifest";
 import { MAX_ICON_PROMPT_CHARS } from "@/lib/desktop-apps";
+import { glyphColorFor, ICON_COLOR_SETS, isIconColor } from "@/lib/icon-colors";
+import { kvGet, kvSet } from "@/lib/kv-store";
 import { hasClawaiToken } from "@/lib/harness/credentials";
 import { generateClawaiImage } from "@/lib/harness/clawai-images";
 
@@ -117,9 +120,15 @@ const PNG_SIGNATURE = Buffer.from("89504e470d0a1a0a", "hex");
 /** The largest icon fetched from a store: a desktop tile, never a body of any size. */
 export const ICON_MAX_BYTES = 1024 * 1024;
 
-/** The desktop's own default tile colour (see webapp-registry.ts). */
-const DEFAULT_COLOR = "#f97316";
-const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+/** The tile of every app, and the background of its icon, before TASK-4313: what an icon with no recorded colour was drawn on. */
+const OLD_DEFAULT_COLOR = "#f97316";
+
+/** Which colour each app's icon has, oldest first, in kv.json: a JSON array of `{ id, color }`. */
+const ICON_COLORS_KEY = "icons:colors";
+/** Plenty for a desktop, and a bound on the file. */
+const MAX_ICON_COLORS = 500;
+/** How many of the last Vivid colours a pick avoids: any six picks in a row are then six different ones. */
+const AVOID_LAST_COLORS = 5;
 
 /**
  * How much of the name and description reach the prompt. Both are agent-written
@@ -156,7 +165,7 @@ export type WebappIconOutcome = "generated" | "kept" | "skipped";
 export interface WebappIconHints {
   /** The name under the desktop icon. */
   name: string;
-  /** The tile colour as `#rrggbb`; anything else falls back to the default. */
+  /** The tile colour as `#rrggbb`; without one the box picks it (`iconColorFor`). */
   color?: string;
   /** What the app does, when known: a project description or an HTML title. */
   description?: string;
@@ -209,6 +218,84 @@ function oneLine(text: string, max: number): string {
   return text.replace(/\s+/g, " ").trim().slice(0, max);
 }
 
+interface IconColorEntry {
+  /** The app or project, or "" for a picture that is not an app's own icon ("Change icon"). */
+  id: string;
+  color: string;
+}
+
+/** Lenient: an unreadable list is an empty one, and a colour is still picked. */
+function readIconColors(): IconColorEntry[] {
+  try {
+    const list: unknown = JSON.parse(kvGet(ICON_COLORS_KEY) ?? "[]");
+    return Array.isArray(list) ? list.filter((e): e is IconColorEntry => typeof e?.id === "string" && isIconColor(e?.color)) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeIconColors(list: IconColorEntry[]): void {
+  try {
+    kvSet(ICON_COLORS_KEY, JSON.stringify(list.slice(-MAX_ICON_COLORS)));
+  } catch (err) {
+    console.warn("[webapp-icon] could not save an icon's colour (continuing):", err instanceof Error ? err.message : err);
+  }
+}
+
+/** The colour of an app made before colours were recorded: its meta.json's, else the old default its icon was drawn on. */
+function olderAppColor(appId: string): string | null {
+  const id = safeAppId(appId);
+  if (!id) return null;
+  try {
+    const { color } = JSON.parse(fs.readFileSync(path.join(WEBAPPS_DIR, id, "meta.json"), "utf-8")) as { color?: unknown };
+    if (isIconColor(color)) return color;
+  } catch {
+    // Not deployed, or unreadable: the icon decides.
+  }
+  return fs.existsSync(webappIconPath(id)) ? OLD_DEFAULT_COLOR : null;
+}
+
+/**
+ * The background colour of an app's icon and of its tile: the ONE answer for
+ * both, so they are always the same.
+ *
+ * A valid `named` colour always wins. Without one an app keeps the colour it
+ * has, and a new one gets a Vivid colour that none of the last few icons had.
+ * `appId` is null for a picture that is not an app's own icon.
+ *
+ * Synchronous from the read to the write, so apps made at the same moment each
+ * see the colour the one before them got.
+ */
+export function iconColorFor(appId: string | null, named?: unknown): string {
+  const list = readIconColors();
+  const own = appId ? list.find((entry) => entry.id === appId)?.color : undefined;
+  let color = isIconColor(named) ? named : own ?? (appId ? olderAppColor(appId) : null);
+  if (!color) {
+    const vivid = ICON_COLOR_SETS.vivid.map((c) => c.hex as string);
+    const last = list.map((entry) => entry.color.toUpperCase()).filter((c) => vivid.includes(c)).slice(-AVOID_LAST_COLORS);
+    const free = vivid.filter((c) => !last.includes(c));
+    color = free[randomInt(free.length)];
+  }
+  if (color !== own) {
+    writeIconColors([...list.filter((entry) => !appId || entry.id !== appId), { id: appId ?? "", color }]);
+  }
+  return color;
+}
+
+/** An uninstalled app's colour goes with its icon: a later app under the id gets its own. It still counts as recently used. */
+export function forgetIconColor(appId: string): void {
+  const list = readIconColors();
+  if (list.some((entry) => entry.id === appId)) writeIconColors(list.map((entry) => (entry.id === appId ? { ...entry, id: "" } : entry)));
+}
+
+/** Three ways to draw the glyph, taken in turn so icons made one after another do not look alike. */
+const DRAWING_STYLES = [
+  "a bold solid silhouette with one or two details cut out of it",
+  "a clean line drawing in one thick, even stroke",
+  "a few large, simple geometric shapes put together, with one softer tint of the glyph colour for depth",
+];
+let nextStyle = randomInt(DRAWING_STYLES.length);
+
 /**
  * The prompt for a DESKTOP APP ICON, as opposed to a picture.
  *
@@ -216,20 +303,29 @@ function oneLine(text: string, max: number): string {
  * clause here is a constraint the desktop imposes, not taste: the tile behind
  * the icon is already the app's colour, so the background must match it; the
  * name is rendered as a label underneath, so any text in the picture is a
- * duplicate that will not match the label's font; and the tile is a rounded
- * square, so anything but a centred glyph gets clipped.
+ * duplicate that will not match the label's font; and the desktop cuts the
+ * tile's corners itself, so a frame drawn in the picture shows as white ones.
+ *
+ * The caller settles the colour first (`iconColorFor`).
  */
 export function buildIconPrompt(hints: WebappIconHints): string {
   const name = oneLine(hints.name, MAX_NAME_CHARS) || "an app";
   const description = oneLine(hints.description ?? "", MAX_DESCRIPTION_CHARS);
-  const color = hints.color && HEX_COLOR_RE.test(hints.color) ? hints.color : DEFAULT_COLOR;
+  const color = isIconColor(hints.color) ? hints.color : ICON_COLOR_SETS.vivid[0].hex;
   const about = description ? ` The app: ${description}.` : "";
   const subject = oneLine(hints.subject ?? "", MAX_ICON_PROMPT_CHARS);
+  const style = DRAWING_STYLES[nextStyle];
+  nextStyle = (nextStyle + 1) % DRAWING_STYLES.length;
   return (
     `A desktop app icon for an app called "${name}".${about} ` +
-    `Flat, minimal design: one single centred glyph that ${subject ? `shows this: ${subject}` : "represents the app"}, ` +
-    `on a solid ${color} background filling the whole image, ` +
-    "soft rounded-square framing, high contrast, clean vector look. " +
+    "Flat, minimal design: one single centred glyph that " +
+    (subject
+      ? `shows this: ${subject}. `
+      : "is a concrete, recognisable object specific to what this app does. " +
+        "No generic document, clipboard, magnifying glass or gear unless the app is about exactly that. ") +
+    `The glyph is ${glyphColorFor(color)}, drawn as ${style}. ` +
+    `The background is one solid ${color} that fills the whole square image edge to edge, all four corners included: ` +
+    "no frame, no inner tile, no white corners. High contrast, clean vector look. " +
     "No text, no letters, no words, no numbers, no watermark, no border, no drop shadow, " +
     "no photo. 1024x1024."
   );
@@ -415,7 +511,7 @@ export async function ensureIconFile(id: string, hints: WebappIconHints, hooks: 
     let placed = false;
     let fullSize: Buffer | null = null;
     try {
-      const result = await generateClawaiImage(buildIconPrompt(hints));
+      const result = await generateClawaiImage(buildIconPrompt({ ...hints, color: iconColorFor(id, hints.color) }));
       generatedPath = result.path;
       const bytes = await fsp.readFile(/* turbopackIgnore: true */ generatedPath);
       if (!isPng(bytes)) {
@@ -675,13 +771,12 @@ export async function placeIcon(target: string, bytes: Buffer): Promise<"placed"
  * it and none can consume it away from the others.
  */
 async function nudgeDesktop(appId: string, hints: WebappIconHints): Promise<void> {
-  const color = hints.color && HEX_COLOR_RE.test(hints.color) ? hints.color : DEFAULT_COLOR;
   try {
     await pushPendingAction({
       type: "register_webapp",
       appId,
       name: oneLine(hints.name, MAX_NAME_CHARS) || appId,
-      color,
+      color: iconColorFor(appId, hints.color),
       url: await desktopUrlOf(appId),
       iconUrl: `/setup-api/apps/icon/${appId}?v=${Date.now()}`,
     });

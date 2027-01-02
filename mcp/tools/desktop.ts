@@ -66,6 +66,9 @@ async function mascotAnswers(cmd: string): Promise<Array<MascotRefusal | "done">
 const zAppStyle = (omitted: string) =>
   zOptText(40, `App style id, e.g. "03-swiss-grid" (list in clawbox_context): owner's pick or best fit. ${omitted}`);
 
+/** The `color` argument of the app-making tools; the device picks one that recent apps do not have (TASK-4313). */
+const ICON_COLOR_HINT = "Icon colour as #RRGGBB. Leave it out unless the user names a colour: the device picks one.";
+
 /** The canonical id for what the agent passed, or a refusal that lists every id. */
 function appStyleArg(style: string): string {
   const id = resolveAppStyleId(style);
@@ -937,7 +940,7 @@ export function registerDesktopTools(reg: Registrar, ctx: McpContext): void {
       app_id: zSlug("Unique id, lowercase with hyphens, e.g. \"todo-list\""),
       name: zText(60, "Name shown under the desktop icon"),
       html: zText(400_000, "The complete HTML document"),
-      color: zOptText(7, "Icon colour as a hex code, e.g. \"#f97316\""),
+      color: zOptText(7, ICON_COLOR_HINT),
       open_after_create: zBool(true, "Open it on the desktop straight away."),
       style: zAppStyle(`Omitted = ${DEFAULT_APP_STYLE_ID}.`),
     },
@@ -951,14 +954,13 @@ export function registerDesktopTools(reg: Registrar, ctx: McpContext): void {
       style,
     }: { app_id: string; name: string; html: string; color?: string; open_after_create: boolean; style?: string }) => {
       const styleId = style ? appStyleArg(style) : DEFAULT_APP_STYLE_ID;
-      const iconColor = color && /^#[0-9a-fA-F]{6}$/.test(color) ? color : "#f97316";
-      const saved = await apiPost<{ url?: string }>(
+      const saved = await apiPost<{ url?: string; color?: string }>(
         "/setup-api/webapps",
-        { appId: app_id, html, name, color: iconColor, style: styleId },
+        { appId: app_id, html, name, color, style: styleId },
         { timeoutMs: 30_000 },
       );
       const url = saved.url || `/setup-api/webapps?app=${app_id}`;
-      await pushUiAction({ type: "register_webapp", appId: app_id, name, color: iconColor, url });
+      await pushUiAction({ type: "register_webapp", appId: app_id, name, color: saved.color, url });
       if (open_after_create) {
         await new Promise((r) => setTimeout(r, UI_PICKUP_DELAY_MS));
         await pushUiAction({ type: "open_app", appId: `installed-${app_id}` });
@@ -1018,14 +1020,13 @@ export function registerDesktopTools(reg: Registrar, ctx: McpContext): void {
       project_id: zSlug("Unique id, lowercase with hyphens"),
       name: zText(60, "Name shown under the desktop icon"),
       template: zEnumOf(["app", "blank"], "app = HTML, CSS and JS files. blank = one HTML file.").default("app"),
-      color: zOptText(7, "Icon colour as a hex code"),
+      color: zOptText(7, ICON_COLOR_HINT),
       style: zAppStyle(`Omitted = ${DEFAULT_APP_STYLE_ID}.`),
     },
     { editions: ["openclaw", "hermes"], readOnly: false, maxChars: 3_000 },
     async ({ project_id, name, template, color, style }: { project_id: string; name: string; template: string; color?: string; style?: string }) => {
       const styleId = style ? appStyleArg(style) : DEFAULT_APP_STYLE_ID;
-      const iconColor = color && /^#[0-9a-fA-F]{6}$/.test(color) ? color : "#f97316";
-      const created = await codeApi<{ path?: string }>("init", { projectId: project_id, name, template, color: iconColor, style: styleId });
+      const created = await codeApi<{ path?: string }>("init", { projectId: project_id, name, template, color, style: styleId });
       const files = await codeApi<{ files?: { name: string; type: string }[]; path?: string }>("file-list", { projectId: project_id });
       const dir = projectDirOf(project_id, created.path ?? files.path);
       const list = (files.files ?? []).map((f) => `  ${dir}/${f.name}${f.type === "directory" ? "/" : ""}`).join("\n");
@@ -1072,7 +1073,7 @@ export function registerDesktopTools(reg: Registrar, ctx: McpContext): void {
     { editions: ["openclaw", "hermes"], readOnly: false },
     async ({ project_id, open_after_build }: { project_id: string; open_after_build: boolean }) => {
       let name = project_id;
-      let color = "#f97316";
+      let color: string | undefined;
       try {
         const proj = await codeApi<{ project?: { name?: string; color?: string } }>("get-project", { projectId: project_id });
         name = proj.project?.name || name;
@@ -1080,12 +1081,12 @@ export function registerDesktopTools(reg: Registrar, ctx: McpContext): void {
       } catch {
         // Missing metadata is not a reason to refuse the build.
       }
-      const data = await codeApi<{ url: string; filesInlined: number }>(
+      const data = await codeApi<{ url: string; filesInlined: number; color?: string }>(
         "build",
         { projectId: project_id, name, color },
         60_000,
       );
-      await pushUiAction({ type: "register_webapp", appId: project_id, name, color, url: data.url });
+      await pushUiAction({ type: "register_webapp", appId: project_id, name, color: data.color, url: data.url });
       if (open_after_build) {
         await new Promise((r) => setTimeout(r, UI_PICKUP_DELAY_MS));
         await pushUiAction({ type: "open_app", appId: `installed-${project_id}` });

@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import fs from "fs";
 import os from "os";
 import path from "path";
+import { ICON_COLOR_SETS } from "@/lib/icon-colors";
 
 /**
  * An icon for a web app that was created without one (src/lib/webapp-icon.ts).
@@ -79,6 +80,9 @@ function generationOf(bytes: Buffer) {
   return { path: file, media: `/setup-api/chat/media?path=${encodeURIComponent(file)}` };
 }
 
+/** What was pushed to open desktops; the store also holds the colours. */
+const desktopNotices = () => mocks.kvSet.mock.calls.filter(([key]) => key === "ui:pending-actions") as [string, string][];
+
 /** A generation that finishes when the test says so. */
 function deferredGeneration() {
   let finish!: (value: { path: string; media: string }) => void;
@@ -101,7 +105,9 @@ beforeEach(async () => {
   originalRoot = process.env.CLAWBOX_ROOT;
   process.env.CLAWBOX_ROOT = tmpRoot;
   mocks.hasToken.mockResolvedValue(true);
-  mocks.kvGet.mockReturnValue(null);
+  const kv: Record<string, string> = {};
+  mocks.kvGet.mockImplementation((key: string) => kv[key] ?? null);
+  mocks.kvSet.mockImplementation((key: string, value: string) => { kv[key] = value; });
   // The registry is where the icon is drawn now — for EVERY app that reaches
   // the desktop, not only the ones built from HTML on this box. The stub keeps
   // the preference write out of this suite while behaving like the real one, so
@@ -156,9 +162,8 @@ describe("ensureWebappIcon", () => {
     // The desktop is told through the same action the MCP tool pushes, with a
     // NEW iconUrl so the icon component's props actually change — appended to
     // the owner-notice ring, so every open desktop gets it.
-    expect(mocks.kvSet).toHaveBeenCalledTimes(1);
-    const [key, value] = mocks.kvSet.mock.calls[0] as [string, string];
-    expect(key).toBe("ui:pending-actions");
+    expect(desktopNotices()).toHaveLength(1);
+    const [, value] = desktopNotices()[0];
     const ring = JSON.parse(value) as Record<string, unknown>[];
     expect(ring).toHaveLength(1);
     const action = ring[0];
@@ -184,7 +189,7 @@ describe("ensureWebappIcon", () => {
 
     await expect(mod.ensureWebappIcon("todo-list", { name: "Todo List" })).resolves.toBe("generated");
 
-    const ring = JSON.parse((mocks.kvSet.mock.calls[0] as [string, string])[1]) as Record<string, unknown>[];
+    const ring = JSON.parse((desktopNotices()[0])[1]) as Record<string, unknown>[];
     expect(ring[0]).toMatchObject({ type: "register_webapp", appId: "todo-list", url: "/apps/todo-list/" });
   });
 
@@ -207,7 +212,7 @@ describe("ensureWebappIcon", () => {
 
     expect(fs.readFileSync(iconPath("todo-list"), "utf8")).toBe("the store's icon");
     expect(mocks.generate).not.toHaveBeenCalled();
-    expect(mocks.kvSet).not.toHaveBeenCalled();
+    expect(desktopNotices()).toEqual([]);
   });
 
   it("never overwrites an icon that appeared while the picture was being drawn", async () => {
@@ -223,7 +228,7 @@ describe("ensureWebappIcon", () => {
 
     expect(fs.readFileSync(iconPath("todo-list"), "utf8")).toBe("the store's icon");
     expect(fs.readdirSync(path.dirname(iconPath("todo-list")))).toEqual(["todo-list.png"]);
-    expect(mocks.kvSet).not.toHaveBeenCalled();
+    expect(desktopNotices()).toEqual([]);
   });
 
   it("skips silently on a box with no ClawBox AI token", async () => {
@@ -247,7 +252,7 @@ describe("ensureWebappIcon", () => {
     expect(fs.existsSync(iconPath("todo-list"))).toBe(false);
     expect(fs.existsSync(path.dirname(iconPath("todo-list")))).toBe(false);
     expect(fs.existsSync(generated.path)).toBe(false);
-    expect(mocks.kvSet).not.toHaveBeenCalled();
+    expect(desktopNotices()).toEqual([]);
     expect(warn).toHaveBeenCalledTimes(1);
   });
 
@@ -259,7 +264,7 @@ describe("ensureWebappIcon", () => {
     ).resolves.toBe("skipped");
 
     expect(fs.existsSync(iconPath("todo-list"))).toBe(false);
-    expect(mocks.kvSet).not.toHaveBeenCalled();
+    expect(desktopNotices()).toEqual([]);
     // One line, with the app id and the reason and NOT the prompt.
     expect(warn).toHaveBeenCalledTimes(1);
     const line = warn.mock.calls[0].join(" ");
@@ -284,7 +289,7 @@ describe("ensureWebappIcon", () => {
     }
     expect(mocks.hasToken).not.toHaveBeenCalled();
     expect(mocks.generate).not.toHaveBeenCalled();
-    expect(mocks.kvSet).not.toHaveBeenCalled();
+    expect(desktopNotices()).toEqual([]);
     expect(fs.existsSync(path.join(tmpRoot, "data", "icons"))).toBe(false);
     // Nothing was created anywhere: data/ still holds only the deployed app.
     expect(fs.readdirSync(path.join(tmpRoot, "data"))).toEqual(["webapps"]);
@@ -306,7 +311,7 @@ describe("ensureWebappIcon", () => {
     await expect(first).resolves.toBe("generated");
     await expect(second).resolves.toBe("generated");
     expect(mocks.generate).toHaveBeenCalledTimes(1);
-    expect(mocks.kvSet).toHaveBeenCalledTimes(1);
+    expect(desktopNotices()).toHaveLength(1);
     // A call AFTER the picture landed is a plain stat, not another picture.
     await expect(mod.ensureWebappIcon("todo-list", { name: "Todo List" })).resolves.toBe("kept");
     expect(mocks.generate).toHaveBeenCalledTimes(1);
@@ -509,7 +514,7 @@ describe("ensureWebappIcon", () => {
 
     expect(fs.existsSync(iconPath("todo-list"))).toBe(false);
     expect(fs.existsSync(generated.path)).toBe(false);
-    expect(mocks.kvSet).not.toHaveBeenCalled();
+    expect(desktopNotices()).toEqual([]);
     expect(warn).not.toHaveBeenCalled();
   });
 
@@ -520,12 +525,124 @@ describe("ensureWebappIcon", () => {
   });
 });
 
+/** The background and the glyph each generated prompt asked for, in order. */
+const drawnColors = () => mocks.generate.mock.calls.map(([prompt]) => /one solid (#\w{6})/.exec(prompt as string)![1]);
+const savedColor = (appId: string) => JSON.parse(fs.readFileSync(path.join(webappDir(appId), "meta.json"), "utf-8")).color as string;
+
+/** Twelve in a row: at least six backgrounds, all Vivid, never the same one twice running. */
+function expectVaried(colors: string[]): void {
+  expect(colors).toHaveLength(12);
+  const vivid: string[] = ICON_COLOR_SETS.vivid.map((c) => c.hex);
+  for (const color of colors) expect(vivid).toContain(color);
+  expect(new Set(colors).size).toBeGreaterThanOrEqual(6);
+  colors.forEach((color, i) => { if (i) expect(color).not.toBe(colors[i - 1]); });
+}
+
+describe("the colour of an app nobody named one for", () => {
+  const ids = Array.from({ length: 12 }, (_, i) => `app-${i}`);
+  beforeEach(() => { mocks.generate.mockImplementation(async () => generationOf(PNG)); });
+
+  it("varies over twelve apps made one after another, and each tile has its picture's colour", async () => {
+    const { deployWebapp } = await import("@/lib/code-projects");
+    const answered: string[] = [];
+    for (const [i, id] of ids.entries()) {
+      answered.push(await deployWebapp(id, "<h1>x</h1>", { name: id }));
+      await vi.waitFor(() => expect(mocks.generate).toHaveBeenCalledTimes(i + 1));
+    }
+    expectVaried(drawnColors());
+    expect(ids.map(savedColor)).toEqual(drawnColors());
+    expect(answered).toEqual(drawnColors());
+    await vi.waitFor(() => expect(mod.admittedGenerations()).toBe(0));
+  });
+
+  it("varies over twelve apps made at the same moment", async () => {
+    const { deployWebapp } = await import("@/lib/code-projects");
+    expectVaried(await Promise.all(ids.map((id) => deployWebapp(id, "<h1>x</h1>", { name: id }))));
+    await vi.waitFor(() => expect(mocks.generate).toHaveBeenCalledTimes(12), { timeout: 4_000 });
+    await vi.waitFor(() => expect(mod.admittedGenerations()).toBe(0));
+    for (const [prompt] of mocks.generate.mock.calls as [string][]) {
+      const id = /called "([^"]+)"/.exec(prompt)![1];
+      expect(prompt).toContain(`one solid ${savedColor(id)} `);
+    }
+  });
+
+  it("varies over twelve Coding Agent projects, and the app a project becomes has its icon's colour", async () => {
+    const { ensureProjectIcon } = await import("@/lib/project-icon");
+    for (const id of ids) {
+      const directory = path.join(tmpRoot, id);
+      fs.mkdirSync(directory);
+      await expect(ensureProjectIcon({ id, directory, name: id })).resolves.toMatchObject({ icon: "generated" });
+    }
+    expectVaried(drawnColors());
+    expect(ids.map((id) => mod.iconColorFor(id))).toEqual(drawnColors());
+  });
+
+  it("is the one it already has when the app is made again, and a new one after an uninstall", async () => {
+    const color = mod.iconColorFor("notes");
+    for (let i = 0; i < 10; i += 1) mod.iconColorFor(`other-${i}`);
+    expect(mod.iconColorFor("notes")).toBe(color);
+    const last = mod.iconColorFor("mail", "#E5E7EB");
+    mod.forgetIconColor("mail");
+    expect(mod.iconColorFor("mail")).not.toBe(last);
+  });
+
+  it("is what an app from before colours were recorded was drawn on", () => {
+    // installApp's meta.json; a project whose icon is on disk and has none.
+    expect(mod.iconColorFor("todo-list")).toBe("#f97316");
+    fs.mkdirSync(path.dirname(iconPath("site")), { recursive: true });
+    fs.writeFileSync(iconPath("site"), PNG);
+    expect(mod.iconColorFor("site")).toBe("#f97316");
+  });
+});
+
+describe("a colour somebody named", () => {
+  it("is used as it is, for the tile and the picture, and replaces the one the app had", async () => {
+    mocks.generate.mockImplementation(async () => generationOf(PNG));
+    const { deployWebapp } = await import("@/lib/code-projects");
+    mod.iconColorFor("notes");
+    await expect(deployWebapp("notes", "<h1>x</h1>", { name: "Notes", color: "#aBc123" })).resolves.toBe("#aBc123");
+    await vi.waitFor(() => expect(mocks.generate).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(mod.admittedGenerations()).toBe(0));
+    expect(savedColor("notes")).toBe("#aBc123");
+    expect(drawnColors()).toEqual(["#aBc123"]);
+  });
+
+  it("is not the next one the box picks", () => {
+    for (let i = 0; i < 20; i += 1) {
+      mod.iconColorFor(`named-${i}`, "#2563eb");
+      expect(mod.iconColorFor(`picked-${i}`)).not.toBe("#2563EB");
+    }
+  });
+
+  it("that is no #rrggbb is no colour", () => {
+    expect(ICON_COLOR_SETS.vivid.map((c) => c.hex as string)).toContain(mod.iconColorFor("notes", "red"));
+  });
+});
+
 describe("buildIconPrompt", () => {
-  it("falls back to the desktop's default colour for anything but #rrggbb", () => {
-    expect(mod.buildIconPrompt({ name: "X", color: "red" })).toContain("#f97316");
-    expect(mod.buildIconPrompt({ name: "X", color: "#fff" })).toContain("#f97316");
-    expect(mod.buildIconPrompt({ name: "X" })).toContain("#f97316");
-    expect(mod.buildIconPrompt({ name: "X", color: "#00AAff" })).toContain("#00AAff");
+  it("takes any #rrggbb as it was written, and nothing else", () => {
+    expect(mod.buildIconPrompt({ name: "X", color: "#00AAff" })).toContain("one solid #00AAff");
+    for (const color of ["red", "#fff", undefined]) expect(mod.buildIconPrompt({ name: "X", color })).toContain("one solid #C2410C");
+  });
+
+  it("asks for a white glyph on every Vivid colour and a dark one on every Light colour", () => {
+    for (const { hex } of ICON_COLOR_SETS.vivid) expect(mod.buildIconPrompt({ name: "X", color: hex })).toContain("The glyph is #FFFFFF,");
+    for (const { hex } of ICON_COLOR_SETS.light) expect(mod.buildIconPrompt({ name: "X", color: hex })).toContain("The glyph is #111827,");
+  });
+
+  it("asks for a background to the edges with no frame, and bans the generic glyphs unless the owner described one", () => {
+    const prompt = mod.buildIconPrompt({ name: "X" });
+    expect(prompt).not.toMatch(/rounded|framing/);
+    expect(prompt).toContain("edge to edge");
+    expect(prompt).toContain("no frame, no inner tile, no white corners");
+    expect(prompt).toContain("No generic document, clipboard, magnifying glass or gear");
+    for (const ban of ["No text", "no border", "no drop shadow", "no photo"]) expect(prompt).toContain(ban);
+    expect(mod.buildIconPrompt({ name: "X", subject: "a gear" })).not.toContain("No generic");
+  });
+
+  it("draws three icons in a row in three styles", () => {
+    const styles = Array.from({ length: 3 }, () => /drawn as (.*?)\./.exec(mod.buildIconPrompt({ name: "X" }))![1]);
+    expect(new Set(styles).size).toBe(3);
   });
 
   it("keeps the prompt to one bounded paragraph", () => {
@@ -536,7 +653,7 @@ describe("buildIconPrompt", () => {
     expect(prompt).toContain('"Todo List"');
     expect(prompt).toContain("line one line two");
     expect(prompt).not.toContain("\n");
-    expect(prompt.length).toBeLessThan(700);
+    expect(prompt.length).toBeLessThan(1200);
   });
 
   it("leaves the description out when there is none", () => {

@@ -11,7 +11,7 @@ import { isPluginRef } from "@/lib/store-categories";
 import { refreshSkillsCache } from "@/lib/openclaw-skill-info";
 import { kvDelete } from "@/lib/kv-store";
 import { WEBAPPS_DIR } from "@/lib/code-projects";
-import { safeAppId, webappIconPath } from "@/lib/webapp-icon";
+import { forgetIconColor, safeAppId, webappIconPath } from "@/lib/webapp-icon";
 import { customIconPath } from "@/lib/custom-icons";
 import { disablePublicLink } from "@/lib/public-app-links";
 import { removeStoreInstalledFolder } from "@/lib/store-install-receipt";
@@ -471,6 +471,7 @@ export async function POST(req: Request) {
     // own, and the hardcoded ~/clawbox/data/icons that preceded them diverged
     // whenever CLAWBOX_ROOT != $HOME/clawbox, orphaning the PNG on disk.
     await fs.rm(iconPath, { force: true }).catch(() => {});
+    forgetIconColor(appId);
 
     // The skill's `skills.entries.<id>` in openclaw.json goes too, or a later
     // install under the same id silently inherits `enabled: false`. Best
