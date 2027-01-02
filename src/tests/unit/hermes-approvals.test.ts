@@ -18,10 +18,12 @@ vi.mock("@/lib/harness", () => ({ getActiveHarness: vi.fn(async () => harness) }
 import {
   HERMES_ANSWER_TIMEOUT_MS,
   HERMES_REPORT_STALE_MS,
+  announceHermesExecApproval,
   answerHermesExecApproval,
   listHermesExecApprovals,
   reportHermesExecApprovals,
   resetHermesApprovalMirrorForTests,
+  withdrawHermesExecApproval,
 } from "@/lib/hermes-approvals";
 
 const GATEWAY = "a".repeat(32);
@@ -420,6 +422,71 @@ function plugin<T>(body: string): T {
   ].join("\n");
   return JSON.parse(execFileSync("python3", ["-c", program, PLUGINS_ROOT], { encoding: "utf-8" }));
 }
+
+// TASK-4302: the chat shows an approval about a second before the plugin's
+// first report of it, so an answer may be here before the row is.
+describe("an approval the chat shows before the plugin reports it", () => {
+  const asked = { requestId: REQ, command: "rm -rf /tmp/build", reason: "delete in root path" };
+
+  it("is never told it is done: the answer waits, and the first report with the row takes it", async () => {
+    expect(announceHermesExecApproval(asked)).toEqual({ ...asked, approvable: true });
+    let told: unknown;
+    const answer = answerHermesExecApproval(REQ, "approve").then((r) => (told = r));
+    await settle();
+    // Another process's report says nothing about it.
+    expect(reportHermesExecApprovals({ origin: GATEWAY, rows: [] })).toEqual({ answers: [] });
+    await settle();
+    expect(told).toBeUndefined();
+    const handed = reportHermesExecApprovals({ origin: DASHBOARD, rows: [row()] });
+    expect(handed).toEqual({ answers: [{ id: REQ, choice: "once", attempt: ATTEMPT }] });
+    await settle();
+    expect(told).toBeUndefined();
+    reportHermesExecApprovals({ origin: DASHBOARD, rows: [], results: carriedOut(handed) });
+    await answer;
+    expect(told).toEqual({ ok: true, already: false });
+  });
+
+  it("is a 504 to try again when no report ever comes, and is not carried out later", async () => {
+    vi.useFakeTimers();
+    announceHermesExecApproval(asked);
+    const answer = answerHermesExecApproval(REQ, "approve");
+    await vi.advanceTimersByTimeAsync(HERMES_ANSWER_TIMEOUT_MS + 1);
+    expect(await answer).toMatchObject({ ok: false, status: 504, code: "hermes_no_answer" });
+    expect(reportHermesExecApprovals({ origin: DASHBOARD, rows: [row()] })).toEqual({ answers: [] });
+  });
+
+  it("is already:true once Hermes withdrew it, for an answer that was waiting too", async () => {
+    announceHermesExecApproval(asked);
+    const answer = answerHermesExecApproval(REQ, "approve");
+    await settle();
+    withdrawHermesExecApproval(REQ);
+    expect(await answer).toEqual({ ok: true, already: true });
+    expect(await answerHermesExecApproval(REQ, "approve")).toEqual({ ok: true, already: true });
+    expect(reportHermesExecApprovals({ origin: DASHBOARD, rows: [row()] })).toEqual({ answers: [] });
+  });
+
+  it("may only be rejected when it cannot be shown whole, by the card's words or the row's", async () => {
+    const long = `echo ${"x".repeat(9_000)}`;
+    const shown = announceHermesExecApproval({ ...asked, command: long });
+    expect(shown.approvable).toBe(false);
+    expect(shown.command.endsWith("…")).toBe(true);
+    expect(await answerHermesExecApproval(REQ, "approve")).toMatchObject({ ok: false, status: 409 });
+    expect(announceHermesExecApproval({ ...asked, approvable: false }).approvable).toBe(false);
+    expect(await answerHermesExecApproval(REQ, "approve")).toMatchObject({ ok: false, status: 409 });
+    expect(announceHermesExecApproval({ ...asked, reason: "y".repeat(4_001) }).approvable).toBe(false);
+    expect(announceHermesExecApproval({ ...asked, command: "echo \u202e" }).command).toBe("echo \\u{202E}");
+    const approve = answerHermesExecApproval(REQ, "approve");
+    await settle();
+    expect(reportHermesExecApprovals({ origin: DASHBOARD, rows: [row({ command: long })] })).toEqual({ answers: [] });
+    expect(await approve).toMatchObject({ ok: false, status: 409, code: "hermes_command_incomplete" });
+    const reject = answerHermesExecApproval(REQ, "reject");
+    await settle();
+    const handed = reportHermesExecApprovals({ origin: DASHBOARD, rows: [row({ command: long })] });
+    expect(handed).toEqual({ answers: [{ id: REQ, choice: "deny", attempt: ATTEMPT }] });
+    reportHermesExecApprovals({ origin: DASHBOARD, rows: [], results: carriedOut(handed) });
+    expect(await reject).toEqual({ ok: true, already: false });
+  });
+});
 
 d("exec_approvals.py (the Hermes plugin)", () => {
   it("reports every pending approval of the process with its platform, deadline and Hermes request id", () => {

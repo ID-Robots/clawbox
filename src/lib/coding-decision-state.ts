@@ -449,7 +449,7 @@ export function shownWhole(text: string, max: number): boolean {
 }
 
 /** Text that keeps its line breaks and tabs: nothing else that is not plain text, bounded with a visible cut. */
-function keptText(v: unknown, max: number): string {
+export function keptText(v: unknown, max: number): string {
   if (typeof v !== "string") return "";
   const text = keptPlain(v);
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;

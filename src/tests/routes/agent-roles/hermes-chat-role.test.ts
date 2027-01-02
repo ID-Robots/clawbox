@@ -104,10 +104,10 @@ let hermesRoot: string;
 let savedHome: string | undefined;
 const roleHome = () => path.join(hermesRoot, "profiles", "clawbox-role-research");
 
-function post(body: Record<string, unknown>): Request {
+function post(body: Record<string, unknown>, accept = "application/json"): Request {
   return new Request("http://localhost/setup-api/hermes/chat", {
     method: "POST",
-    headers: { "content-type": "application/json", accept: "application/json" },
+    headers: { "content-type": "application/json", accept },
     body: JSON.stringify(body),
   });
 }
@@ -155,8 +155,9 @@ afterEach(() => {
 describe("an owner turn with agent=clawbox-role-<id>", () => {
   it("runs on that role's profile, with the owner's model, approvals and folder", async () => {
     installResearch();
-    const res = await POST(post({ message: "Find three sources on home batteries.", agent: "clawbox-role-research", sessionKey: "clawbox-role-research", model: "deepseek-v4-flash" }));
+    const res = await POST(post({ message: "Find three sources on home batteries.", agent: "clawbox-role-research", sessionKey: "clawbox-role-research", model: "deepseek-v4-flash" }, "text/event-stream"));
     expect(res.status).toBe(200);
+    await res.text();
     expect(openTurnMock).toHaveBeenCalledTimes(1);
     const req = openTurnMock.mock.calls[0][0];
     expect(req.profile).toBe("clawbox-role-research");
@@ -165,6 +166,12 @@ describe("an owner turn with agent=clawbox-role-<id>", () => {
     expect(req.denyApprovals).toBeUndefined();
     expect(req.model).toBe("deepseek-v4-flash");
     expect(stateHomes).toEqual([roleHome()]);
+  });
+
+  it("asks only the signed-in owner for approvals: anyone else's live turn denies them (TASK-4302)", async () => {
+    who.owner = false;
+    await (await POST(post({ message: "clean up" }, "text/event-stream"))).text();
+    expect(openTurnMock.mock.calls[0][0].denyApprovals).toBe(true);
   });
 
   it("resumes its session on the role's profile too", async () => {

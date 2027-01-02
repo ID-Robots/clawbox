@@ -596,6 +596,7 @@ const table: Record<string, string> = {
   "chat.approval.handoffLocal": "ローカルで実行",
   "chat.approval.handoffNo": "いいえ",
   "chat.approval.handoffSummary": "このボックス自身のモデルとのチャットが、クラウドのコーディング実行を求めました。この実行は、実行フォルダー、タスクで指定されたフォルダーやパス、または渡された入力ファイルにある既存のファイルを送信する可能性があります。回答するまで何も開始されません。",
+  "chat.approval.rejectOnly": "長すぎて全体を表示できないため、却下のみできます。",
   "chat.approval.summary": "アシスタントがこの操作の許可を求めています。回答するまで何も実行されません。",
   "chat.approval.title": "承認をお待ちしています",
   "chat.approval.unreadable": "ゲートウェイは決定を記録しませんでした。",

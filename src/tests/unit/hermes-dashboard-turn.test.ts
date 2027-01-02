@@ -348,40 +348,20 @@ describe("running a dashboard turn", () => {
     expect(final.reasoning).toBe("the user said Hey");
   });
 
-  it("answers an approval instead of leaving the agent parked on it", async () => {
-    // THE bug this transport can have that spawning never could. The agent
-    // thread blocks on an Event waiting for a person; a client that treats
-    // `approval.request` as one more event to ignore hangs the turn forever.
-    // Caught live: a turn logged its first model call and then nothing at all,
-    // for minutes, with no turn-finished line anywhere.
+  it("denies an approval at once when nobody could be shown it, and never says yes", async () => {
+    // The agent thread blocks on an Event waiting for a person: an
+    // `approval.request` left unanswered hangs the turn. No surface, so no one
+    // can say yes, and nothing here may say it for them (TASK-4302).
     const { turn, socket } = await connect();
     const running = turn!.run(() => {});
     await Promise.resolve();
     socket.event("approval.request", { request_id: "req-7", command: "uname -r", choices: ["once", "deny"] });
     await Promise.resolve();
     const answer = socket.method("approval.respond");
-    expect(answer).toBeDefined();
-    expect(answer?.params).toMatchObject({ session_id: "e0719549", request_id: "req-7" });
+    expect(answer?.params).toEqual({ session_id: "e0719549", request_id: "req-7", choice: "deny" });
     // The turn then runs on and settles, which is the point.
-    socket.event("message.complete", { text: "5.15.185-tegra", status: "complete" });
-    expect((await running).text).toBe("5.15.185-tegra");
-  });
-
-  it("grants only the call it was asked about", async () => {
-    // Not "always", not "session". This route already lets tools run — that is
-    // what `chat -q` does today — but nothing it answers may widen what a LATER
-    // turn, or the owner's own dashboard session, is allowed to do.
-    const { turn, socket } = await connect();
-    const running = turn!.run(() => {});
-    await Promise.resolve();
-    socket.event("approval.request", { request_id: "req-8" });
-    await Promise.resolve();
-    const choice = (socket.method("approval.respond")?.params as Record<string, unknown>).choice;
-    expect(choice).toBe("once");
-    expect(choice).not.toBe("always");
-    expect(choice).not.toBe("session");
-    socket.event("message.complete", { text: "ok", status: "complete" });
-    await running;
+    socket.event("message.complete", { text: "I was not allowed to.", status: "complete" });
+    expect((await running).text).toBe("I was not allowed to.");
   });
 
   it("answers a member of staff's approvals with deny, and opens their session on their own profile and folder", async () => {
@@ -390,11 +370,15 @@ describe("running a dashboard turn", () => {
     const { turn, socket } = await connect({ profile: "clawbox-staff-maria", cwd: "/p/workspace", denyApprovals: true }, undefined, { model: "m", provider: "custom", profile_name: "clawbox-staff-maria" });
     const create = socket.sent.find((f) => f.method === "session.create");
     expect(create?.params).toMatchObject({ profile: "clawbox-staff-maria", cwd: "/p/workspace", cwd_explicit: true });
-    const running = turn!.run(() => {});
+    const seen: unknown[] = [];
+    const running = turn!.run(() => {}, (activity) => seen.push(activity));
     await Promise.resolve();
     socket.event("approval.request", { request_id: "req-9", command: "rm -rf ~" });
-    await Promise.resolve();
+    socket.deliver({ jsonrpc: "2.0", id: "srq-aaaaaaaaaaaa", method: "approval", params: { request_id: "req-10", command: "rm -rf ~" } });
+    for (let i = 0; i < 8; i++) await Promise.resolve();
     expect((socket.method("approval.respond")?.params as Record<string, unknown>).choice).toBe("deny");
+    expect(socket.sent.find((f) => f.id === "srq-aaaaaaaaaaaa")).toMatchObject({ error: { code: -32601 } });
+    expect(seen).not.toContainEqual(expect.objectContaining({ kind: "approval" }));
     socket.event("message.complete", { text: "I cannot do that here.", status: "complete" });
     await running;
   });
@@ -431,7 +415,7 @@ describe("running a dashboard turn", () => {
     socket.event("approval.request", { command: "ls" });
     await Promise.resolve();
     const answer = socket.method("approval.respond");
-    expect(answer).toBeDefined();
+    expect(answer?.params).toMatchObject({ choice: "deny" });
     expect(answer?.params).not.toHaveProperty("request_id");
     socket.event("message.complete", { text: "ok", status: "complete" });
     await running;

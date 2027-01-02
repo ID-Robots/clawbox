@@ -382,7 +382,15 @@ export type TurnEvent =
    * silently vanished would read as an answer that was sent — but every
    * control on it is dead, because nothing posted now can reach the turn.
    */
-  | { kind: "clarifyExpire"; requestId: string };
+  | { kind: "clarifyExpire"; requestId: string }
+  /**
+   * Hermes wants the owner's yes before it runs `command`, and waits
+   * (TASK-4302). Replayed on a reconnect like a clarify, so de-duplicated on
+   * `requestId`. `approvable: false`: it cannot be shown whole, only rejected.
+   */
+  | { kind: "approval"; requestId: string; command: string; reason: string; approvable: boolean }
+  /** That approval is over; `expired` when nobody answered in time. */
+  | { kind: "approvalClosed"; requestId: string; expired: boolean };
 
 export interface TurnResult {
   readonly text: string;

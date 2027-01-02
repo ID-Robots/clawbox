@@ -596,6 +596,7 @@ const table: Record<string, string> = {
   "chat.approval.handoffLocal": "Hacerlo en local",
   "chat.approval.handoffNo": "No",
   "chat.approval.handoffSummary": "Un chat con el modelo propio de esta caja pidió una ejecución de código en la nube que puede enviar archivos existentes de la carpeta de la ejecución, de carpetas o rutas nombradas en la tarea o de los archivos de entrada proporcionados. Nada empieza hasta que respondas.",
+  "chat.approval.rejectOnly": "Es demasiado largo para mostrarlo entero, así que solo se puede rechazar.",
   "chat.approval.summary": "El asistente quiere hacer esto. No pasará nada hasta que respondas.",
   "chat.approval.title": "Esperando tu aprobación",
   "chat.approval.unreadable": "La pasarela no registró ninguna decisión.",

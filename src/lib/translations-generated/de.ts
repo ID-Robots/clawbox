@@ -596,6 +596,7 @@ const table: Record<string, string> = {
   "chat.approval.handoffLocal": "Lokal erledigen",
   "chat.approval.handoffNo": "Nein",
   "chat.approval.handoffSummary": "Ein Chat mit dem eigenen Modell dieser Box hat einen Cloud-Coding-Lauf angefordert, der vorhandene Dateien senden kann: aus dem Ordner des Laufs, aus in der Aufgabe genannten Ordnern oder Pfaden oder aus den übergebenen Eingabedateien. Nichts startet, bevor Sie antworten.",
+  "chat.approval.rejectOnly": "Es ist zu lang, um ganz angezeigt zu werden, und kann deshalb nur abgelehnt werden.",
   "chat.approval.summary": "Der Assistent möchte dies tun. Bis Sie antworten, passiert nichts.",
   "chat.approval.title": "Wartet auf Ihre Freigabe",
   "chat.approval.unreadable": "Das Gateway hat keine Entscheidung festgehalten.",

@@ -209,3 +209,25 @@ describe("a clarify the agent stopped waiting on", () => {
     expect(seen).toEqual([]);
   });
 });
+
+describe("a Hermes turn that waits for a yes to a command (TASK-4302)", () => {
+  it("forwards the approval and its end, and drops what no card could show", async () => {
+    const seen = await eventsFrom([
+      frame("approval", { requestId: "r1", command: "rm -rf ./tmp", reason: "recursive delete", approvable: true }),
+      frame("approval", { requestId: "r2", command: "echo …", reason: "", approvable: false }),
+      frame("approval", { requestId: "", command: "ls" }),
+      frame("approval", { requestId: "r3", command: "" }),
+      // Nothing said it was shown whole: it may only be rejected.
+      frame("approval", { requestId: "r4", command: "ls" }),
+      frame("approvalClosed", { requestId: "r1", expired: true }),
+      frame("approvalClosed", { requestId: "r2" }),
+    ]);
+    expect(seen).toEqual([
+      { kind: "approval", requestId: "r1", command: "rm -rf ./tmp", reason: "recursive delete", approvable: true },
+      { kind: "approval", requestId: "r2", command: "echo …", reason: "", approvable: false },
+      { kind: "approval", requestId: "r4", command: "ls", reason: "", approvable: false },
+      { kind: "approvalClosed", requestId: "r1", expired: true },
+      { kind: "approvalClosed", requestId: "r2", expired: false },
+    ]);
+  });
+});

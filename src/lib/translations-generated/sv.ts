@@ -596,6 +596,7 @@ const table: Record<string, string> = {
   "chat.approval.handoffLocal": "Gör det lokalt",
   "chat.approval.handoffNo": "Nej",
   "chat.approval.handoffSummary": "En chatt med boxens egen modell bad om en kodningskörning i molnet som kan skicka befintliga filer från körningens mapp, från mappar eller sökvägar som nämns i uppgiften eller från de bifogade indatafilerna. Inget startar förrän du svarar.",
+  "chat.approval.rejectOnly": "Det är för långt för att visas i sin helhet, så det kan bara avvisas.",
   "chat.approval.summary": "Assistenten vill göra det här. Ingenting händer förrän du svarar.",
   "chat.approval.title": "Väntar på ditt godkännande",
   "chat.approval.unreadable": "Gatewayen registrerade inget beslut.",

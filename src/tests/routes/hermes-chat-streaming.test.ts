@@ -532,6 +532,24 @@ describe("showing the work while the turn is still doing it", () => {
     expect(events.some(([name, payload]) => name === "status" && payload.text === "(⌐■_■) computing...")).toBe(true);
   });
 
+  it("sends an approval on its own event, with the command as the Approvals app shows it", async () => {
+    openTurnMock.mockResolvedValue(
+      fakeTurn({
+        activities: [
+          { kind: "approval", requestId: "r1", command: "rm -rf ./tmp", reason: "recursive delete" },
+          { kind: "approvalClosed", requestId: "r1", expired: true },
+          { kind: "approval", requestId: "r2", command: `echo ${"x".repeat(9_000)}`, reason: "" },
+        ],
+        deltas: ["ok"],
+      }).handle,
+    );
+    const events = await readEvents(await POST(post({ message: "clean up" })));
+    expect(events.map(([name]) => name)).toEqual(["approval", "approvalClosed", "approval", "delta", "done"]);
+    expect(events[0][1]).toEqual({ requestId: "r1", command: "rm -rf ./tmp", reason: "recursive delete", approvable: true });
+    expect(events[1][1]).toEqual({ requestId: "r1", expired: true });
+    expect(events[2][1]).toMatchObject({ requestId: "r2", approvable: false });
+  });
+
   it("sends a question the agent stopped to ask on its OWN event, never as a status", async () => {
     // The forwarding used to be "tool, or else status", and a clarify took the
     // `else`: the customer's question went out as `event: status` with

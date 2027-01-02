@@ -74,6 +74,7 @@ import { admitRoleOnHermes, type RoleHermesProfile } from "@/lib/agent-roles-her
 import { releaseAfterTimedOutCommand } from "@/lib/agent-roles-server";
 import { recordMemberReplyMedia } from "@/lib/chat-reply-media";
 import { personSession } from "@/lib/owner-session";
+import { announceHermesExecApproval, withdrawHermesExecApproval } from "@/lib/hermes-approvals";
 import { sessionExpiredHeaders } from "@/lib/session-expiry";
 import { chatMediaRoot, resolveInMediaRoot } from "@/lib/harness/media-root";
 import { hermesDocumentPrompt } from "@/lib/harness/hermes-document-prompt";
@@ -743,6 +744,11 @@ async function settleTurn(
  *   `clarifyExpire` — that question's window closed. Sent so the form comes
  *             down instead of leaving somebody typing an answer that can no
  *             longer be delivered.
+ *   `approval` — Hermes wants a yes before it runs a command, and waits: the
+ *             words the card shows and whether they are whole (`approvable`).
+ *             Answered like a row of the Approvals app, through
+ *             `/setup-api/coding-agent/decisions` (source `hermes-exec`).
+ *   `approvalClosed` — it is over; `expired` when nobody answered in time.
  *   `done`  — the settled turn, byte-identical in shape to what the non-
  *             streaming path returns, including the tool steps and the
  *             deduplicated reasoning that only the agent's database has.
@@ -1028,6 +1034,13 @@ async function runStreamedTurn(
             break;
           case "clarifyExpire":
             send("clarifyExpire", { requestId: activity.requestId });
+            break;
+          case "approval":
+            send("approval", announceHermesExecApproval(activity));
+            break;
+          case "approvalClosed":
+            withdrawHermesExecApproval(activity.requestId);
+            send("approvalClosed", { requestId: activity.requestId, expired: activity.expired });
             break;
           default: {
             // The line that makes the promise above TRUE rather than
@@ -2189,6 +2202,9 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold, claim: { relea
     // below. Why an attempt failed is kept, because it decides whether waiting
     // for the dashboard can help.
     const lastOpen: { failure: DashboardOpenFailure | null } = { failure: null };
+    // Only the owner says yes to a risky command, and only in a turn their own
+    // page follows live (TASK-4302). Every other turn has nobody to ask.
+    const ownerFollows = !staff && streamed && (await personSession(request))?.isOwner === true;
     const openTurn = async (): Promise<DashboardTurn | null> => {
       lastOpen.failure = null;
       try {
@@ -2202,7 +2218,8 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold, claim: { relea
           ...(localOnly ? { modelForThisTurnOnly: true } : {}),
           ...(rawReasoning ? { reasoning: rawReasoning } : {}),
           ...(rawSessionId ? { sessionId: rawSessionId } : {}),
-          ...(staff ? { profile: staff.profile, cwd: staff.folder, denyApprovals: true } : role ? { profile: role.profile } : {}),
+          ...(staff ? { profile: staff.profile, cwd: staff.folder } : role ? { profile: role.profile } : {}),
+          ...(ownerFollows ? {} : { denyApprovals: true }),
           signal: live.signal,
           onPrompt,
           onOpenFailure: (failure) => {

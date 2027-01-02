@@ -596,6 +596,7 @@ const table: Record<string, string> = {
   "chat.approval.handoffLocal": "Fallo in locale",
   "chat.approval.handoffNo": "No",
   "chat.approval.handoffSummary": "Una chat con il modello del box ha chiesto un'esecuzione di codice nel cloud che può inviare file esistenti dalla cartella dell'esecuzione, da cartelle o percorsi nominati nell'attività o dai file di input forniti. Nulla parte finché non rispondi.",
+  "chat.approval.rejectOnly": "È troppo lungo per mostrarlo per intero, quindi si può solo rifiutare.",
   "chat.approval.summary": "L'assistente chiede di fare questo. Non succede nulla finché non rispondi.",
   "chat.approval.title": "In attesa della tua approvazione",
   "chat.approval.unreadable": "Il gateway non ha registrato alcuna decisione.",

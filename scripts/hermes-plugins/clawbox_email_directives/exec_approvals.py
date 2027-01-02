@@ -68,9 +68,9 @@ REPORTER_SECRET_FILE = ".hermes-approvals-token"
 REPORTER_HEADER = "x-clawbox-hermes-reporter"
 REPORTER_SECRET = re.compile(r"[a-f0-9]{64}")
 
-#: A new prompt is reported once it has waited this long. ClawBox's own chat
-#: answers the prompts of its turns at once (``hermes-dashboard-turn.ts``), so
-#: they are gone again before anything is sent.
+#: A new prompt is reported once it has waited this long. One ClawBox's chat
+#: refuses at once, as nobody is there to ask (``hermes-dashboard-turn.ts``), is
+#: gone again before anything is sent.
 SETTLE_S = 1.0
 
 #: While anything waits: refresh the mirror and collect the owner's answers.

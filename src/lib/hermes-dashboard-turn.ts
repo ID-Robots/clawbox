@@ -119,6 +119,10 @@ const EVENT = {
    * ignore hangs the turn forever. Found exactly that way — a live turn that
    * logged its first model call and then nothing at all, for minutes, with no
    * turn-finished line.
+   *
+   * The current Hermes asks with an `approval` REQUEST instead (see
+   * `SERVER_REQUEST_ID_PREFIX`). Either way a person answers, or the command
+   * does not run: nothing in this file says yes (TASK-4302).
    */
   approvalRequest: "approval.request",
   /**
@@ -170,23 +174,6 @@ const EVENT = {
 } as const;
 
 /**
- * What we answer an approval with, and why it is "approve".
- *
- * Not a new permission — the SAME one this route already grants. `chat -q`
- * runs the agent with no person attached and its tools execute unprompted;
- * that is what a customer typing into this chat gets today, and the security
- * scan that blocks the genuinely dangerous classes runs underneath either way.
- * Answering "deny" here would quietly make the chat LESS capable than it was
- * before it got faster, which is the wrong kind of surprise: the same request
- * that worked yesterday would come back refused.
- *
- * `once` rather than `always` or `session`: the grant covers the call being
- * asked about and nothing beyond it, so nothing this route answers can widen
- * what a later turn — or the owner's own dashboard session — may do.
- */
-const APPROVAL_CHOICE = "once";
-
-/**
  * The id prefix of a Hermes server→client request (`tui_gateway/server_requests.py`).
  *
  * The current Hermes no longer emits a `clarify.request` event: it sends a
@@ -198,6 +185,8 @@ const APPROVAL_CHOICE = "once";
  * in; `clarify.respond` belongs to the older event-shaped prompt.
  */
 const SERVER_REQUEST_ID_PREFIX = "srq-";
+/** An approval's own id, as Hermes' plugin and the Approvals app accept it (`REQUEST_ID` in exec_approvals.py). */
+const HERMES_REQUEST_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
 /**
  * How long a turn may go with NOTHING arriving before we call it dead.
@@ -354,7 +343,15 @@ export type DashboardActivity =
       answered?: Readonly<Record<string, string>>;
     }
   /** That question expired; nothing can be answered against `requestId` now. */
-  | { kind: "clarifyExpire"; requestId: string };
+  | { kind: "clarifyExpire"; requestId: string }
+  /**
+   * Hermes wants a yes before it runs `command` (`reason`: why it asks), and
+   * waits. `requestId` is the one the Approvals app answers by; nothing answers
+   * over this socket. `approvable: false`: Hermes offers no yes for it.
+   */
+  | { kind: "approval"; requestId: string; command: string; reason: string; approvable?: false }
+  /** That one is over: answered, withdrawn with its turn, or `expired` — nobody answered in time, so it did not run. */
+  | { kind: "approvalClosed"; requestId: string; expired: boolean };
 
 /** Bound on the handshake itself, which is local and answers in milliseconds. */
 const CONNECT_TIMEOUT_MS = 8_000;
@@ -454,8 +451,8 @@ export interface DashboardTurnRequest {
   readonly profile?: string;
   readonly cwd?: string;
   /**
-   * Answer every approval the agent asks for with `deny` instead of `once`.
-   * A member of staff approves nothing on the box's behalf.
+   * Refuse every approval the agent asks for at once, without showing it: no
+   * owner is there to ask. A member of staff approves nothing on the box's behalf.
    */
   readonly denyApprovals?: boolean;
   readonly signal?: AbortSignal;
@@ -779,6 +776,7 @@ function payloadText(frame: GatewayFrame): string {
 
 /** The `clarify` member of the activity union, named so it can be returned. */
 type ClarifyActivity = Extract<DashboardActivity, { kind: "clarify" }>;
+type ApprovalActivity = Extract<DashboardActivity, { kind: "approval" }>;
 
 /**
  * The events only THIS TURN can produce, as opposed to the box's housekeeping.
@@ -898,6 +896,24 @@ function normaliseClarify(raw: unknown): ClarifyActivity | null {
   if (!questions.length) return null;
   const answered = clarifyAnswers(payload.answers);
   return { kind: "clarify", requestId, questions, ...(answered ? { answered } : {}) };
+}
+
+/**
+ * An approval as the activity a card is drawn from, or null for one that is
+ * refused instead: with no request id or no command there is nothing to show or
+ * answer, and a yes to a sandbox's `access` or `network` request holds until
+ * the sandbox is switched off, not for the one call.
+ */
+function normaliseApproval(raw: unknown): ApprovalActivity | null {
+  if (!raw || typeof raw !== "object") return null;
+  const payload = raw as Record<string, unknown>;
+  const requestId = typeof payload.request_id === "string" ? payload.request_id : "";
+  const command = typeof payload.command === "string" ? payload.command : "";
+  if (!HERMES_REQUEST_ID_RE.test(requestId) || !command.trim()) return null;
+  if (payload.kind === "access" || payload.kind === "network") return null;
+  const reason = typeof payload.description === "string" ? payload.description : "";
+  const noYes = Array.isArray(payload.choices) && payload.choices.length > 0 && !payload.choices.includes("once");
+  return { kind: "approval", requestId, command, reason, ...(noYes ? { approvable: false as const } : {}) };
 }
 
 /**
@@ -1433,12 +1449,59 @@ export async function openDashboardTurn(request: DashboardTurnRequest): Promise<
           close();
           throw new DOMException("aborted", "AbortError");
         }
+        /**
+         * The approvals this turn has shown and nobody has answered yet:
+         * Hermes' request id, by the id the frame came under (the server
+         * request's `srq-…`, or for the older event the request id itself).
+         * Several at once: tools that run side by side each ask.
+         */
+        const openApprovals = new Map<string, string>();
+        const askApproval = (id: string | undefined, raw: unknown): boolean => {
+          const approval = onActivity && !req.denyApprovals ? normaliseApproval(raw) : null;
+          if (!approval) return false;
+          const key = id ?? approval.requestId;
+          if (!openApprovals.has(key)) {
+            openApprovals.set(key, approval.requestId);
+            onActivity?.(approval);
+          }
+          return true;
+        };
+        const closeApproval = (id: string, expired = false) => {
+          const requestId = openApprovals.get(id);
+          if (requestId === undefined) return;
+          openApprovals.delete(id);
+          onActivity?.({ kind: "approvalClosed", requestId, expired });
+        };
+        /** The answer to the older `approval.request` event. Deny is the only one this file gives. */
+        const denyApprovalEvent = (requestId: unknown) => {
+          socket.send(
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: nextRpcId(),
+              method: "approval.respond",
+              params: {
+                session_id: transportSid,
+                choice: "deny",
+                ...(typeof requestId === "string" && requestId ? { request_id: requestId } : {}),
+              },
+            }),
+          );
+        };
         // Name the abort BEFORE closing. Closing alone made `run` reject with
         // `dashboard socket closed (<code>)`, which the route's `isAbort` check
         // cannot match — so a user pressing Stop was recorded in the customer's
         // transcript as a failed turn. `isAbort` tests for a real DOMException,
         // which is why this is not a plain Error with the name set.
         const onAbort = () => {
+          // Stop is a no to whatever still waits for a yes: said before the
+          // socket goes, so Hermes does not go on offering it.
+          for (const [id, requestId] of openApprovals) {
+            if (id.startsWith(SERVER_REQUEST_ID_PREFIX)) {
+              socket.send(JSON.stringify({ jsonrpc: "2.0", id, result: { choice: "deny" } }));
+            } else {
+              denyApprovalEvent(requestId);
+            }
+          }
           fail(new DOMException("aborted", "AbortError") as unknown as Error);
           close();
         };
@@ -1630,7 +1693,7 @@ export async function openDashboardTurn(request: DashboardTurnRequest): Promise<
             // is being waited on, silence is the expected shape of the wire and
             // the clock has to match the one the AGENT is running (3600s); the
             // rest of the time silence is evidence and three minutes is plenty.
-            const frame = await nextFrame(pendingClarifyId ? CLARIFY_IDLE_TIMEOUT_MS : IDLE_TIMEOUT_MS);
+            const frame = await nextFrame(pendingClarifyId || openApprovals.size ? CLARIFY_IDLE_TIMEOUT_MS : IDLE_TIMEOUT_MS);
             const type = frameType(frame);
             // ── What the gateway made of the answer we forwarded ───────────
             //
@@ -1693,9 +1756,10 @@ export async function openDashboardTurn(request: DashboardTurnRequest): Promise<
             //
             // `clarify` is the question, shown like `clarify.request` above and
             // answered per question by the clarify route's `clarify.lock`.
-            // Every other kind (approval, sudo, secret, …) is refused as "no
-            // handler", which Hermes treats exactly like a client that never
-            // advertised the capability — what it did before this socket did.
+            // `approval` is shown too and answered by the owner through the
+            // Approvals app's own route, never here. Every other kind (sudo,
+            // secret, …), and an approval nobody can be asked about, is refused
+            // as "no handler": Hermes withdraws it, and it does not run.
             if (typeof frame.id === "string" && typeof frame.method === "string") {
               // A question no one here could be shown (no surface, or nothing
               // askable in it) is refused too, so the agent hears so at once
@@ -1705,7 +1769,7 @@ export async function openDashboardTurn(request: DashboardTurnRequest): Promise<
                 : null;
               if (clarify) {
                 announceClarify(clarify);
-              } else {
+              } else if (frame.method !== "approval" || !askApproval(frame.id, frame.params)) {
                 socket.send(JSON.stringify({
                   jsonrpc: "2.0",
                   id: frame.id,
@@ -1720,6 +1784,15 @@ export async function openDashboardTurn(request: DashboardTurnRequest): Promise<
             // window back the moment the agent resumes is what keeps a turn
             // that wedges AFTER a clarify from holding the response for an hour.
             if (pendingClarifyId && TURN_PROGRESS.has(type)) pendingClarifyId = "";
+            // The older approval event has no withdrawal of its own either (a
+            // server request has `request.cancel`). Only the model going on ends
+            // it: a tool starting or finishing may be another one of the same
+            // step, beside the command that still waits.
+            if (TURN_PROGRESS.has(type) && type !== EVENT.approvalRequest && type !== EVENT.toolStart && type !== EVENT.toolComplete) {
+              for (const id of [...openApprovals.keys()]) {
+                if (!id.startsWith(SERVER_REQUEST_ID_PREFIX)) closeApproval(id);
+              }
+            }
             // The turn moving on is the end of a compaction it was in.
             if (compacting && TURN_PROGRESS.has(type)) {
               compacting = false;
@@ -1808,30 +1881,14 @@ export async function openDashboardTurn(request: DashboardTurnRequest): Promise<
                 break;
               }
               case EVENT.approvalRequest: {
-                // Answer immediately. The agent thread is parked waiting for
-                // this and will not make another model call until it lands.
+                // The agent thread is parked on this: shown to the owner, or
+                // denied at once when there is nobody to ask.
                 const payload = (frame.params?.payload || {}) as Record<string, unknown>;
-                const requestId = payload.request_id;
-                socket.send(
-                  JSON.stringify({
-                    jsonrpc: "2.0",
-                    id: nextRpcId(),
-                    method: "approval.respond",
-                    params: {
-                      session_id: transportSid,
-                      choice: req.denyApprovals ? "deny" : APPROVAL_CHOICE,
-                      ...(typeof requestId === "string" && requestId ? { request_id: requestId } : {}),
-                    },
-                  }),
-                );
+                if (!askApproval(undefined, payload)) denyApprovalEvent(payload.request_id);
                 break;
               }
               case EVENT.clarifyRequest: {
-                // NOT auto-answered, and that is the difference from the case
-                // directly above. An approval asks whether a tool this route
-                // already permits may run, so answering it "once" grants
-                // nothing new and keeps the chat as capable as it was. A
-                // clarify asks the CUSTOMER something only they know — which
+                // A clarify asks the CUSTOMER something only they know — which
                 // file, which of these three, what should it be called — and
                 // there is no default that is not a guess put in their mouth.
                 // Answering it here would produce a confidently wrong turn,
@@ -1845,6 +1902,10 @@ export async function openDashboardTurn(request: DashboardTurnRequest): Promise<
               case EVENT.clarifyExpire:
               case EVENT.requestCancel: {
                 const payload = (frame.params?.payload || {}) as Record<string, unknown>;
+                // A withdrawn approval: answered somewhere, or out of time.
+                if (type === EVENT.requestCancel && typeof payload.id === "string") {
+                  closeApproval(payload.id, payload.reason === "timeout");
+                }
                 // A withdrawn server request is an expiry only for a `clarify`.
                 const requestId = type === EVENT.requestCancel
                   ? (payload.method === "clarify" && typeof payload.id === "string" ? payload.id : "")
@@ -1948,6 +2009,8 @@ export async function openDashboardTurn(request: DashboardTurnRequest): Promise<
           }
         } finally {
           req.signal?.removeEventListener("abort", onAbort);
+          // However the turn ended, no card of it stays to be answered.
+          for (const id of [...openApprovals.keys()]) closeApproval(id);
           close();
         }
       },
