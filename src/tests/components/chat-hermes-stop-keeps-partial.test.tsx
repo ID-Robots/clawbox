@@ -40,6 +40,9 @@ let stopAnswers: unknown[] = [];
 let stops = 0;
 /** How often the chat asked whether it reads its answers out. */
 let ttsReads = 0;
+/** Whether it reads out short answers, and what it asked the box to say. */
+let shortSpoken = false;
+let spoken: string[] = [];
 /** A Hermes box runs no gateway; asserted, not merely counted. */
 let socketsOpened = 0;
 
@@ -108,6 +111,7 @@ function installFetch() {
             hermesSupportsImages: false,
             hermesHasVisionRoute: false,
             hermesStreamsTurns: true,
+            hermesSpeaksReplies: shortSpoken,
             hasClawaiImageRoute: false,
           },
         }),
@@ -135,12 +139,16 @@ function installFetch() {
     }
     if (url.endsWith("/setup-api/tts")) {
       ttsReads += 1;
-      return { ok: true, json: async () => ({ choice: "auto", autoReply: true, autoPlayAll: true }) };
+      return { ok: true, json: async () => ({ choice: "auto", autoReply: true, autoPlayAll: true, shortSpoken }) };
+    }
+    if (url.endsWith("/setup-api/tts/speak")) {
+      spoken.push(String(init?.body));
+      return { ok: true, headers: new Headers(), blob: async () => new Blob(["clip"]) };
     }
     if (url.includes("/setup-api/hermes/chat") && init?.method === "DELETE") {
-      stops += 1;
       const answer = stopAnswers.shift() ?? { stopped: 1 };
-      return { ok: true, status: 200, json: async () => answer };
+      // Counted as the page reads it: what the page does with it then needs no more than the next task.
+      return { ok: true, status: 200, json: async () => { stops += 1; return answer; } };
     }
     if (url.includes("/setup-api/hermes/chat")) {
       if (init?.method === "POST") turnIds.push((JSON.parse(String(init.body)) as { turnId?: unknown }).turnId);
@@ -206,6 +214,8 @@ describe("Stop on a Hermes box", () => {
     stopAnswers = [];
     stops = 0;
     ttsReads = 0;
+    shortSpoken = false;
+    spoken = [];
     socketsOpened = 0;
     resetHarnessCache();
     window.localStorage.clear();
@@ -372,6 +382,26 @@ describe("Stop on a Hermes box", () => {
       await new Promise((resolve) => setTimeout(resolve, 100));
       expect(play).not.toHaveBeenCalled();
     }
+  });
+
+  it("says nothing more once an answer that is being read out was stopped, whatever its last words are (TASK-4293)", async () => {
+    // A clip ends a tick after it starts: the next one waits for that.
+    vi.spyOn(window.HTMLMediaElement.prototype, "play").mockImplementation(async function (this: HTMLMediaElement) { setTimeout(() => this.dispatchEvent(new Event("ended")), 0); });
+    shortSpoken = true;
+    await send(await mount(), "Did the backup run?");
+    await waitFor(() => expect(ttsReads).toBeGreaterThan(0));
+    await push(frame("delta", { text: "Yes, the backup ran at 03:00 and finished cleanly. Nothing needs doing. It took four minutes.\n\nHere is what it ran:\n\n```bash\nrsync" }));
+    await waitFor(() => expect(spoken).toHaveLength(1));
+
+    stopAnswers = [{ stopped: 0 }];
+    fireEvent.click(screen.getByTitle("chat.stop"));
+    await waitFor(() => expect(stops).toBe(1));
+    await push(frame("done", { text: "No, the backup did not run last night.", harness: "hermes" }));
+    await push(null);
+    expect(await screen.findByText("No, the backup did not run last night.")).toBeTruthy();
+    await waitFor(() => expect(screen.queryByTitle("chat.stop")).toBeNull());
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(spoken).toHaveLength(1);
   });
 
   it("asks for the reply again when the stream ends without finishing and no Stop was pressed", async () => {

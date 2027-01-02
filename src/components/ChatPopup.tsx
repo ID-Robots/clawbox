@@ -5996,6 +5996,8 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
     words: string
     /** The stream spoke a typed reply: a respoken final plays only with the owner at the chat, as it did. */
     onlyWithOwner: boolean
+    /** Its owner pressed Stop: a final with other words is not said. */
+    stopped?: boolean
     landed: (bubbleText: string | null) => void
   } | null>(null)
   /** The run `runKey` is over without a final reply: its streamed voice keeps `kept`'s bubble, or none. */
@@ -6028,6 +6030,7 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
         return
       }
       streamed.landed(null)
+      if (streamed.stopped) return
       stopSpokenReply()
       await speakReply(text, [], { onlyWithOwner: streamed.onlyWithOwner })
       return
@@ -7844,6 +7847,7 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
       // Its answer may still land whole: shown, and not read out.
       voiceTurnKeyRef.current = null
       askedTurnKeyRef.current = null
+      if (streamedSpeechRef.current?.runKey === runId) streamedSpeechRef.current.stopped = true
     }
     try {
       if (await adapter.abortTurn() !== 'unconfirmed') return

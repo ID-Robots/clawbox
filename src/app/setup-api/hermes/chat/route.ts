@@ -595,9 +595,13 @@ async function settleTurn(
   //
   // Nor for a turn of a voice call: the call speaks the answer itself, sentence
   // by sentence, and would sit in silence until this clip was finished. Nor for
-  // an answer that was finished just as its owner pressed Stop.
-  const spokenClip = !live.callerSpeaks && !live.signal.aborted && (await getVoiceAutoReply()) && !(await isTrialBox()) && (await hermesSpeaksReplies())
-    ? await speakHermesReply(splitEmailRefs(caption).text)
+  // an answer that was finished just as its owner pressed Stop, which waits for
+  // no clip that is being made either.
+  const spokenClip = !live.callerSpeaks && (await getVoiceAutoReply()) && !(await isTrialBox()) && (await hermesSpeaksReplies()) && !live.signal.aborted
+    ? await Promise.race([
+        speakHermesReply(splitEmailRefs(caption).text),
+        new Promise<null>((resolve) => live.signal.addEventListener("abort", () => resolve(null), { once: true })),
+      ])
     : null;
   // What this turn wrote into the media tree for a ClawBox user other than the
   // owner is theirs: served back to them on an organisation box, and to no

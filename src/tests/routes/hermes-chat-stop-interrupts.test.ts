@@ -335,6 +335,18 @@ describe("Stop on a Hermes box", () => {
     expect(await notes()).toEqual(["stopped"]);
   });
 
+  it("waits for no clip of an answer that is finished already, and does not say it may still be working", async () => {
+    voice.made = new Promise(() => {});
+    const { adapter, send } = page();
+    const { turn, sid } = await send("four commands");
+    box.complete(sid, "complete", "All four files are written.");
+    await vi.waitFor(() => expect(voice.said).toHaveLength(1));
+
+    await expect(adapter.abortTurn()).resolves.toBeUndefined();
+    await vi.waitFor(() => expect(turn.ended).toBe("said: All four files are written."));
+    expect(await notes()).toEqual([]);
+  });
+
   it("is unconfirmed too for a page that has not found its running answer again", async () => {
     box.endsOnInterrupt = false;
     const { sid } = await page().send("four commands");
@@ -434,6 +446,24 @@ describe("clearing a chat on a Hermes box", () => {
     await adapter.abortTurn();
     await vi.waitFor(() => expect(next.turn.ended).toBe("aborted"));
   });
+
+  it("does not bring back a finished answer whose clip was still being made, nor its session", async () => {
+    voice.made = new Promise(() => {});
+    const { send } = page();
+    const { turn, sid } = await send("four commands");
+    box.complete(sid, "complete", "All four files are written.");
+    await vi.waitFor(() => expect(voice.said).toHaveLength(1));
+
+    await page().adapter.sendTurn({ text: "/new", attachments: [], idempotencyKey: "reset-2" });
+    await vi.waitFor(() => expect(turn.ended).not.toBe(""));
+    expect((await readTranscript(50, ONE)).map((row) => row.text)).not.toContain("All four files are written.");
+
+    const next = await send("something else");
+    expect(box.opened()).toEqual([["session.create", undefined], ["session.create", undefined]]);
+    voice.made = null;
+    box.complete(next.sid, "complete", "Done.");
+    await vi.waitFor(() => expect(next.turn.ended).toBe("said: Done."));
+  });
 });
 
 describe("closing a chat on a Hermes box", () => {
@@ -479,29 +509,6 @@ describe("closing a chat on a Hermes box", () => {
     vi.useRealTimers();
 
     box.complete(sid, "complete", "All four files are written.");
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(await readTranscript(50, OTHER)).toEqual([]);
-  });
-
-  it("does not bring the closed chat back when the clip of its finished answer is made late", async () => {
-    let clipMade = () => {};
-    voice.made = new Promise((resolve) => { clipMade = resolve; });
-    const { adapter, send } = page();
-    const { sid } = await send("four commands", OTHER);
-    box.complete(sid, "complete", "All four files are written.");
-    await vi.waitFor(() => expect(voice.said).toHaveLength(1));
-
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    let closed = false;
-    const closing = adapter.deleteSession(OTHER, { running: true }).then(() => { closed = true; });
-    await vi.waitFor(async () => {
-      await vi.advanceTimersByTimeAsync(7_000);
-      expect(closed).toBe(true);
-    });
-    await closing;
-    vi.useRealTimers();
-
-    clipMade();
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(await readTranscript(50, OTHER)).toEqual([]);
   });
