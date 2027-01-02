@@ -33,15 +33,16 @@ async function tellListening(): Promise<void> {
       if ((await readWakeWord()).setup) await endSetup();
       return;
     } catch {
-      await new Promise((again) => setTimeout(again, TELL_AGAIN_MS));
+      await pause(TELL_AGAIN_MS);
     }
   }
 }
 
+const pause = (ms: number) => new Promise<void>((over) => setTimeout(over, ms));
 const asks = () => document.querySelector('[aria-modal="true"], [role="alertdialog"]') !== null;
 /** Until no dialog and no question that waits for an answer is on the page. */
 async function nothingAsks(signal: AbortSignal): Promise<void> {
-  while (!signal.aborted && asks()) await new Promise((look) => setTimeout(look, LOOK_MS));
+  while (!signal.aborted && asks()) await pause(LOOK_MS);
 }
 
 /**
@@ -49,8 +50,9 @@ async function nothingAsks(signal: AbortSignal): Promise<void> {
  * has neither a trained voice nor the listening on. At most once per start of
  * the desktop, until it is dismissed or a voice is trained, here or in
  * Settings: the box keeps that. `clear`: no notice is up and none is being
- * waited for. A call comes first too, in another tab as well, and every
- * recording of this page. What comes up meanwhile takes its place, and after
+ * waited for. A call and a voice training come first too, in another tab as
+ * well, and what a chat's composer or the screen recorder of THIS page
+ * records. What comes up meanwhile takes its place, and after
  * that the box is asked anew. `onUp`: whether the other notices have to wait for it.
  */
 export default function WakeWordSetup({ clear, onUp }: { clear: boolean; onUp: (up: boolean) => void }) {
@@ -71,14 +73,15 @@ export default function WakeWordSetup({ clear, onUp }: { clear: boolean; onUp: (
     if (!waits) return;
     const gone = new AbortController();
     void (async () => {
-      let status: WakeStatus;
-      do {
+      let status: WakeStatus | null = null;
+      while (!status) {
         await callsOver(gone.signal);
         await nothingAsks(gone.signal);
         // Only now: it may have been dismissed, or a voice trained, while it waited.
         status = await readWakeWord(gone.signal);
         // And once more: a call may have begun while the box took its time.
-      } while (await isCallElsewhere() || asks());
+        if (await isCallElsewhere() || asks()) { status = null; await pause(LOOK_MS); }
+      }
       if (!gone.signal.aborted) setOffer(status.setup ? status : "over");
     })().catch(() => { if (!gone.signal.aborted) setOffer("over"); });
     return () => gone.abort();

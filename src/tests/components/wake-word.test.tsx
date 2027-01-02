@@ -20,6 +20,7 @@ import type { WakeWorkerAnswer, WakeWorkerRequest } from "@/lib/call/wake-worker
 import type { HarnessAdapter } from "@/lib/harness/transport";
 import { markChatRecording } from "@/lib/chat-voice-input";
 import { I18nProvider } from "@/lib/i18n";
+import { startScreenRecording, stopScreenRecording } from "@/lib/screenshot/recorder";
 import { NOTICE_AUTO_HIDE_MS } from "@/lib/use-auto-hide";
 import { _resetSessionUserForTest } from "@/lib/use-session-user";
 import { FakeMic } from "@/tests/helpers/fake-call";
@@ -1829,6 +1830,45 @@ describe("the desktop's offer to set it up", () => {
     await offered();
   });
 
+  it("waits for a call that another tab already has at the start, and asks the box only after it", async () => {
+    const over = callInAnotherTab();
+    startDesktop();
+    await notOffered();
+    expect(wakeRequests()).toHaveLength(0);
+    over();
+    await offered();
+  });
+
+  it("waits for a screen recording, and makes room for one", async () => {
+    vi.stubGlobal("MediaRecorder", class { static isTypeSupported = () => true; });
+    Object.assign(navigator.mediaDevices, { getDisplayMedia: () => new Promise(() => {}) });
+    const record = () => act(() => startScreenRecording({ microphone: false }));
+    record();
+    startDesktop();
+    await notOffered();
+    act(() => stopScreenRecording());
+    await offered();
+    record();
+    expect(screen.queryByTestId("wake-setup")).toBeNull();
+    await notOffered();
+    act(() => stopScreenRecording());
+    await offered();
+  });
+
+  it("does not come up over a question that opened while the box took its time", async () => {
+    let answers = () => {};
+    statusRead = () => new Promise((done) => { answers = done; });
+    startDesktop();
+    await waitFor(() => expect(wakeRequests()).toHaveLength(1));
+    const question = document.body.appendChild(document.createElement("div"));
+    question.setAttribute("role", "alertdialog");
+    statusRead = null;
+    await act(async () => answers());
+    await notOffered();
+    question.remove();
+    await waitFor(() => expect(screen.getByTestId("wake-setup")).toBeTruthy(), { timeout: 3_000 });
+  });
+
   it("does not come up over a call that began while the box took its time", async () => {
     let answers = () => {};
     statusRead = () => new Promise((done) => { answers = done; });
@@ -1839,7 +1879,7 @@ describe("the desktop's offer to set it up", () => {
     await act(async () => answers());
     await notOffered();
     over();
-    await offered();
+    await screen.findByTestId("wake-setup", {}, { timeout: 3_000 });
   });
 
   it.each([
@@ -1899,6 +1939,19 @@ describe("the desktop's offer to set it up", () => {
     patchFails = false;
     press("wake-setup-dismiss");
     await waitFor(() => expect(screen.queryByTestId("wake-setup")).toBeNull());
+    expect(setupOver).toBe(true);
+  });
+
+  it("who listens is recorded at a later try when the box did not save it", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    patchFails = true;
+    setWakePage({ on: true });
+    startDesktop(false);
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    act(() => switchWakeWord(false));
+    expect(setupOver).toBe(false);
+    patchFails = false;
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
     expect(setupOver).toBe(true);
   });
 
