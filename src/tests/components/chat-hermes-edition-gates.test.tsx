@@ -172,6 +172,7 @@ describe("Restarting the conversation where there is no gateway to reset", () =>
     await screen.findByText("hello back");
 
     fireEvent.click(screen.getByTestId("chat-tab-restart"));
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
 
     await waitFor(() => expect(screen.queryByText("hello back")).toBeNull());
     expect(screen.queryByText("remember the number 41")).toBeNull();
@@ -195,6 +196,7 @@ describe("Restarting the conversation where there is no gateway to reset", () =>
     expect(box.chatPosts[1].sessionId).toBe(HERMES_SESSION);
 
     fireEvent.click(screen.getByTestId("chat-tab-restart"));
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(screen.queryByText("hello back")).toBeNull());
 
     await sendTurn(textarea, "what was the number?");

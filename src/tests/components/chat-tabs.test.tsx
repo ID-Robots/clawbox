@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@/tests/helpers/test-utils";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
 import ChatPopup from "@/components/ChatPopup";
 import { resetHarnessCache } from "@/lib/client-harness";
 import { translations } from "@/lib/translations";
@@ -176,8 +176,8 @@ async function settle() {
   await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
 }
 
-async function mountReady() {
-  render(<ChatPopup isOpen onClose={() => {}} />);
+async function mountReady(onClose: () => void = () => {}) {
+  render(<ChatPopup isOpen onClose={onClose} />);
   await waitFor(() => expect(socket()).not.toBeNull());
   await screen.findByText(SEED_TEXT);
 }
@@ -296,20 +296,90 @@ describe("chat tabs", () => {
     expect(screen.getAllByText(SEED_TEXT)).toHaveLength(1);
   });
 
-  it("closing the tab takes ONE tap, then deletes its session and returns to its neighbour", async () => {
+  const closeButton = () => screen.getByRole("button", { name: "Close tab" });
+  const question = () => screen.queryByTestId("chat-delete-question");
+
+  it("closing an empty tab takes ONE tap, without a question, then deletes its session and returns to its neighbour", async () => {
     await mountReady();
     const key = await openNewTab();
-    // One tap closes. It used to arm on the first tap and close on the second,
-    // which painted a red "Close tab?" in place — the owner read that as a
-    // confirmation dialog and asked for it gone. The tab strip is not the place
-    // for a two-step gesture: a mis-tap costs one session, and the ✕ only
-    // appears on the tab you are already in.
-    fireEvent.click(screen.getByRole("button", { name: "Close tab" }));
+    fireEvent.click(closeButton());
+    expect(question()).toBeNull();
     await settle();
     expect(tabKeys()).toEqual([MAIN]);
     expect(activeTabKey()).toBe(MAIN);
     expect(frames("sessions.delete").map((f) => params(f))).toEqual([{ key, deleteTranscript: true }]);
     await screen.findByText(SEED_TEXT);
+  });
+
+  it("closing a tab with messages asks first, and deletes nothing until Delete is pressed", async () => {
+    await mountReady();
+    const key = await openNewTab();
+    await sendInActiveTab("plan my week");
+    fireEvent.click(closeButton());
+    await settle();
+    const dialog = screen.getByRole("alertdialog", { name: "plan my week" });
+    expect(dialog).toHaveAccessibleDescription("This deletes the conversation for good.");
+    expect(within(dialog).getByRole("button", { name: "Keep" })).toHaveFocus();
+    // Its turn is running, and goes on while the question is open.
+    expect(frames("chat.abort")).toHaveLength(0);
+    expect(frames("sessions.delete")).toHaveLength(0);
+    expect(tabKeys()).toEqual([MAIN, key]);
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+    expect(question()).toBeNull();
+    await settle();
+    expect(frames("sessions.delete").map((f) => params(f))).toEqual([{ key, deleteTranscript: true }]);
+    expect(tabKeys()).toEqual([MAIN]);
+  });
+
+  it.each([
+    ["Keep", () => fireEvent.click(screen.getByRole("button", { name: "Keep" }))],
+    ["Escape", () => fireEvent.keyDown(document.activeElement!, { key: "Escape" })],
+    ["a press outside", () => fireEvent.mouseDown(question()!.parentElement!)],
+  ])("%s keeps the tab and its conversation, and the chat stays open", async (_how, keep) => {
+    const onClose = vi.fn();
+    await mountReady(onClose);
+    const key = await openNewTab();
+    await sendInActiveTab("plan my week");
+    fireEvent.click(closeButton());
+    keep();
+    expect(question()).toBeNull();
+    await settle();
+    expect(frames("sessions.delete")).toHaveLength(0);
+    expect(frames("chat.abort")).toHaveLength(0);
+    expect(tabKeys()).toEqual([MAIN, key]);
+    expect(activeTabKey()).toBe(key);
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("asks about a tab whose conversation has not been read yet: it is not known to be empty", async () => {
+    await mountReady();
+    const key = await openNewTab();
+    fireEvent.click(tabs()[0]);
+    await settle();
+    histories[key] = [assistantMessage("Written on another device", 900)];
+    historyDelayMs[key] = 300;
+    fireEvent.click(tabs()[1]);
+    fireEvent.click(closeButton());
+    expect(question()).not.toBeNull();
+    expect(frames("sessions.delete")).toHaveLength(0);
+  });
+
+  it("the question closes itself when its tab is closed on another device", async () => {
+    await mountReady();
+    await openNewTab();
+    await sendInActiveTab("plan my week");
+    fireEvent.click(closeButton());
+    expect(question()).not.toBeNull();
+    const base = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (input, init) => String(input).includes("/setup-api/chat/tabs")
+      ? { ok: true, json: async () => ({ tabs: [] }) } as Response
+      : base(input, init));
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    await waitFor(() => expect(tabKeys()).toEqual([MAIN]));
+    expect(question()).toBeNull();
+    // Nor did this browser delete it on the way.
+    expect(frames("sessions.delete")).toHaveLength(0);
   });
 
   it("the tabs and the open one survive a remount, and the hello binds to the open tab", async () => {
@@ -412,7 +482,8 @@ describe("chat tabs", () => {
     await mountReady();
     const key = await openNewTab();
     await sendInActiveTab("long task");
-    fireEvent.click(screen.getByRole("button", { name: "Close tab" }));
+    fireEvent.click(closeButton());
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
     await settle();
     const abortIdx = sent.findIndex((f) => f.method === "chat.abort" && params(f).sessionKey === key);
     const deleteIdx = sent.findIndex((f) => f.method === "sessions.delete" && params(f).key === key);
@@ -468,6 +539,7 @@ describe("chat tabs", () => {
     fireEvent.click(screen.getByTestId("chat-call"));
     await waitFor(() => expect(screen.getByTestId("call-status").textContent).toBe("Listening"));
     fireEvent.click(screen.getByTestId("chat-tab-restart"));
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
     // At once, not when the reset has been answered: an utterance may be on its way.
     expect(screen.getByTestId("call-status").textContent).not.toBe("Listening");
     await waitFor(() => expect(frames("sessions.reset")).toHaveLength(1));
@@ -483,6 +555,7 @@ describe("chat tabs", () => {
     resetFails = true;
     try {
       fireEvent.click(screen.getByTestId("chat-tab-restart"));
+      fireEvent.click(screen.getByRole("button", { name: "Delete" }));
       await screen.findByText(/Could not start a new chat: gateway said no/);
       expect(screen.getByTestId("call-ended-card")).toBeTruthy();
     } finally { resetFails = false; }
@@ -524,15 +597,47 @@ describe("chat tabs", () => {
     expect(popup.style.height).toBe(`${window.innerHeight - 16}px`);
   });
 
-  it("the main tab's hover ✕ starts a fresh main session and never greets", async () => {
+  it("New session on main asks first, then starts a fresh main session and never greets", async () => {
     await mountReady();
     fireEvent.click(screen.getByTestId("chat-tab-restart"));
+    await settle();
+    expect(screen.getByRole("alertdialog", { name: "ClawBox" })).toHaveTextContent("This deletes the conversation for good.");
+    expect(frames("sessions.reset")).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: "Keep" }));
+    await settle();
+    expect(frames("sessions.reset")).toHaveLength(0);
+    expect(screen.getByText(SEED_TEXT)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("chat-tab-restart"));
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
     await settle();
     expect(frames("sessions.reset").map((f) => params(f))).toEqual([{ key: MAIN, reason: "new" }]);
     expect(screen.queryByText(SEED_TEXT)).toBeNull();
     expect(frames("chat.send")).toHaveLength(0);
     expect(tabKeys()).toEqual([MAIN]);
+    // Empty now: nothing left to ask about.
+    fireEvent.click(screen.getByTestId("chat-tab-restart"));
+    expect(question()).toBeNull();
+    await waitFor(() => expect(frames("sessions.reset")).toHaveLength(2));
   });
+
+  it("the question about main goes with it when another chat is opened, which is then not the one reset", async () => {
+    await mountReady();
+    fireEvent.click(screen.getByTestId("chat-tab-restart"));
+    expect(question()).not.toBeNull();
+    fireEvent.click(screen.getByTestId("chat-new-tab"));
+    await settle();
+    expect(question()).toBeNull();
+    expect(frames("sessions.reset")).toHaveLength(0);
+  });
+
+  it.each(["/new", "/reset"])("a typed %s is sent without a question", async (command) => {
+    await mountReady();
+    await sendInActiveTab(command);
+    expect(question()).toBeNull();
+    expect(frames("chat.send").map((f) => params(f).message)).toEqual([command]);
+  });
+
   it("names the transcript as the tab strip's panel, with ids a session key can carry", async () => {
     // The strip and the transcript are the SAME JSX on both editions; the
     // Hermes suite proves the behaviour, and this proves the half that only

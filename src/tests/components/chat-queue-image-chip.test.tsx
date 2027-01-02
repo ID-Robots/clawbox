@@ -271,6 +271,7 @@ describe("queued chat message with a pasted image (TASK-3643)", () => {
     expect(revoked).toEqual([]);
 
     fireEvent.click(screen.getByTestId("chat-tab-close"));
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(tabKeys()).toEqual([SESSION]));
     await flush();
 

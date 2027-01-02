@@ -172,6 +172,7 @@ describe("a message sent while the gateway is still starting", () => {
     expect(sends()).toHaveLength(1);
 
     fireEvent.click(screen.getByTestId("chat-tab-restart"));
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(sent.some((f) => f.method === "sessions.reset")).toBe(true));
     await act(async () => { await new Promise((r) => setTimeout(r, 3500)); });
     expect(sends()).toHaveLength(1);
@@ -194,6 +195,7 @@ describe("a message sent while the gateway is still starting", () => {
     expect(tabKey).not.toBe(SESSION);
 
     fireEvent.click(screen.getAllByTestId("chat-tab-close")[0]);
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
     await act(async () => { await new Promise((r) => setTimeout(r, 3500)); });
     expect(sends()).toHaveLength(1);
   });
