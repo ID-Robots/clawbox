@@ -60,19 +60,14 @@ export default function WakeWordSetup({ clear, onUp }: { clear: boolean; onUp: (
     return () => gone.abort();
   }, [waits, on]);
 
-  const up = offer !== null && offer !== "over";
-  useEffect(() => {
-    onUp(up);
-    return () => onUp(false);
-  }, [up, onUp]);
   const close = useCallback(() => setOffer("over"), []);
-  return up ? <SetupDialog start={offer} free={free} taken={taken} onClose={close} /> : null;
+  return offer !== null && offer !== "over" ? <SetupDialog start={offer} free={free} taken={taken} onUp={onUp} onClose={close} /> : null;
 }
 
 /** What the test is at, or what came of it. */
 type Trial = { at: WakeListening; over: boolean } | "heard" | "missed" | null;
 
-function SetupDialog({ start, free, taken, onClose }: { start: WakeStatus; free: boolean; taken: boolean; onClose: () => void }) {
+function SetupDialog({ start, free, taken, onUp, onClose }: { start: WakeStatus; free: boolean; taken: boolean; onUp: (up: boolean) => void; onClose: () => void }) {
   const tr = useTr();
   const insecure = readCaptureAvailability() === "insecure";
   const voice = useWakeVoice(insecure, start);
@@ -89,6 +84,11 @@ function SetupDialog({ start, free, taken, onClose }: { start: WakeStatus; free:
   const trying = trial !== null && typeof trial === "object" && !trial.over;
   const mine = Boolean(voice.progress) || trying;
   const visible = free && (!taken || mine);
+  // Out of sight, as in a call, it holds no notice back: it comes again after them.
+  useEffect(() => {
+    onUp(visible);
+    return () => onUp(false);
+  }, [visible, onUp]);
 
   // Nobody at this screen: gone for this start, as What's new.
   const left = useMemo(() => (visible && !touched ? ["setup"] : []), [visible, touched]);

@@ -1808,8 +1808,11 @@ describe("the desktop's offer to set it up", () => {
     await waitFor(() => expect(screen.getByTestId("wake-setup")).toBeTruthy(), { timeout: 3_000 });
 
     // And it makes room for what begins while it is up.
+    expect(noticesWait).toHaveBeenLastCalledWith(true);
     act(() => { line = claimCallLine(); });
     expect(screen.queryByTestId("wake-setup")).toBeNull();
+    // The notices do not wait for a pop-up that is not there.
+    expect(noticesWait).toHaveBeenLastCalledWith(false);
     act(() => line!.release());
     expect(screen.getByTestId("wake-setup")).toBeTruthy();
     let recorded = () => {};
