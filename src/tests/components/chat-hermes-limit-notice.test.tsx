@@ -99,4 +99,46 @@ describe("the chat limit on Hermes", () => {
     expect(document.querySelector(`img[src*="paste-1.png"]`)).not.toBeNull();
     expect(screen.getByText(`Error: ${error}`)).toBeInTheDocument();
   });
+
+  // Refused while the owner is in another tab: the reason waits for their
+  // return, and has to outlive the reads after it like any other.
+  it.each([
+    ["an answer", { role: "assistant", text: "Earlier in this chat.", timestamp: 1 }],
+    ["an older failure", { role: "system", text: "An older failure.", timestamp: 1, variant: "error" }],
+  ])("keeps the reason of a turn refused behind another tab, after %s", async (_, last) => {
+    const error = "Your assistant is being set up on this ClawBox. Try again in a minute.";
+    const box = installHermesBox();
+    box.storedTranscript = [last];
+    let refuse: () => void = () => {};
+    box.chatResponse = () => new Promise((resolve) => {
+      refuse = () => resolve({ ok: false, status: 503, headers: { get: () => "application/json" }, json: async () => ({ error }) });
+    });
+    const textarea = await mountHermesChat(box);
+    fireEvent.change(textarea, { target: { value: "one more question" } });
+    fireEvent.keyDown(textarea, { key: "Enter" });
+    await waitFor(() => expect(box.chatPosts).toHaveLength(1));
+
+    const plus = screen.getByTestId("chat-new-tab");
+    await waitFor(() => expect(plus).not.toBeDisabled());
+    fireEvent.click(plus);
+    await waitFor(() => expect(screen.getAllByTestId("chat-tab")).toHaveLength(2));
+    await act(async () => {
+      refuse();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(screen.queryByText(`Error: ${error}`)).toBeNull();
+    fireEvent.click(screen.getAllByTestId("chat-tab")[0]);
+    await screen.findByText(`Error: ${error}`);
+
+    const reads = box.historyReads.length;
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    await waitFor(() => expect(box.historyReads.length).toBeGreaterThan(reads));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(screen.getByText("one more question")).toBeInTheDocument();
+    expect(screen.getAllByText(`Error: ${error}`)).toHaveLength(1);
+  });
 });
