@@ -9458,6 +9458,8 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
       // A window the Screenshot overlay can pick, like an app window (TASK-3648)
       // — on the desktop: a phone's full-screen chat is the screen, not a window.
       data-chat-window={mobile ? undefined : ''}
+      // The chat while it floats, which a new window opens beside (ChromeWindow); not docked, nor a tab's own window.
+      data-chat-floating={mobile || panelMode || pinned ? undefined : ''}
       // Hook for the phone-sized touch targets in globals.css (.chat-mobile).
       data-chat-mobile={mobile || undefined}
       data-chat-portrait={portraitComposer || undefined}
