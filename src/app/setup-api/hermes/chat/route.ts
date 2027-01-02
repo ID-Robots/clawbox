@@ -484,7 +484,7 @@ async function settleTurn(
   streamedReasoning: string,
   served: { model?: string; provider?: string; fallback?: ChatRunFailureContext } = {},
   /** The turn itself: the files its reply names are a member's only if written since `startedAt`. */
-  live: Pick<LiveTurn, "startedAt" | "callerSpeaks" | "signal">,
+  live: Pick<LiveTurn, "startedAt" | "callerSpeaks" | "signal" | "cleared">,
   /** An agent role's profile home (TASK-3711): the pictures it draws are in that profile's image cache. */
   roleHome?: string,
 ): Promise<TurnPayload> {
@@ -665,6 +665,8 @@ async function settleTurn(
   // transcript is byte-identical to the live one instead of showing a MEDIA:
   // directive as text.
   const reply = splitAssistantMedia(answer);
+  // Cleared or closed while its clip was made: neither written back nor gone on with.
+  if (live.cleared) return { text: answer, harness: "hermes" };
   await appendTranscript({
     role: "assistant",
     text: reply.text,

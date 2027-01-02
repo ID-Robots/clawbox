@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, screen, waitFor } from "@/tests/helpers/test-utils";
+import { act, cleanup, fireEvent, screen, waitFor } from "@/tests/helpers/test-utils";
 import {
   GENERATED_IMAGE_PATH,
   HERMES_SESSION,
@@ -180,7 +180,7 @@ describe("the + on the Hermes edition", () => {
     await screen.findByText("Earlier in this chat.", undefined, { timeout: 5_000 });
     expect(tabKeys()).toEqual([DESKTOP]);
     expect(activeTabKey()).toBe(DESKTOP);
-    expect(screen.queryByTitle("Stop generating")).toBeNull();
+    expect(screen.queryByTitle(translations.en["chat.stop"])).toBeNull();
     expect(screen.queryByText("write four files")).toBeNull();
   });
 
@@ -277,6 +277,29 @@ describe("a run that lands while the owner is in another tab", () => {
     // One failure, one line: the box's own, and not our second copy of it.
     expect(screen.getAllByText(/agent gave up/)).toHaveLength(1);
     expect(screen.queryByText(/Try sending it again/i)).toBeNull();
+  });
+
+  it("says on the owner's return that a Stop pressed there was not confirmed (TASK-4293)", async () => {
+    heldTurn();
+    await mountHermesChat(box);
+    const textarea = screen.getByRole("textbox");
+    fireEvent.change(textarea, { target: { value: "write four files" } });
+    fireEvent.keyDown(textarea, { key: "Enter", shiftKey: false });
+    await waitFor(() => expect(box.chatPosts).toHaveLength(1));
+    let answer!: (value: unknown) => void;
+    box.stopAnswer = new Promise((resolve) => { answer = resolve; });
+    fireEvent.click(screen.getByTitle(translations.en["chat.stop"]));
+    expect(await screen.findByText(translations.en["desktop.liveActivity.stopping"])).toBeTruthy();
+    await waitFor(() => expect(box.stops).toEqual([DESKTOP]));
+
+    await openNewTab();
+    await act(async () => { answer({ stopped: 0, unconfirmed: 1 }); });
+    expect(screen.queryByText(translations.en["chat.stopUnconfirmed"])).toBeNull();
+
+    fireEvent.click(tabs()[0]);
+    expect(await screen.findByText(translations.en["chat.stopUnconfirmed"])).toBeTruthy();
+    expect(screen.queryByText(translations.en["desktop.liveActivity.stopping"])).toBeNull();
+    expect(screen.getByTitle(translations.en["chat.stop"])).toBeTruthy();
   });
 
   it("puts a picture in the conversation that asked for it", async () => {

@@ -902,7 +902,7 @@ export class HermesAdapter implements HarnessAdapter {
     // An install read only now may answer late, with a newer turn of this tab running: this one alone is stopped.
     const turnId = running?.turnId ?? running?.followed;
     const told = await this.stopOnBox(key, turnId, ctx.agent && ctx.install === undefined && turnId ? `${role}&only=1` : role);
-    if (!running) return;
+    if (!running) return told === "unconfirmed" ? told : undefined;
     running.stopping = false;
     // One that never left this page has nothing to confirm.
     if (told !== "taken" && !running.controller.signal.aborted) return "unconfirmed";

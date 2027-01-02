@@ -7839,9 +7839,20 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
     }
     const key = sessionKeyRef.current
     // Hermes takes a moment to end a running command; "Stopped." waits for it.
-    if (runId && !caps.hasLiveConnection) setTurnStatus(t('desktop.liveActivity.stopping'))
+    if (runId && !caps.hasLiveConnection) {
+      setTurnStatus(t('desktop.liveActivity.stopping'))
+      // Its answer may still land whole: shown, and not read out.
+      voiceTurnKeyRef.current = null
+      askedTurnKeyRef.current = null
+    }
     try {
-      if (await adapter.abortTurn() !== 'unconfirmed' || sessionKeyRef.current !== key) return
+      if (await adapter.abortTurn() !== 'unconfirmed') return
+      if (sessionKeyRef.current !== key) {
+        // The owner is in another tab: this one says so when they come back.
+        const left = tabStashRef.current.get(key)
+        if (left) tabStashRef.current.set(key, { ...left, turn: left.turn && { ...left.turn, status: null }, messages: [...(left.messages ?? []), stopUnconfirmedNotice(t, runId)] })
+        return
+      }
       if (runIdRef.current === runId) setTurnStatus(null)
       setMessages(prev => [...prev, stopUnconfirmedNotice(t, runId)])
     } catch (err) {

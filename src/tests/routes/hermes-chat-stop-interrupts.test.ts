@@ -128,10 +128,10 @@ vi.mock("@/lib/harness", async (importOriginal) => ({
   getActiveHarness: async () => "hermes",
 }));
 /** What a box that reads its answers out was asked to say. */
-const voice = vi.hoisted(() => ({ said: [] as string[] }));
+const voice = vi.hoisted(() => ({ said: [] as string[], made: null as Promise<void> | null }));
 vi.mock("@/lib/voice-reply", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/voice-reply")>()), getVoiceAutoReply: async () => true }));
 vi.mock("@/lib/hermes-tts", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/hermes-tts")>()), hermesSpeaksReplies: async () => true }));
-vi.mock("@/lib/harness/hermes-spoken-reply", () => ({ speakHermesReply: async (text: string) => { voice.said.push(text); return null; } }));
+vi.mock("@/lib/harness/hermes-spoken-reply", () => ({ speakHermesReply: async (text: string) => { voice.said.push(text); await voice.made; return null; } }));
 vi.mock("@/lib/harness/hermes-turn-record", () => ({
   withHermesStateHome: (_home: unknown, fn: () => unknown) => fn(),
   readHermesTurn: async () => null,
@@ -193,6 +193,7 @@ const notes = async (key = ONE) => (await readTranscript(50, key)).filter((row) 
 beforeEach(() => {
   who.person = null;
   voice.said.length = 0;
+  voice.made = null;
   box.endsOnInterrupt = true;
   box.calls.length = 0;
   box.running.clear();
@@ -334,6 +335,17 @@ describe("Stop on a Hermes box", () => {
     expect(await notes()).toEqual(["stopped"]);
   });
 
+  it("is unconfirmed too for a page that has not found its running answer again", async () => {
+    box.endsOnInterrupt = false;
+    const { sid } = await page().send("four commands");
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const stopping = page().adapter.abortTurn();
+    await vi.waitFor(() => expect(box.interrupted()).toEqual([sid]));
+    await vi.advanceTimersByTimeAsync(7_000);
+    await expect(stopping).resolves.toBe("unconfirmed");
+  });
+
   it("is unconfirmed when the connection to Hermes is lost before the turn ended", async () => {
     box.endsOnInterrupt = false;
     const { adapter, send } = page();
@@ -467,6 +479,29 @@ describe("closing a chat on a Hermes box", () => {
     vi.useRealTimers();
 
     box.complete(sid, "complete", "All four files are written.");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(await readTranscript(50, OTHER)).toEqual([]);
+  });
+
+  it("does not bring the closed chat back when the clip of its finished answer is made late", async () => {
+    let clipMade = () => {};
+    voice.made = new Promise((resolve) => { clipMade = resolve; });
+    const { adapter, send } = page();
+    const { sid } = await send("four commands", OTHER);
+    box.complete(sid, "complete", "All four files are written.");
+    await vi.waitFor(() => expect(voice.said).toHaveLength(1));
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    let closed = false;
+    const closing = adapter.deleteSession(OTHER, { running: true }).then(() => { closed = true; });
+    await vi.waitFor(async () => {
+      await vi.advanceTimersByTimeAsync(7_000);
+      expect(closed).toBe(true);
+    });
+    await closing;
+    vi.useRealTimers();
+
+    clipMade();
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(await readTranscript(50, OTHER)).toEqual([]);
   });

@@ -38,6 +38,8 @@ let turnIds: unknown[] = [];
 /** The box's answers to the Stops pressed, in order; `{ stopped: 1 }` after them. */
 let stopAnswers: unknown[] = [];
 let stops = 0;
+/** How often the chat asked whether it reads its answers out. */
+let ttsReads = 0;
 /** A Hermes box runs no gateway; asserted, not merely counted. */
 let socketsOpened = 0;
 
@@ -131,6 +133,10 @@ function installFetch() {
     if (url.includes("/setup-api/chat/history")) {
       return { ok: true, json: async () => ({ messages: [{ role: "assistant", text: "Earlier.", timestamp: 1 }] }) };
     }
+    if (url.endsWith("/setup-api/tts")) {
+      ttsReads += 1;
+      return { ok: true, json: async () => ({ choice: "auto", autoReply: true, autoPlayAll: true }) };
+    }
     if (url.includes("/setup-api/hermes/chat") && init?.method === "DELETE") {
       stops += 1;
       const answer = stopAnswers.shift() ?? { stopped: 1 };
@@ -177,6 +183,16 @@ async function push(chunk: string | null) {
   await new Promise((r) => setTimeout(r, 0));
 }
 
+/** Ask for something in `Chat`, and press Stop with half of the answer there. */
+async function stopHalfWay(Chat?: typeof ChatPopup | typeof ChatApp) {
+  await send(await mount(Chat), "Write four files");
+  await push(frame("delta", { text: REPLY }));
+  await waitFor(() => expect(occurrences(REPLY)).toBe(1));
+  fireEvent.click(screen.getByTitle("chat.stop"));
+}
+
+const CHATS = [["the desktop chat", ChatPopup], ["the full-page chat", ChatApp]] as const;
+
 /** Hermes ended the stopped turn, and the box says so to the page that reads it. */
 async function boxStopped() {
   await push(frame("stopped", { sessionId: "20260823_190319_3e9e35" }));
@@ -189,6 +205,7 @@ describe("Stop on a Hermes box", () => {
     turnIds = [];
     stopAnswers = [];
     stops = 0;
+    ttsReads = 0;
     socketsOpened = 0;
     resetHarnessCache();
     window.localStorage.clear();
@@ -198,6 +215,7 @@ describe("Stop on a Hermes box", () => {
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
     resetHarnessCache();
   });
@@ -289,16 +307,12 @@ describe("Stop on a Hermes box", () => {
     expect(screen.queryByText(/did not go through|Stopped\./i)).toBeNull();
   });
 
-  it.each([
-    ["the desktop chat", ChatPopup],
-    ["the full-page chat", ChatApp],
-  ])("says Stopped only once the box confirmed it, in %s (TASK-4293)", async (_name, Chat) => {
-    const textarea = await mount(Chat);
-    await send(textarea, "Write four files");
-    await push(frame("delta", { text: REPLY }));
-    fireEvent.click(screen.getByTitle("chat.stop"));
+  it.each(CHATS)("says Stopped only once the box confirmed it, in %s (TASK-4293)", async (_name, Chat) => {
+    await stopHalfWay(Chat);
     await waitFor(() => expect(stops).toBe(1));
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    // Still read after the box took the Stop, so that answer has been handled by now.
+    await push(frame("delta", { text: " And more." }));
+    await waitFor(() => expect(occurrences("And more.")).toBe(1));
     expect(screen.queryByText("chat.stopped")).toBeNull();
 
     await boxStopped();
@@ -308,15 +322,9 @@ describe("Stop on a Hermes box", () => {
     expect(screen.queryByTitle("chat.stop")).toBeNull();
   });
 
-  it.each([
-    ["the desktop chat", ChatPopup],
-    ["the full-page chat", ChatApp],
-  ])("says the assistant may still be working when the box could not confirm, and can be stopped again, in %s (TASK-4293)", async (_name, Chat) => {
+  it.each(CHATS)("says the assistant may still be working when the box could not confirm, and can be stopped again, in %s (TASK-4293)", async (_name, Chat) => {
     stopAnswers = [{ stopped: 0, unconfirmed: 1 }];
-    const textarea = await mount(Chat);
-    await send(textarea, "Write four files");
-    await push(frame("delta", { text: REPLY }));
-    fireEvent.click(screen.getByTitle("chat.stop"));
+    await stopHalfWay(Chat);
     expect(await screen.findByText("chat.stopUnconfirmed")).toBeTruthy();
     expect(screen.queryByText("chat.stopped")).toBeNull();
 
@@ -327,19 +335,13 @@ describe("Stop on a Hermes box", () => {
     expect(screen.queryByTitle("chat.stop")).toBeNull();
   });
 
-  it.each([
-    ["the desktop chat", ChatPopup],
-    ["the full-page chat", ChatApp],
-    // A known limit, decided so for TASK-4293: only the lost connection could take
-    // another interrupt, and a new one could make Hermes carry on. So the button
-    // goes away, and the chat shows the error and that the assistant may still be
-    // working, never "Stopped.".
-  ])("offers no second Stop when the box lost its connection to Hermes, in %s (TASK-4293)", async (_name, Chat) => {
+  // A known limit, decided so for TASK-4293: only the lost connection could take
+  // another interrupt, and a new one could make Hermes carry on. So the button
+  // goes away, and the chat shows the error and that the assistant may still be
+  // working, never "Stopped.".
+  it.each(CHATS)("offers no second Stop when the box lost its connection to Hermes, in %s (TASK-4293)", async (_name, Chat) => {
     stopAnswers = [{ stopped: 0, unconfirmed: 1 }];
-    const textarea = await mount(Chat);
-    await send(textarea, "Write four files");
-    await push(frame("delta", { text: REPLY }));
-    fireEvent.click(screen.getByTitle("chat.stop"));
+    await stopHalfWay(Chat);
     await push(frame("error", { error: "dashboard socket closed (1006)" }));
     await push(null);
 
@@ -348,6 +350,28 @@ describe("Stop on a Hermes box", () => {
     // The turn is no longer this chat's to stop, so the line must not send the owner to a button that is gone.
     await waitFor(() => expect(screen.queryByTitle("chat.stop")).toBeNull());
     expect(translations.en["chat.stopUnconfirmed"]).toMatch(/may still be working\.$/);
+  });
+
+  it.each([["plays the answer's clip", false], ["does not play the clip of an answer that was finished as Stop was pressed", true]])("%s (TASK-4293)", async (_name, stop) => {
+    const play = vi.fn(async () => {});
+    vi.spyOn(window.HTMLMediaElement.prototype, "play").mockImplementation(play);
+    await send(await mount(), "Write four files");
+    await waitFor(() => expect(ttsReads).toBeGreaterThan(0));
+    if (stop) {
+      stopAnswers = [{ stopped: 0 }];
+      fireEvent.click(screen.getByTitle("chat.stop"));
+      await waitFor(() => expect(stops).toBe(1));
+    }
+    await push(frame("done", { text: "Written.\nMEDIA:/home/clawbox/clawbox/data/chat-media/reply.wav", harness: "hermes" }));
+    await push(null);
+
+    expect(await screen.findByText("Written.")).toBeTruthy();
+    if (!stop) await waitFor(() => expect(play).toHaveBeenCalled());
+    else {
+      expect(await screen.findByTestId("chat-audio")).toBeTruthy();
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(play).not.toHaveBeenCalled();
+    }
   });
 
   it("asks for the reply again when the stream ends without finishing and no Stop was pressed", async () => {
