@@ -5387,7 +5387,7 @@ function ChromeDesktopInner() {
         </div>
       )}
       {/* The wake phrase, once there is a chat to call from: the owner's alone, though every user may call, and only with its flag on. */}
-      {ownerApis && settledSessionUser?.isOwner === true && settledSessionUser.wakeWord && <WakeWord />}
+      {ownerApis && settledSessionUser?.isOwner === true && settledSessionUser.wakeWord && <WakeWord phone={isMobile} />}
       {/* Chat tabs in windows of their own — a desktop's: a phone shows one screen at a time. */}
       {ownerApis && settledSessionUser !== undefined && !isMobile && chatWindows.map((entry) => (
         <ChatTabWindow

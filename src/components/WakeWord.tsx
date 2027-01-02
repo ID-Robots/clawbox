@@ -44,11 +44,15 @@ const SIGN: React.CSSProperties = {
 /**
  * The desktop's side of the wake phrase: it listens while the owner has that
  * switched on in this browser and no call is up, asks the chat to call when
- * the phrase is said, and shows that it listens from the first sound that
- * arrives for as long as the microphone is on. A tap on that sign switches it
- * off. Where it cannot listen the sign says why, with a button to try again.
+ * the phrase is said, and shows a microphone from the first sound that arrives
+ * for as long as it is on. A tap on that sign switches it off. Which phrase it
+ * is, the mascot says now and then (Mascot.tsx). Where it cannot listen the
+ * sign says why, with a button to try again.
+ *
+ * On a `phone` the microphone stands in the bar at the bottom (`WakeStop`): a
+ * sign over the page would cover an icon or an app's own buttons there.
  */
-export default function WakeWord() {
+export default function WakeWord({ phone = false }: { phone?: boolean }) {
   const tr = useTr();
   const { on, listening, phrase, round } = useWakePage();
   const trouble = useWakeTrouble();
@@ -88,12 +92,11 @@ export default function WakeWord() {
     return () => navigator.mediaDevices.removeEventListener("devicechange", retryWakeWord);
   }, [listening]);
 
-  if (!on || listening === "off" || listening === "starting") return null;
-  const said = trouble ?? (listening === "press"
-    ? tr("call.wake.press", "Click anywhere, and ClawBox listens for “{phrase}”", { phrase })
-    : tr("call.wake.listening", "Listening for “{phrase}”", { phrase }));
+  const listens = listening === "listening";
+  if (!on || listening === "off" || listening === "starting" || (listens && phone)) return null;
   // Waiting for a press, a tap on the sign starts the listening, so the sign does not offer to stop it.
   const stop = listening === "press" ? null : tr("call.wake.stop", "Stop listening");
+  const said = listens ? null : trouble ?? tr("call.wake.press", "Click anywhere, and ClawBox listens for “{phrase}”", { phrase });
   return (
     // Above the shelf; on a phone, where the composer is there, at the top.
     <div className="fixed inset-x-0 bottom-[66px] mx-auto flex w-fit items-center gap-1.5 max-md:bottom-auto max-md:top-2.5" style={PLACE}>
@@ -103,15 +106,15 @@ export default function WakeWord() {
         onKeyDown={onPress}
         onClick={() => { if (!starts.current) switchWakeWord(false); starts.current = false; }}
         title={stop ?? undefined}
-        aria-label={stop ? `${said}. ${stop}` : said}
+        aria-label={[said, stop].filter(Boolean).join(". ")}
         data-testid="wake-word-sign"
         data-state={listening}
-        className="flex min-w-0 items-center gap-2"
-        style={{ ...SIGN, color: trouble || listening === "press" ? "#fbbf24" : "#fff" }}
+        className={`flex min-w-0 items-center justify-center gap-2 ${listens ? "h-[34px] w-[34px] pointer-coarse:h-11 pointer-coarse:w-11" : ""}`}
+        style={{ ...SIGN, ...(listens ? { padding: 0, borderRadius: "50%", color: "#fff" } : { color: "#fbbf24" }) }}
       >
         <span className="material-symbols-rounded" aria-hidden="true" style={GLYPH}>{trouble ? "mic_off" : "mic"}</span>
-        <span style={{ minWidth: 0 }}>{said}</span>
-        {stop && <span className="material-symbols-rounded" aria-hidden="true" style={GLYPH}>close</span>}
+        {said && <span style={{ minWidth: 0 }}>{said}</span>}
+        {said && stop && <span className="material-symbols-rounded" aria-hidden="true" style={GLYPH}>close</span>}
       </button>
       {/* A page that is not secure stays one. */}
       {trouble && listening !== "insecure" && (
