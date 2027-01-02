@@ -228,7 +228,7 @@ describe("a member of staff's turn", () => {
     spawnMock.mockImplementation(() => {
       throw new Error("spawn stops here");
     });
-    await POST(post({ message: "'/home/owner/a picture.png' what is this?" })).catch(() => undefined);
+    await POST(post({ message: "'/srv/photos/a picture.png' what is this?" })).catch(() => undefined);
     const argv = spawnMock.mock.calls[0][1] as string[];
     const prompt = argv[argv.indexOf("-q") + 1];
     expect(prompt).toContain("what is this?");
