@@ -3732,6 +3732,7 @@ const table: Record<string, string> = {
   "files.unsavedAbout": "Was Sie in {name} geändert haben, ist noch nicht gespeichert.",
   "files.unsavedChanges": "Nicht gespeicherte Änderungen verwerfen?",
   "files.upload": "Hochladen",
+  "files.uploadCut": "Die Datei ist nicht vollständig angekommen und wurde nicht gespeichert. Versuchen Sie es noch einmal.",
   "files.uploadNone": "Es wurde nichts hochgeladen. Versuchen Sie es noch einmal.",
   "files.uploadPart": "Nur {ok} von {total} wurden hochgeladen. Versuchen Sie die anderen noch einmal.",
   "files.uploadStopped": "Vorher hochgeladen: {ok} von {total}.",

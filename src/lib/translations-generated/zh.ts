@@ -3732,6 +3732,7 @@ const table: Record<string, string> = {
   "files.unsavedAbout": "你在 {name} 中的更改尚未保存。",
   "files.unsavedChanges": "放弃未保存的更改？",
   "files.upload": "上传",
+  "files.uploadCut": "文件未完整传输，因此没有保存。请重试。",
   "files.uploadNone": "没有上传任何内容。请重试。",
   "files.uploadPart": "只上传了 {ok}/{total}。请重试其余的文件。",
   "files.uploadStopped": "在此之前已上传：{ok}/{total}。",

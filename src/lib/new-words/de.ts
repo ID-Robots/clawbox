@@ -560,6 +560,7 @@ export const de: Record<string, string> = {
   "files.stillUploading": "Es wird noch hochgeladen. Versuchen Sie es danach noch einmal.",
   "files.chooseHomeOrShared": "Öffnen Sie zuerst Startseite oder Shared und versuchen Sie es dann noch einmal.",
   "files.diskFull": "Zu wenig Speicherplatz. Schaffen Sie auf der Box etwas Platz und versuchen Sie es noch einmal.",
+  "files.uploadCut": "Die Datei ist nicht vollständig angekommen und wurde nicht gespeichert. Versuchen Sie es noch einmal.",
   "files.noAnswer": "Die Box hat nicht geantwortet. Versuchen Sie es noch einmal.",
   "files.notDone": "Das konnte die Box nicht tun. Versuchen Sie es noch einmal.",
   "files.uploadStopped": "Vorher hochgeladen: {ok} von {total}.",

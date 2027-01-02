@@ -55,6 +55,26 @@ describe("gateway-proxy", () => {
     vi.clearAllMocks();
   });
 
+  // TASK-4279: Next hands this route only the first 10 MB of a body.
+  describe("a body past 10 MB", () => {
+    it("is refused in words when declared, and fails on the way to the gateway when not", async () => {
+      const upstream = vi.fn(async (_url: string, init: RequestInit) => {
+        await new Response(init.body).arrayBuffer();
+        return new Response("taken");
+      });
+      vi.stubGlobal("fetch", upstream);
+      const { proxyGatewayRequest } = await import("@/lib/gateway-proxy");
+      const post = (body: string, headers: Record<string, string> = {}) =>
+        proxyGatewayRequest(new NextRequest("http://localhost/api/upload", { method: "POST", body, headers }));
+      const declared = await post("cut", { "content-length": String(12 * 1024 * 1024) });
+      expect(declared.status).toBe(413);
+      expect((await declared.json()).code).toBe("too_large");
+      expect(upstream).not.toHaveBeenCalled();
+      expect((await post("x".repeat(10 * 1024 * 1024 - 100))).status).toBe(502);
+      expect((await post("x".repeat(9 * 1024 * 1024))).status).toBe(200);
+    });
+  });
+
   describe("redirectToSetup", () => {
     it("redirects to setup with allowed host", () => {
       const request = createRequest("http://clawbox.local/", {

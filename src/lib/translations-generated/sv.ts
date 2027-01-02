@@ -3732,6 +3732,7 @@ const table: Record<string, string> = {
   "files.unsavedAbout": "Det du ändrade i {name} är inte sparat än.",
   "files.unsavedChanges": "Kasta bort osparade ändringar?",
   "files.upload": "Ladda upp",
+  "files.uploadCut": "Filen kom inte fram hel och sparades inte. Försök igen.",
   "files.uploadNone": "Inget laddades upp. Försök igen.",
   "files.uploadPart": "Bara {ok} av {total} laddades upp. Försök igen med de andra.",
   "files.uploadStopped": "Uppladdade innan dess: {ok} av {total}.",

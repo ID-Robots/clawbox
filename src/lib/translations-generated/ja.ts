@@ -3732,6 +3732,7 @@ const table: Record<string, string> = {
   "files.unsavedAbout": "{name}の変更はまだ保存されていません。",
   "files.unsavedChanges": "保存していない変更を破棄しますか？",
   "files.upload": "アップロード",
+  "files.uploadCut": "ファイルが最後まで届かなかったため、保存されませんでした。もう一度お試しください。",
   "files.uploadNone": "何もアップロードされませんでした。もう一度お試しください。",
   "files.uploadPart": "{total}件中{ok}件だけアップロードされました。残りをもう一度お試しください。",
   "files.uploadStopped": "それまでにアップロードされた数：{total}件中{ok}件。",

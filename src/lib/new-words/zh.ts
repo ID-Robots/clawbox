@@ -560,6 +560,7 @@ export const zh: Record<string, string> = {
   "files.stillUploading": "仍在上传。请在完成后重试。",
   "files.chooseHomeOrShared": "请先打开“主目录”或“Shared”，然后重试。",
   "files.diskFull": "磁盘空间不足。请在设备上腾出空间，然后重试。",
+  "files.uploadCut": "文件未完整传输，因此没有保存。请重试。",
   "files.noAnswer": "设备没有响应。请重试。",
   "files.notDone": "设备无法完成该操作。请重试。",
   "files.uploadStopped": "在此之前已上传：{ok}/{total}。",

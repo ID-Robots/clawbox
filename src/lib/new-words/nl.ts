@@ -560,6 +560,7 @@ export const nl: Record<string, string> = {
   "files.stillUploading": "Het wordt nog geüpload. Probeer het opnieuw als dat klaar is.",
   "files.chooseHomeOrShared": "Open eerst Persoonlijke map of Shared en probeer het dan opnieuw.",
   "files.diskFull": "Niet genoeg schijfruimte. Maak wat ruimte op de box en probeer het opnieuw.",
+  "files.uploadCut": "Het bestand is niet volledig aangekomen en niet opgeslagen. Probeer het opnieuw.",
   "files.noAnswer": "De box gaf geen antwoord. Probeer het opnieuw.",
   "files.notDone": "De box kon dat niet doen. Probeer het opnieuw.",
   "files.uploadStopped": "Daarvoor geüpload: {ok} van {total}.",

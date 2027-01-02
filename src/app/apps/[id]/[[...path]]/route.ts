@@ -22,6 +22,7 @@ import {
   rewriteInlineFlightStream,
   type AppProxyResolution,
 } from "@/lib/app-proxy";
+import { bodyIsCut, CUT_BODY_MESSAGE, uncutBody } from "@/lib/cut-body";
 import { appStartFailureHtml, appStartFailureText, readAppStartFailure } from "@/lib/app-start-failure";
 import { cookieClaims, hasOwnerSession, personSession } from "@/lib/owner-session";
 import { APP_PROXY_NEXT_URL_HEADER } from "@/lib/app-window";
@@ -267,6 +268,7 @@ async function proxy(request: NextRequest, params: Promise<{ id: string; path?: 
 
   const method = request.method.toUpperCase();
   const hasBody = method !== "GET" && method !== "HEAD";
+  if (hasBody && bodyIsCut(request)) return plain(CUT_BODY_MESSAGE, 413);
   // One controller, two reasons to abort: the app not answering in time
   // (cleared the moment its headers arrive — the body is never cut for
   // being long), and the client going away (kept for the body's lifetime).
@@ -279,7 +281,7 @@ async function proxy(request: NextRequest, params: Promise<{ id: string; path?: 
   const send = () => fetch(url, {
     method,
     headers,
-    body: hasBody ? request.body : undefined,
+    body: hasBody ? uncutBody(request) : undefined,
     // A streamed request body needs this in Node's fetch.
     ...(hasBody ? { duplex: "half" } : {}),
     redirect: "manual",

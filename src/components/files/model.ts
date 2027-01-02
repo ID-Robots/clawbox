@@ -166,6 +166,7 @@ export function refusalWords(t: T, data: { code?: unknown; error?: unknown }): s
     case "upload_in_progress": return t("files.stillUploading");
     case "virtual_root": return t("files.chooseHomeOrShared");
     case "disk_full": return t("files.diskFull");
+    case "upload_incomplete": return t("files.uploadCut");
   }
   switch (data.error) {
     case "Already exists": return t("files.nameTaken");

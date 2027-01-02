@@ -161,6 +161,23 @@ describe("local AI proxy routes", () => {
     expect(mockEndLocalAiUse).toHaveBeenCalledWith("ollama", 0);
   });
 
+  it("refuses a body past the 10 MB that reaches the route, and ends the use (TASK-4279)", async () => {
+    const upstream = vi.fn();
+    vi.stubGlobal("fetch", upstream);
+    const mod = await import("@/app/setup-api/local-ai/ollama/[...path]/route");
+    const response = await mod.POST(
+      new Request("http://localhost/setup-api/local-ai/ollama/api/chat", {
+        method: "POST",
+        headers: authHeaders({ "Content-Length": String(12 * 1024 * 1024) }),
+        body: "cut",
+      }),
+      { params: Promise.resolve({ path: ["api", "chat"] }) },
+    );
+    expect(response.status).toBe(413);
+    expect(upstream).not.toHaveBeenCalled();
+    expect(mockEndLocalAiUse).toHaveBeenCalledWith("ollama", 0);
+  });
+
   it("rejects unauthenticated proxy calls with 401", async () => {
     const upstream = vi.fn();
     vi.stubGlobal("fetch", upstream);

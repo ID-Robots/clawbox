@@ -560,6 +560,7 @@ export const sv: Record<string, string> = {
   "files.stillUploading": "Den laddas fortfarande upp. Försök igen när det är klart.",
   "files.chooseHomeOrShared": "Öppna Hem eller Shared först och försök sedan igen.",
   "files.diskFull": "Inte tillräckligt med diskutrymme. Gör plats på boxen och försök igen.",
+  "files.uploadCut": "Filen kom inte fram hel och sparades inte. Försök igen.",
   "files.noAnswer": "Boxen svarade inte. Försök igen.",
   "files.notDone": "Boxen kunde inte göra det. Försök igen.",
   "files.uploadStopped": "Uppladdade innan dess: {ok} av {total}.",

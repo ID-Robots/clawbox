@@ -101,6 +101,17 @@ afterEach(async () => {
 });
 
 describe("the app proxy", () => {
+  // TASK-4279: Next hands this route only the first 10 MB of a body.
+  it("refuses a body past 10 MB in words, and never hands the app a cut one as whole", async () => {
+    meta("site");
+    const declared = await routes.POST(req("/apps/site/up", { method: "POST", body: "cut", headers: { "content-length": String(12 * 1024 * 1024) } }), ctx("site", ["up"]));
+    expect(declared.status).toBe(413);
+    expect(await declared.text()).toContain("over 10 MB");
+    const undeclared = await routes.POST(req("/apps/site/up", { method: "POST", body: "x".repeat(10 * 1024 * 1024 - 100) }), ctx("site", ["up"]));
+    expect(undeclared.status).toBe(502);
+    expect(seen).toEqual([]);
+  });
+
   it("forwards the path unchanged, with the query, and never the owner's cookie", async () => {
     meta("site");
     const res = await routes.GET(req("/apps/site/api/items?page=2", { cookie: "clawbox_session=secret" }), ctx("site", ["api", "items"]));

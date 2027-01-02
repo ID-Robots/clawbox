@@ -347,6 +347,12 @@ describe("FilesApp — the per-user limits", () => {
     await waitFor(() => expect(screen.getByTestId("files-status")).toHaveTextContent(t("users.limits.homeFull", { used: "9.5 GB", quota: "10 GB" })));
   });
 
+  it("says a file did not arrive whole and was not saved (TASK-4279)", async () => {
+    answers = [{ status: 400, body: { error: "server words", code: "upload_incomplete" } }];
+    await dropFile("video.mp4");
+    await waitFor(() => expect(screen.getByTestId("files-status")).toHaveTextContent(t("files.uploadCut")));
+  });
+
   it("still shows the route's own words for any other refusal", async () => {
     answers = [{ status: 507, body: { error: "Not enough disk space.", code: "disk_full" } }];
     await dropFile("a.bin");
