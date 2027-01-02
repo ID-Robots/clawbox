@@ -29,6 +29,16 @@ function printOf(picture: string): string {
   return [a, b, picture.length].map((one) => (one >>> 0).toString(16)).join("x");
 }
 
+/** Not removed in another window meanwhile: they all keep the one list of the desktop (src/app/page.tsx). */
+function stillHere(picture: string): boolean {
+  try {
+    const list: unknown = JSON.parse(localStorage.getItem("clawbox-custom-wallpapers") ?? "null");
+    return !Array.isArray(list) || list.includes(picture);
+  } catch {
+    return true;
+  }
+}
+
 function useLoginScreen(who: SettledSessionUser) {
   const owner = who !== undefined && who?.isOwner !== false;
   // Null until the box has answered, and for good when it refuses.
@@ -100,7 +110,7 @@ export function LoginWallpaperCheck({ who, wallpaperId, look, pictures, picked, 
     sending.current = sending.current.then(async () => {
       const now = sent.current === one ? await refresh() : null;
       // Not on the sign-in screen: the picture stays in this browser. No answer: the box refuses it itself, and that is said.
-      if (sent.current !== one || now?.wallpaper === false) return;
+      if (sent.current !== one || now?.wallpaper === false || !stillHere(one.picture)) return;
       // Another picture takes the same number: the one before it is not shown until this one is there.
       if (now?.picture === one.id) await save({ id: one.id, picture: null, print: printOf(one.picture), count: now.count });
       const copy = sent.current === one ? await wallpaperCopy(one.picture).catch(() => null) : null;

@@ -27,8 +27,9 @@ let file: typeof import("@/app/login-api/wallpaper/file/route");
 let stores: Record<Name, Record<string, string>>;
 let who: Name;
 let broken: boolean;
-/** Uploads wait for this, when a test holds one back. */
+/** Uploads, or questions, wait for this when a test holds one back. */
 let held: Promise<void> | null;
+let holds: "upload" | "question";
 /** Requests without an answer yet, but for the one that is held. */
 let asking: number;
 /** `number` or `removed`: what of a removal the box gets last. */
@@ -53,6 +54,7 @@ beforeEach(async () => {
   broken = false;
   asking = 0;
   held = null;
+  holds = "upload";
   late = "number";
   vi.spyOn(Storage.prototype, "getItem").mockImplementation((key) => stores[who][key] ?? null);
   vi.spyOn(Storage.prototype, "setItem").mockImplementation((key, value) => { stores[who][key] = value; });
@@ -64,7 +66,7 @@ beforeEach(async () => {
     return init.method === "POST" ? preferences.POST(request) : new Response("{}");
   };
   vi.stubGlobal("fetch", async (url: string, init: RequestInit = {}) => {
-    if (held && String(init.body).includes("base64")) await held;
+    if (held && (holds === "upload" ? String(init.body).includes("base64") : !init.method)) await held;
     asking++;
     try { return await box(url, init); } finally { asking--; }
   });
@@ -80,13 +82,15 @@ afterEach(() => {
 function Page({ mine, chosen }: { mine: string[]; chosen: string }) {
   const [pictures, setPictures] = useState(mine);
   const [id, setId] = useState(chosen);
+  // Every window of a browser reads the same list.
+  const keep = (next: string[]) => { localStorage.setItem("clawbox-custom-wallpapers", JSON.stringify(next)); setPictures(next); };
   const save = (body: object) => { void fetch("/setup-api/preferences", { method: "POST", body: JSON.stringify(body) }).catch(() => {}); };
   const ui = {
     wallpapers: [{ id: "hermes", name: "Hermes", image: "/hermes.jpeg" }], customWallpapers: pictures, wallpaperId: id,
     onWallpaperChange: (next: string) => { setId(next); save({ wp_id: next }); },
     onCustomWallpaperDelete: (index: number) => {
       const left = wallpaperIdAfterDelete(id, index, pictures, "hermes");
-      setPictures(pictures.filter((_, i) => i !== index));
+      keep(pictures.filter((_, i) => i !== index));
       if (left !== id) { setId(left); save({ wp_id: left, picked: false }); }
     },
     wpFit: "fill", wpOpacity: 50, wpOpacityUnset: true, wpBgColor: "#000000", mascotHidden: false,
@@ -180,8 +184,24 @@ describe("the owner in two browsers", () => {
     expect(await shown()).toBe(before);
     expect(document.querySelector("[data-testid=login-screen-unsaved]")).toBeNull();
     if (!what.startsWith("removed")) return;
+    // The window that still lists it does not bring it back: the browser has it no more.
     await laptop.pick(0);
-    expect(await shown()).toBe("red");
+    expect(await shown()).toBeNull();
+  });
+
+  it("a photo whose question is still on its way when it is removed in another window is not sent", async () => {
+    const laptop = await open("laptop", ["red"]);
+    await laptop.tick();
+    const other = await open("laptop", ["red"]);
+    let release = () => {};
+    holds = "question";
+    held = new Promise((resolve) => { release = resolve; });
+    await laptop.pick(0);
+    held = null;
+    await other.remove(0);
+    release();
+    await settle();
+    expect(await shown()).toBeNull();
   });
 
   it("a photo picked just before another one is removed is shown", async () => {
