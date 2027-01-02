@@ -512,6 +512,14 @@ export function stoppedMarker(): ChatMessage {
 }
 
 /**
+ * The line for a Stop the box did not confirm (TASK-4293): it never said that
+ * the turn stopped, so the chat must not say it either.
+ */
+function stopUnconfirmedNotice(t: (key: string) => string): ChatMessage {
+  return { role: 'system', text: t('chat.stopUnconfirmed'), timestamp: Date.now(), variant: 'notice' }
+}
+
+/**
  * The status line under a running turn: when it started (the clock counts from
  * here), what the harness last said it was doing, the spinner verb picked for
  * it, and whether the model has been heard from. Kept with a tab its owner
@@ -7816,15 +7824,22 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
       const key = sessionKeyRef.current
       if (!held || held.sent) stoppedAwayRef.current.set(runId, key)
       endMissedRunRef.current({ runId, key })
-      setMessages(prev => [...prev, stoppedMarker()])
+      // A Hermes box that cannot be told may be working on.
+      const confirmed = caps.hasLiveConnection || (held && !held.sent)
+      setMessages(prev => [...prev, confirmed ? stoppedMarker() : stopUnconfirmedNotice(t)])
       return
     }
+    const key = sessionKeyRef.current
+    // Hermes takes a moment to end a running command; "Stopped." waits for it.
+    if (runId && !caps.hasLiveConnection) setTurnStatus(t('desktop.liveActivity.stopping'))
     try {
-      await adapter.abortTurn()
+      if (await adapter.abortTurn() !== 'unconfirmed' || sessionKeyRef.current !== key) return
+      if (runIdRef.current === runId) setTurnStatus(null)
+      setMessages(prev => [...prev, stopUnconfirmedNotice(t)])
     } catch (err) {
       console.warn('[chat] abort failed:', err)
     }
-  }, [adapter, away, retryAhead])
+  }, [adapter, away, retryAhead, caps.hasLiveConnection, t])
 
   // `provider` is the UI id of the ROW the pick came from, and it is the only
   // thing that can say a `openai/<id>` pick is the ChatGPT subscription rather

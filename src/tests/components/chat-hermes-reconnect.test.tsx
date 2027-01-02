@@ -179,6 +179,9 @@ describe.each([
     await type("Tell me a story");
     await boxGone();
     await act(async () => { fireEvent.click(screen.getByTitle("chat.stop")); });
+    // Nobody could tell the box yet, so nothing says it stopped (TASK-4293).
+    expect(screen.getByText("chat.stopUnconfirmed")).toBeVisible();
+    expect(screen.queryByText("chat.stopped")).toBeNull();
     box.up = true;
     await advance(20_000);
     expect(posts).toHaveLength(1);

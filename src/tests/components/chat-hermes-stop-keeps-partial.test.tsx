@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { StrictMode } from "react";
 import { fireEvent, render, screen, waitFor } from "@/tests/helpers/test-utils";
+import ChatApp from "@/components/ChatApp";
 import ChatPopup from "@/components/ChatPopup";
 import { resetHarnessCache } from "@/lib/client-harness";
 
@@ -33,6 +34,9 @@ const REPLY = "Half an answer before the owner pressed Stop.";
 let releaseChunk: ((chunk: string | null) => void) | null = null;
 /** The ids the messages were sent under, in order. */
 let turnIds: unknown[] = [];
+/** The box's answers to the Stops pressed, in order; `{ stopped: 1 }` after them. */
+let stopAnswers: unknown[] = [];
+let stops = 0;
 /** A Hermes box runs no gateway; asserted, not merely counted. */
 let socketsOpened = 0;
 
@@ -52,13 +56,11 @@ function frame(event: string, data: unknown): string {
  * An SSE Response whose chunks are handed out one `releaseChunk` at a time —
  * and which HONOURS the abort signal.
  *
- * That second half is the whole fixture. A fake reader that ignores the signal
- * turns Stop into "the stream ended without a `done` frame", which the adapter
- * reports as an UPSTREAM failure, not an abort — so a test written against it
- * exercises the error branch while claiming to test the abort branch, and a
- * "shows no error line" assertion passes over a DOM that contains one. A real
- * browser rejects the pending `read()` with an `AbortError` the moment the
- * fetch is aborted, and that is what this does.
+ * That second half is the whole fixture. A real browser rejects the pending
+ * `read()` with an `AbortError` the moment the fetch is aborted, and that is
+ * what this does — so a page that stops reading on its own word, before the box
+ * said that the turn stopped, is caught saying "Stopped." (TASK-4293). The box
+ * says it with the `stopped` frame (`boxStopped`).
  */
 function pacedStream(signal?: AbortSignal | null): Response {
   const encoder = new TextEncoder();
@@ -128,6 +130,11 @@ function installFetch() {
     if (url.includes("/setup-api/chat/history")) {
       return { ok: true, json: async () => ({ messages: [{ role: "assistant", text: "Earlier.", timestamp: 1 }] }) };
     }
+    if (url.includes("/setup-api/hermes/chat") && init?.method === "DELETE") {
+      stops += 1;
+      const answer = stopAnswers.shift() ?? { stopped: 1 };
+      return { ok: true, status: 200, json: async () => answer };
+    }
     if (url.includes("/setup-api/hermes/chat")) {
       if (init?.method === "POST") turnIds.push((JSON.parse(String(init.body)) as { turnId?: unknown }).turnId);
       return pacedStream(init?.signal);
@@ -141,13 +148,13 @@ function occurrences(needle: string): number {
   return (document.body.textContent ?? "").split(needle).length - 1;
 }
 
-async function mount() {
+async function mount(Chat: typeof ChatPopup | typeof ChatApp = ChatPopup) {
   // Under StrictMode, so the "exactly once" case below actually pins the
   // TASK-703 regression: React double-invokes updaters there, and an append
   // moved back inside one would put the fragment on screen twice.
   render(
     <StrictMode>
-      <ChatPopup isOpen onClose={() => {}} />
+      <Chat isOpen onClose={() => {}} />
     </StrictMode>,
   );
   const textarea = await screen.findByRole("textbox");
@@ -169,10 +176,18 @@ async function push(chunk: string | null) {
   await new Promise((r) => setTimeout(r, 0));
 }
 
+/** Hermes ended the stopped turn, and the box says so to the page that reads it. */
+async function boxStopped() {
+  await push(frame("stopped", { sessionId: "20260823_190319_3e9e35" }));
+  await push(null);
+}
+
 describe("Stop on a Hermes box", () => {
   beforeEach(() => {
     releaseChunk = null;
     turnIds = [];
+    stopAnswers = [];
+    stops = 0;
     socketsOpened = 0;
     resetHarnessCache();
     window.localStorage.clear();
@@ -192,12 +207,9 @@ describe("Stop on a Hermes box", () => {
     await push(frame("delta", { text: REPLY }));
     await waitFor(() => expect(occurrences(REPLY)).toBe(1));
 
-    // The Stop button, which is only on screen while a turn is running. It
-    // aborts the adapter's fetch, the body's pending read rejects with an
-    // `AbortError` exactly as a browser's does, and the turn ends as
-    // `HarnessError('aborted')` — no `push` needed, and none given: a stream
-    // this test ended by hand would be the OTHER failure (see the case below).
+    // The Stop button, which is only on screen while a turn is running.
     fireEvent.click(screen.getByTitle("chat.stop"));
+    await boxStopped();
 
     // The turn is over — the streaming bubble is gone, so anything still on
     // screen is a transcript entry.
@@ -238,6 +250,7 @@ describe("Stop on a Hermes box", () => {
     await send(textarea, "Tell me a story");
     await push(frame("delta", { text: REPLY }));
     fireEvent.click(screen.getByTitle("chat.stop"));
+    await boxStopped();
 
     await waitFor(() => expect(screen.queryByTitle("chat.stop")).toBeNull());
     const answer = await screen.findByText(REPLY);
@@ -255,6 +268,7 @@ describe("Stop on a Hermes box", () => {
     const textarea = await mount();
     await send(textarea, "Tell me a story");
     fireEvent.click(screen.getByTitle("chat.stop"));
+    await boxStopped();
 
     await waitFor(() => expect(screen.queryByTitle("chat.stop")).toBeNull());
     expect(await screen.findByText("chat.stopped")).toBeTruthy();
@@ -266,14 +280,50 @@ describe("Stop on a Hermes box", () => {
     await send(textarea, "Tell me a story");
     await push(frame("delta", { text: REPLY }));
     fireEvent.click(screen.getByTitle("chat.stop"));
+    await boxStopped();
 
     await waitFor(() => expect(screen.queryByTitle("chat.stop")).toBeNull());
-    // No notice of ANY wording. The first cut of this file ended the stream by
-    // hand instead of letting the abort reject the read, so the adapter
-    // reported "The reply was cut off before it finished." and this assertion
-    // passed straight over it.
+    // No notice of ANY wording.
     expect(screen.queryByText(/^Error: /)).toBeNull();
     expect(screen.queryByText(/did not go through|Stopped\./i)).toBeNull();
+  });
+
+  it.each([
+    ["the desktop chat", ChatPopup],
+    ["the full-page chat", ChatApp],
+  ])("says Stopped only once the box confirmed it, in %s (TASK-4293)", async (_name, Chat) => {
+    const textarea = await mount(Chat);
+    await send(textarea, "Write four files");
+    await push(frame("delta", { text: REPLY }));
+    fireEvent.click(screen.getByTitle("chat.stop"));
+    await waitFor(() => expect(stops).toBe(1));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.queryByText("chat.stopped")).toBeNull();
+
+    await boxStopped();
+    expect(await screen.findByText("chat.stopped")).toBeTruthy();
+    expect(occurrences(REPLY)).toBe(1);
+    expect(screen.queryByText("chat.stopUnconfirmed")).toBeNull();
+    expect(screen.queryByTitle("chat.stop")).toBeNull();
+  });
+
+  it.each([
+    ["the desktop chat", ChatPopup],
+    ["the full-page chat", ChatApp],
+  ])("says the assistant may still be working when the box could not confirm, and can be stopped again, in %s (TASK-4293)", async (_name, Chat) => {
+    stopAnswers = [{ stopped: 1, unconfirmed: 1 }];
+    const textarea = await mount(Chat);
+    await send(textarea, "Write four files");
+    await push(frame("delta", { text: REPLY }));
+    fireEvent.click(screen.getByTitle("chat.stop"));
+    expect(await screen.findByText("chat.stopUnconfirmed")).toBeTruthy();
+    expect(screen.queryByText("chat.stopped")).toBeNull();
+
+    fireEvent.click(screen.getByTitle("chat.stop"));
+    await waitFor(() => expect(stops).toBe(2));
+    await boxStopped();
+    expect(await screen.findByText("chat.stopped")).toBeTruthy();
+    expect(screen.queryByTitle("chat.stop")).toBeNull();
   });
 
   it("asks for the reply again when the stream ends without finishing and no Stop was pressed", async () => {

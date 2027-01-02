@@ -964,7 +964,7 @@ async function settledTurnResponse(
     }
     return NextResponse.json(frame.data);
   }
-  if (frame?.event === "stopped") return new NextResponse(null, { status: 499 });
+  if (frame?.event === "stopped") return NextResponse.json(frame.data, { status: 499 });
   if (frame?.event === "error") return NextResponse.json(frame.data, { status: 502 });
   return NextResponse.json({ error: "Hermes chat failed" }, { status: 502 });
 }
@@ -989,10 +989,15 @@ async function runStreamedTurn(
   // already been shown (see the abort branch below).
   let streamed = "";
   let usageBefore: ReadonlySet<string> | null = null;
+  // The session the conversation goes on in after a Stop (TASK-4293): this
+  // turn's, which Hermes stores with the prompt. One created for a turn that
+  // was stopped before its prompt went out was never stored.
+  let stoppedOn = threaded;
   try {
     // Inside the `try`: a throw here used to be the stream's own problem,
     // and now it would be an unhandled rejection on a turn nobody awaits.
     usageBefore = requestNamedProvider ? null : await readHermesUsageMarks(threaded);
+    if (live.signal.aborted) stoppedOn = fallbackSessionId;
     const final = await turn.run(
       (chunk) => {
         streamed += chunk;
@@ -1043,14 +1048,17 @@ async function runStreamedTurn(
           }
         }
       },
+      () => live.stopUnconfirmed(),
     );
-    if (live.signal.aborted) {
+    if (live.cleared) {
+      send("stopped", {});
+    } else if (live.signal.aborted) {
       // Stopped in the moment between the transport's last frame and the
       // settle — which can take a while (the record, a spoken clip). The owner
       // has been shown the stop, so the record says so too, and nothing more
       // is spent on an answer they stopped.
-      await recordStoppedTurn(sessionKey, streamed);
-      send("stopped", {});
+      await recordStoppedTurn(sessionKey, streamed, stoppedOn);
+      send("stopped", { sessionId: stoppedOn });
     } else if (final.status === "error") {
       // The dashboard's `payload.error` is Python-authored text off a
       // socket, no different in kind from the CLI's stderr — so it takes
@@ -1100,9 +1108,13 @@ async function runStreamedTurn(
     // the parser unchanged — nothing in them looks like a traceback or a
     // path — so one treatment is right for both.
     const raw = err instanceof Error ? err.message : "";
-    // Not for an abort: the socket died because the customer pressed Stop,
-    // and a journal line per cancelled turn is noise, not diagnosis.
+    // Not for an abort: the customer pressed Stop, and a journal line per
+    // cancelled turn is noise, not diagnosis.
     if (raw && !isAbort(err)) console.error("[hermes chat] dashboard stream failed", raw);
+    if (live.cleared) {
+      send("stopped", {});
+      return;
+    }
     const detail = await turnFailureDetail(raw);
     // ── Silence is not failure: ask the agent before saying so ─────────
     //
@@ -1158,8 +1170,7 @@ async function runStreamedTurn(
       }
     }
     // A failure is recorded too — see the non-streaming path's note. The one
-    // exception is a caller who hung up: the socket dies as a consequence of
-    // their own Stop, and their unanswered question is already recorded.
+    // exception is the owner's own Stop, which Hermes confirmed.
     if (!isAbort(err)) {
       await appendTranscript({
         role: "system",
@@ -1175,9 +1186,9 @@ async function runStreamedTurn(
       // two records here a reload showed the bare question, as if the
       // reply had been lost. `stopped` tells whoever is still attached —
       // another window on the same chat — that this was a Stop and not a
-      // dropped stream.
-      await recordStoppedTurn(sessionKey, streamed);
-      send("stopped", {});
+      // dropped stream, and names the session the next message continues.
+      await recordStoppedTurn(sessionKey, streamed, stoppedOn);
+      send("stopped", { sessionId: stoppedOn });
     }
   } finally {
     turn.close();
@@ -1214,14 +1225,15 @@ function isAbort(err: unknown): boolean {
 /**
  * Write down a turn the owner stopped: whatever part of the answer had been
  * streamed to them, then a `stopped` marker the chat words in its own
- * language. Never throws — the request is already gone, and a transcript that
+ * language, with the Hermes session the turn ran on, which a reloaded page
+ * resumes. Never throws — the request is already gone, and a transcript that
  * cannot be written must not turn a Stop into an unhandled rejection.
  */
-async function recordStoppedTurn(sessionKey: string, partial: string): Promise<void> {
+async function recordStoppedTurn(sessionKey: string, partial: string, sessionId = ""): Promise<void> {
   try {
     const kept = partial.trim();
     if (kept) await appendTranscript({ role: "assistant", text: kept, timestamp: Date.now() }, sessionKey);
-    await appendTranscript({ role: "system", text: "Stopped.", timestamp: Date.now(), variant: "stopped" }, sessionKey);
+    await appendTranscript({ role: "system", text: "Stopped.", timestamp: Date.now(), variant: "stopped", ...(sessionId ? { sessionId } : {}) }, sessionKey);
   } catch (err) {
     console.error("[hermes chat] could not record a stopped turn", err instanceof Error ? err.message : err);
   }
@@ -1328,14 +1340,16 @@ async function listenerSession(request: Request): Promise<LiveTurnListenerOption
   return { stillSignedIn: async () => (await personSession(request)) !== null };
 }
 
-// DELETE /setup-api/hermes/chat?sessionKey=…[&turnId=…[&only=1]] → { stopped }
+// DELETE /setup-api/hermes/chat?sessionKey=…[&turnId=…[&only=1]] → { stopped[, unconfirmed] }
 //
 // The owner's Stop. The ONLY thing that ends a running turn early: a request
-// going away (a reload, a closed window) no longer does. Answers once the
-// stopped turn has written down what was streamed and the "Stopped." marker,
-// within `STOP_SETTLE_TIMEOUT_MS`, so a caller that deletes the conversation
-// next cannot have that write land after it. Every turn under the key is
-// stopped; with `only=1` (Live activity, whose row shows one turn) the named one.
+// going away (a reload, a closed window) no longer does. Answers once Hermes
+// confirmed it and the stopped turn has written down what was streamed and the
+// "Stopped." marker, within `STOP_SETTLE_TIMEOUT_MS`, so a caller that deletes
+// the conversation next cannot have that write land after it. `unconfirmed`
+// counts the turns Hermes did not confirm, which may still be working. Every
+// turn under the key is stopped; with `only=1` (Live activity, whose row shows
+// one turn) the named one.
 export async function DELETE(request: Request) {
   if (!isSameOriginRequest(request)) {
     return NextResponse.json({ error: "This can only be done from this ClawBox's own pages.", code: "cross_origin" }, { status: 403 });
@@ -1370,8 +1384,8 @@ export async function DELETE(request: Request) {
     roleChanged = namedInstall(params.get("install")) !== admitted.install;
   }
   try {
-    const stopped = await stopLiveTurns(which.key, { turnId, onlyNamed: roleChanged || params.get("only") === "1" });
-    return NextResponse.json({ stopped, ...(roleChanged ? { roleChanged } : {}) });
+    const { stopped, unconfirmed } = await stopLiveTurns(which.key, { turnId, onlyNamed: roleChanged || params.get("only") === "1" });
+    return NextResponse.json({ stopped, ...(unconfirmed ? { unconfirmed } : {}), ...(roleChanged ? { roleChanged } : {}) });
   } finally {
     release();
   }
@@ -1854,7 +1868,7 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold, claim: { relea
     if (listening.stillSignedIn && !(await listening.stillSignedIn())) {
       return NextResponse.json({ error: "Authentication required" }, { status: 401, headers: sessionExpiredHeaders() });
     }
-    await stopLiveTurns(sessionKey);
+    await stopLiveTurns(sessionKey, { clearing: true });
     try {
       await clearTranscript(sessionKey, { keepResets: true });
     } catch (err) {

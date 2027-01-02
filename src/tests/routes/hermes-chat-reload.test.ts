@@ -18,8 +18,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  *     the turn it names did.
  *
  * The fake transport keeps the REAL one's abort contract: an abort of the
- * signal the turn was opened with rejects `run` with an AbortError
- * (hermes-dashboard-turn.ts, `onAbort`). A fake that ignored its signal would
+ * signal the turn was opened with rejects `run` with an AbortError, once Hermes
+ * confirmed it (hermes-dashboard-turn.ts, `onStop`). A fake that ignored its signal would
  * pass on the unfixed route too.
  */
 

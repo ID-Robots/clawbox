@@ -929,6 +929,7 @@ const table: Record<string, string> = {
   "chat.step.failed": "失敗",
   "chat.step.label": "{app}：{action}",
   "chat.stop": "停止",
+  "chat.stopUnconfirmed": "アシスタントが停止したことをまだ確認できません。まだ作業中の可能性があります。もう一度「停止」を押せます。",
   "chat.stopped": "停止しました。",
   "chat.suggest.abilities": "このボックスで何ができる？",
   "chat.suggest.app": "小さなアプリを作って",

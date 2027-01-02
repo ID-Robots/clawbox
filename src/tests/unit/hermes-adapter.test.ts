@@ -231,16 +231,12 @@ describe("HermesAdapter", () => {
   });
 
   it("aborts the in-flight turn when Stop is pressed on the adapter", async () => {
-    let seen: AbortSignal | null = null;
+    let stopped: (res: Response) => void = () => {};
     const fetchImpl = vi.fn(async (_url: unknown, init?: RequestInit) => {
-      seen = (init?.signal as AbortSignal) ?? null;
-      return new Promise<Response>((_resolve, reject) => {
-        init?.signal?.addEventListener("abort", () => {
-          const err = new Error("aborted");
-          err.name = "AbortError";
-          reject(err);
-        });
-      });
+      if (init?.method !== "DELETE") return new Promise<Response>((resolve) => { stopped = resolve; });
+      // The box ends the turn, and answers the request that sent it.
+      stopped({ ok: false, status: 499, json: async () => ({}) } as unknown as Response);
+      return { ok: true, status: 200, json: async () => ({ stopped: 1 }) } as unknown as Response;
     });
     const adapter = new HermesAdapter(
       caps,
@@ -251,7 +247,6 @@ describe("HermesAdapter", () => {
     const settled = turn.catch((e) => e);
     await adapter.abortTurn();
     expect((await settled as HarnessError).code).toBe("aborted");
-    expect(seen).not.toBeNull();
   });
 
   it("resolves rather than throwing when Stop is pressed with nothing running", async () => {
@@ -623,21 +618,21 @@ describe("HermesAdapter", () => {
     await expect(adapter.patchSessionDefaults({})).rejects.toMatchObject({ code: "unsupported" });
   });
 
-  it("reports a Stop that lands while the body is still being read", async () => {
+  it("reports a read this page gave up while the body was still coming as ended, not as an answer", async () => {
     // The window the defensive body read opened. `readJsonBody` answers `{}`
     // for anything it cannot parse, and an abort mid-read looks exactly like
     // that — so without a check afterwards the turn would resolve as a
     // SUCCESSFUL reply with no text, and the transcript would show the agent
-    // answering nothing instead of the run ending where the user stopped it.
+    // answering nothing instead of the run ending where this page let go of it.
     // A holder, because the response body has to reach back into the adapter
-    // that is asking for it — the Stop happens DURING the read.
+    // that is asking for it — the page goes away DURING the read.
     const held: { adapter?: HermesAdapter } = {};
     const fetchImpl = vi.fn(async () => ({
       ok: true,
       status: 200,
       json: async () => {
-        // Stop pressed after the headers, before the body parses.
-        void held.adapter?.abortTurn();
+        // The page goes away after the headers, before the body parses.
+        held.adapter?.disconnect();
         throw new Error("The user aborted a request.");
       },
     }) as unknown as Response);

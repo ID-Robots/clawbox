@@ -68,6 +68,17 @@ function held(init?: RequestInit): Promise<Response> {
 
 type Call = { url: string; method: string; body?: Record<string, unknown>; accept?: string };
 
+/** A box whose turn runs until it is told to stop, and is answered then, with `end`. */
+function runsUntilStopped(end: () => Response = () => json({ sessionId: SESSION }, 499)) {
+  let stop = () => {};
+  const stopped = new Promise<Response>((resolve) => { stop = () => resolve(end()); });
+  return (call: Call) => {
+    if (!isStop(call)) return stopped;
+    stop();
+    return json({ stopped: 1 });
+  };
+}
+
 function makeAdapter(route: (call: Call, init?: RequestInit) => Response | Promise<Response>, role: { agent?: string; install?: number; readInstall?: () => Promise<number | undefined> } = {}) {
   const calls: Call[] = [];
   const fetchImpl = vi.fn(async (input: unknown, init?: RequestInit) => {
@@ -144,7 +155,7 @@ describe("following a turn the box is still running", () => {
   });
 
   it("is what Stop reaches while it is followed: the read ends, and the box is told", async () => {
-    const { adapter, calls } = makeAdapter((call, init) => (isStop(call) ? json({ stopped: 1 }) : held(init)));
+    const { adapter, calls } = makeAdapter(runsUntilStopped(() => sse([frame("stopped", { sessionId: SESSION })])));
     const following = adapter.attachLiveTurn().catch((e) => e);
     await vi.waitFor(() => expect(calls.some(isAttach)).toBe(true));
     await adapter.abortTurn();
@@ -178,7 +189,7 @@ describe("a turn whose answer the page speaks itself", () => {
 
 describe("stopping a turn", () => {
   it("sends the turn's id with it, and names it in the Stop", async () => {
-    const { adapter, calls } = makeAdapter((call, init) => (isStop(call) ? json({ stopped: 1 }) : held(init)));
+    const { adapter, calls } = makeAdapter(runsUntilStopped());
     const turn = adapter.sendTurn({ text: "Write me a story", attachments: [], idempotencyKey: "turn-abc_1" }).catch((e) => e);
     await vi.waitFor(() => expect(calls.some((c) => c.method === "POST")).toBe(true));
     expect(calls.find((c) => c.method === "POST")?.body).toMatchObject({ turnId: "turn-abc_1" });
@@ -190,6 +201,11 @@ describe("stopping a turn", () => {
     ]);
   });
 
+  it("says that the box could not confirm a Stop, also one delivered late for a turn it names (TASK-4293)", async () => {
+    const { adapter } = makeAdapter(() => json({ stopped: 1, unconfirmed: 1 }));
+    await expect(adapter.abortTurn({ sessionKey: "desktop", turnId: "turn-abc_1" })).resolves.toBe("unconfirmed");
+  });
+
   it("never sends an id the route would refuse", async () => {
     const { adapter, calls } = makeAdapter(() => json({ text: "ok", sessionId: SESSION }));
     await adapter.sendTurn({ text: "hi", attachments: [], idempotencyKey: "../../etc/passwd" });
@@ -197,7 +213,7 @@ describe("stopping a turn", () => {
   });
 
   it("an agent role's tab names its agent and the install it was opened on, in its turns and in its Stop (TASK-3711)", async () => {
-    const { adapter, calls, setKey } = makeAdapter((call, init) => (isStop(call) ? json({ stopped: 1 }) : held(init)), { agent: "clawbox-role-research", install: 1700000000000 });
+    const { adapter, calls, setKey } = makeAdapter(runsUntilStopped(), { agent: "clawbox-role-research", install: 1700000000000 });
     setKey("desktop-abc123def456");
     const turn = adapter.sendTurn({ text: "Write me a story", attachments: [], idempotencyKey: "turn-r1" }).catch((e) => e);
     await vi.waitFor(() => expect(calls.some((c) => c.method === "POST")).toBe(true));
@@ -232,18 +248,19 @@ describe("stopping a turn", () => {
 
   it("a Stop whose install is read late names its own turn alone, so a newer one of the tab goes on", async () => {
     let answer = (_install: number) => {};
-    const { adapter, calls, setKey } = makeAdapter((call, init) => (isStop(call) ? json({ stopped: 1 }) : held(init)), {
+    const { adapter, calls, setKey } = makeAdapter(runsUntilStopped(), {
       agent: "clawbox-role-research",
       readInstall: () => new Promise<number>((resolve) => { answer = resolve; }),
     });
     setKey("desktop-abc123def456");
     const turn = adapter.sendTurn({ text: "Write me a story", attachments: [], idempotencyKey: "turn-r1" }).catch((e) => e);
     await vi.waitFor(() => expect(calls.some((c) => c.method === "POST")).toBe(true));
-    await adapter.abortTurn();
-    await turn;
+    const stopping = adapter.abortTurn();
+    await new Promise((resolve) => setTimeout(resolve, 0));
     expect(calls.some(isStop)).toBe(false);
     answer(1766);
-    await vi.waitFor(() => expect(calls.some(isStop)).toBe(true));
+    await stopping;
+    await turn;
     expect(calls.filter(isStop).map((c) => c.url)).toEqual(["/setup-api/hermes/chat?sessionKey=desktop-abc123def456&turnId=turn-r1&agent=clawbox-role-research&install=1766&only=1"]);
   });
 

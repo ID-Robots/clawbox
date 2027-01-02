@@ -99,7 +99,7 @@ export interface LocalAiLongChatOptions {
   noteSystem: (key: string, text: string) => void;
   /** "Conversation shortened for the local model." in the owner's language. */
   shortenedText: string;
-  abortTurn: () => Promise<void> | void;
+  abortTurn: () => Promise<unknown> | void;
   fetchImpl?: typeof fetch;
 }
 

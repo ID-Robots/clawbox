@@ -554,7 +554,7 @@ export async function clearTranscript(key: string = DESKTOP_TRANSCRIPT_KEY, { ke
   // and one admitted a moment earlier is running (the chat route checks and
   // registers it in one step), so it is stopped before its lines are removed.
   clears().set(key, transcriptClears(key) + 1);
-  await stopLiveTurns(key);
+  await stopLiveTurns(key, { clearing: true });
   const resets = keepResets
     ? (await fsp.readFile(transcriptPath(key), "utf8").catch(() => "")).split("\n").filter((line) => line.startsWith(RESET_LINE)).slice(-MAX_KEPT_RESETS)
     : [];

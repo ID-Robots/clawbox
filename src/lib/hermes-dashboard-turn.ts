@@ -356,6 +356,16 @@ export type DashboardActivity =
   /** That question expired; nothing can be answered against `requestId` now. */
   | { kind: "clarifyExpire"; requestId: string };
 
+/**
+ * How long Hermes has to confirm a Stop (TASK-4293).
+ *
+ * `session.interrupt` is answered at once, but that only says the request was
+ * taken; what proves nothing runs any more is the turn's own end. Hermes takes
+ * up to three seconds to end the command that is running (SIGTERM, a second,
+ * SIGKILL), and looks for a Stop every five while it still builds the agent.
+ */
+export const STOP_CONFIRM_TIMEOUT_MS = 6_000;
+
 /** Bound on the handshake itself, which is local and answers in milliseconds. */
 const CONNECT_TIMEOUT_MS = 8_000;
 
@@ -458,6 +468,7 @@ export interface DashboardTurnRequest {
    * A member of staff approves nothing on the box's behalf.
    */
   readonly denyApprovals?: boolean;
+  /** The owner's Stop: interrupts the turn inside Hermes, in this session alone. */
   readonly signal?: AbortSignal;
   /**
    * Told WHY, when the turn could not be opened and null comes back.
@@ -589,6 +600,8 @@ export interface DashboardTurn {
   run(
     onDelta: (chunk: string) => void,
     onActivity?: (activity: DashboardActivity) => void,
+    /** Hermes did not confirm the Stop in time. The turn is read on; gives the signal the next Stop fires. */
+    onStopUnconfirmed?: () => AbortSignal,
   ): Promise<DashboardTurnFinal>;
   /**
    * Answer a pending clarify. Resolves when the gateway acknowledges.
@@ -1420,6 +1433,7 @@ export async function openDashboardTurn(request: DashboardTurnRequest): Promise<
       async run(
         onDelta: (chunk: string) => void,
         onActivity?: (activity: DashboardActivity) => void,
+        onStopUnconfirmed?: () => AbortSignal,
       ): Promise<DashboardTurnFinal> {
         if (started) throw new Error("this turn has already run");
         started = true;
@@ -1433,16 +1447,32 @@ export async function openDashboardTurn(request: DashboardTurnRequest): Promise<
           close();
           throw new DOMException("aborted", "AbortError");
         }
-        // Name the abort BEFORE closing. Closing alone made `run` reject with
-        // `dashboard socket closed (<code>)`, which the route's `isAbort` check
-        // cannot match — so a user pressing Stop was recorded in the customer's
-        // transcript as a failed turn. `isAbort` tests for a real DOMException,
-        // which is why this is not a plain Error with the name set.
-        const onAbort = () => {
-          fail(new DOMException("aborted", "AbortError") as unknown as Error);
-          close();
+        // ── The owner's Stop (TASK-4293) ───────────────────────────────────
+        //
+        // Closing this socket never stopped anything: Hermes parks the session
+        // of a client that went away and lets its turn run on, tools and all
+        // (tui_gateway/session_lifecycle.py `_schedule_ws_orphan_reap`). Its own
+        // Stop is `session.interrupt` (tui_gateway/methods_session_interrupt.py):
+        // no further tool starts, the running command is ended, and the turn
+        // closes with a `message.complete` of status "interrupted".
+        //
+        // So the turn is read until Hermes ends it, and only then rejects as an
+        // abort — a real DOMException, which is what the route's `isAbort` tells
+        // from a failure. Without that end in time the Stop is unconfirmed: the
+        // turn is read on like any other, and can be stopped again.
+        const stop = { signal: req.signal, asked: false, timer: undefined as ReturnType<typeof setTimeout> | undefined };
+        const onStop = () => {
+          stop.asked = true;
+          socket.send(
+            JSON.stringify({ jsonrpc: "2.0", id: nextRpcId(), method: "session.interrupt", params: { session_id: transportSid } }),
+          );
+          stop.timer = setTimeout(() => {
+            stop.timer = undefined;
+            stop.signal = onStopUnconfirmed?.();
+            stop.signal?.addEventListener("abort", onStop, { once: true });
+          }, STOP_CONFIRM_TIMEOUT_MS);
         };
-        req.signal?.addEventListener("abort", onAbort, { once: true });
+        stop.signal?.addEventListener("abort", onStop, { once: true });
         /**
          * The clarify this turn is currently blocked on, or "".
          *
@@ -1860,6 +1890,8 @@ export async function openDashboardTurn(request: DashboardTurnRequest): Promise<
               }
               case EVENT.messageComplete: {
                 const payload = (frame.params?.payload || {}) as Record<string, unknown>;
+                // Nothing of this turn runs any more: the Stop is confirmed, a late one too.
+                if (stop.timer || (stop.asked && payload.status === "interrupted")) throw new DOMException("aborted", "AbortError");
                 const finalText = typeof payload.text === "string" ? payload.text : answer;
                 const finalReasoning = typeof payload.reasoning === "string" ? payload.reasoning : reasoning;
                 const status = typeof payload.status === "string" ? payload.status : "complete";
@@ -1910,6 +1942,8 @@ export async function openDashboardTurn(request: DashboardTurnRequest): Promise<
                 };
               }
               case EVENT.error: {
+                // Also how Hermes ends a turn stopped before its agent was ready.
+                if (stop.timer) throw new DOMException("aborted", "AbortError");
                 const payload = (frame.params?.payload || {}) as Record<string, unknown>;
                 const message = typeof payload.message === "string" ? payload.message : "";
                 throw new Error(message || "the agent reported an error");
@@ -1947,7 +1981,8 @@ export async function openDashboardTurn(request: DashboardTurnRequest): Promise<
             }
           }
         } finally {
-          req.signal?.removeEventListener("abort", onAbort);
+          clearTimeout(stop.timer);
+          stop.signal?.removeEventListener("abort", onStop);
           close();
         }
       },

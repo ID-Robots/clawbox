@@ -542,9 +542,11 @@ export interface HarnessAdapter {
    * Kill the in-flight turn. Resolves (no-op) when nothing is running.
    * Precondition: `capabilities.canAbortTurn`. With `turn`, that one alone: a
    * Stop pressed while the connection was away, delivered after it. Rejects
-   * when that Stop was not delivered.
+   * when that Stop was not delivered. "unconfirmed": the harness did not say
+   * that it stopped (TASK-4293), so the assistant may still be working; the
+   * turn is followed on, and can be stopped again.
    */
-  abortTurn(turn?: { sessionKey: string; turnId: string }): Promise<void>;
+  abortTurn(turn?: { sessionKey: string; turnId: string }): Promise<void | "unconfirmed">;
 
   /**
    * Make the AGENT forget — not merely blank the view; the caller clears the

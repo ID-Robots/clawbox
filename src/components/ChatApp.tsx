@@ -2213,6 +2213,8 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
   }, [status, retryAhead, heldSends, dispatchSend, adapter, caps.hasLiveConnection])
 
   const abort = useCallback(async () => {
+    // The box did not confirm the Stop, so neither does the chat (TASK-4293).
+    const unconfirmed = () => setMessages(prev => [...prev, { role: 'system', text: t('chat.stopUnconfirmed'), timestamp: Date.now(), variant: 'notice' }])
     // Best effort, as it has always been: a Stop that cannot be delivered leaves
     // the run to finish on its own. Through the adapter so Stop reaches the turn
     // whichever harness is running it — on the gateway a `chat.abort`, on a
@@ -2227,12 +2229,16 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
       pendingSendsRef.current = pendingSendsRef.current.filter(q => q !== held)
       if (!held || held.sent) stoppedAwayRef.current.set(runId, sessionKeyRef.current)
       endMissedRunRef.current({ runId, key: sessionKeyRef.current })
-      setMessages(prev => [...prev, { role: 'system', text: 'Stopped.', timestamp: Date.now(), variant: 'stopped' }])
+      // A Hermes box that cannot be told may be working on.
+      if (caps.hasLiveConnection || (held && !held.sent)) setMessages(prev => [...prev, { role: 'system', text: 'Stopped.', timestamp: Date.now(), variant: 'stopped' }])
+      else unconfirmed()
       return
     }
     if (!adapterRef.current.capabilities.canAbortTurn) return
-    await adapterRef.current.abortTurn()
-  }, [away, retryAhead])
+    const key = sessionKeyRef.current
+    const told = await adapterRef.current.abortTurn()
+    if (told === 'unconfirmed' && sessionKeyRef.current === key) unconfirmed()
+  }, [away, retryAhead, caps.hasLiveConnection, t])
 
   // "Call your assistant" (ChatCall.tsx), as the desktop's chat has it. Without
   // a live connection this page is always on the person's own main thread.
