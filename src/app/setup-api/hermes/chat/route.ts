@@ -1866,8 +1866,9 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold, claim: { relea
       // Filtered down to nothing, it is the built-in list, never `-t ""`.
       const stored = await getStored(COMPUTER_USE_KEY);
       const kept = withoutComputerUse(smallLocalModelToolsets(), computerUseSwitchFromValue(stored))
-        .filter((name) => !person || PERSON_HERMES_TOOLS.toolsets.includes(name));
-      slimToolsets = kept.length ? kept : SMALL_LOCAL_MODEL_TOOLSETS;
+        .filter((name) => !person || (person.toolsets ?? PERSON_HERMES_TOOLS.toolsets).includes(name));
+      // A person left with none has what their own profile says, no `-t` over it.
+      slimToolsets = kept.length ? kept : person ? null : SMALL_LOCAL_MODEL_TOOLSETS;
     }
 
     // Same pairing gate the config POST enforces: a provider must never run a

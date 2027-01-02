@@ -92,6 +92,7 @@ vi.mock("@/lib/user-limits-server", async (importOriginal) => ({
 }));
 
 import { POST } from "@/app/setup-api/hermes/chat/route";
+import { getModelOptions } from "@/lib/hermes-model-options";
 
 const HOME = "/h/.hermes/profiles/clawbox-person-maria";
 const THEIRS = { profile: "clawbox-person-maria", home: HOME, folder: `${HOME}/workspace` };
@@ -152,6 +153,22 @@ describe("a person who is not the owner", () => {
     expect((spawnMock.mock.calls[0][1] as string[]).slice(0, 2)).toEqual(["--profile=clawbox-person-maria", "chat"]);
     await post({ message: "/reasoning high" });
     expect(slashMock).toHaveBeenCalledWith(expect.objectContaining({ command: "/reasoning high", profile: THEIRS.profile }));
+  });
+
+  it("has on a small local model the tools of their own profile and no more", async () => {
+    const payload = { providers: [], current: { provider: "clawlocal", model: "gemma4-e2b-it-q4_0", reasoning: "" } };
+    const argv = async (toolsets: string[]) => {
+      vi.mocked(getModelOptions).mockResolvedValueOnce(payload as never);
+      ensureMock.mockResolvedValue({ ...THEIRS, toolsets });
+      openTurnMock.mockResolvedValue(null);
+      spawnMock.mockClear();
+      await post({ message: "hello", provider: "clawlocal", model: "gemma4-e2b-it-q4_0" }).catch(() => undefined);
+      return spawnMock.mock.calls[0][1] as string[];
+    };
+    const some = await argv(["web", "file"]);
+    expect(some[some.indexOf("-t") + 1]).toBe("web,file");
+    // None left: what the profile says, which the built-in list would be laid over.
+    expect(await argv([])).not.toContain("-t");
   });
 
   it.each(["/sessions", "/resume", "/save", "/export", "/background look at it", "/cron list", "/profile default", "/memory", "/insights", "/some-skill now"])(

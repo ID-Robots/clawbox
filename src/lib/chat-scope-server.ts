@@ -151,6 +151,12 @@ export function hermesSessionFor(principal: ChatPrincipal, requested: string): s
   return mayUseChatKey(principal, key) ? requested : "";
 }
 
+/** Is `sessionId` recorded as a conversation of this ClawBox user? */
+export function hermesSessionIsOf(username: string, sessionId: string): boolean {
+  const key = readSessionKeys()[sessionId];
+  return key !== undefined && chatKeyUser(key) === username;
+}
+
 /** Take a removed user's sessions from their name, so nobody has them. Best effort. */
 export function forgetHermesSessionsOf(username: string): void {
   try {

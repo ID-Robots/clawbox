@@ -22,7 +22,8 @@ const loadedMock = vi.hoisted(() => vi.fn());
 const reloadMock = vi.hoisted(() => vi.fn(async () => ({})));
 vi.mock("@/lib/hermes-plugin-set", () => ({ readLoadedHermesPlugins: loadedMock }));
 const asks = vi.hoisted(() => ({ who: null as { username: string; isOwner: boolean } | null, organisation: false as boolean | null }));
-vi.mock("@/lib/chat-scope-server", () => ({ chatPrincipalOf: async () => asks.who }));
+const recordedOf = vi.hoisted(() => ({}) as Record<string, string>);
+vi.mock("@/lib/chat-scope-server", () => ({ chatPrincipalOf: async () => asks.who, hermesSessionIsOf: (username: string, id: string) => recordedOf[id] === username }));
 vi.mock("@/lib/org-mode-server", () => ({ readOrgModeStrict: async () => asks.organisation }));
 vi.mock("@/lib/hermes-plugin-reload", () => ({ reloadHermesPlugins: reloadMock }));
 // The dashboard's socket: what was asked of it, and the sessions it has open.
@@ -255,11 +256,22 @@ describe("the profile of a person who is not the owner of a home box (TASK-4301)
     switched(true);
     await ensurePersonHermesProfile("maria", root);
     expect(reloads()).toHaveLength(2);
+    // One a command alone opened is in no store yet: ClawBox's record says whose it is. One from before this
+    // profile is theirs on that record too, and runs in the owner's.
+    recordedOf["20261201_100000_cccccc"] = recordedOf["20270101_120000_dddddd"] = "maria";
+    session(root, "20261201_100000_cccccc");
+    dashboard.open = [{ id: "live-before", session_key: "20261201_100000_cccccc" }, { id: "live-command", session_key: "20270101_120000_dddddd" }];
+    switched(false);
+    await ensurePersonHermesProfile("maria", root);
+    expect(reloads().slice(2)).toEqual([{ confirm: true, session_id: "live-command" }]);
+    switched(true);
+    await ensurePersonHermesProfile("maria", root);
+    expect(reloads()).toHaveLength(4);
     // With no chat of theirs open there is nothing to reload: the next one starts with the new tools.
     dashboard.open = [{ id: "live-owner", session_key: "20270101_100000_aaaaaa" }];
     switched(false);
     expect(await ensurePersonHermesProfile("maria", root)).not.toBeNull();
-    expect(reloads()).toHaveLength(2);
+    expect(reloads()).toHaveLength(4);
   });
 
   it("is not had while the installed guard is missing, off, or one from before it knew such a profile", async () => {

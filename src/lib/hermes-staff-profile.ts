@@ -66,6 +66,8 @@ export interface StaffHermesProfile {
   home: string;
   /** Their own folder: the session's working directory. */
   folder: string;
+  /** The built-in toolsets a person's profile was written with (`ensurePersonHermesProfile`). */
+  toolsets?: readonly string[];
   /** False when the member's staff MCP grants could not be applied (they then get none: fail closed). */
   mcpApplied?: boolean;
 }
@@ -449,11 +451,14 @@ async function preparePersonHermesProfile(username: string, root: string): Promi
       // As for a member of staff below: the owner switched ClawBox's tools, and
       // a chat of theirs that is open would keep the ones it has. Waited for,
       // so the turn this is for has them already.
-      const [{ reloadMcpServersOfProfile }, { hermesSessionStored, withHermesStateHome }] = await Promise.all([import("@/lib/hermes-mcp-reload"), import("@/lib/harness/hermes-turn-record")]);
-      const reloaded = await reloadMcpServersOfProfile(async (id) => (await withHermesStateHome(paths.home, () => hermesSessionStored(id))) === true).catch(() => false);
+      const [{ reloadMcpServersOfProfile }, { hermesSessionStored, withHermesStateHome }, { hermesSessionIsOf }] = await Promise.all([import("@/lib/hermes-mcp-reload"), import("@/lib/harness/hermes-turn-record"), import("@/lib/chat-scope-server")]);
+      const storedIn = (home: string, id: string) => withHermesStateHome(home, () => hermesSessionStored(id));
+      const reloaded = await reloadMcpServersOfProfile(async (id) => (await storedIn(paths.home, id)) === true
+        // Opened by a command alone it is in no store yet; one from before this profile is in the owner's.
+        || (hermesSessionIsOf(username, id) && (await storedIn(root, id)) === false)).catch(() => false);
       if (!reloaded) console.error(`[user-chats] Hermes did not reload ${username}'s MCP servers after the owner's changed; an open chat keeps its old tools until the dashboard reloads`);
     }
-    return paths;
+    return { ...paths, toolsets: pluginNames((config.platform_toolsets as Json).cli) };
   } catch (err) {
     console.error(`[user-chats] could not prepare ${username}'s Hermes profile:`, err instanceof Error ? err.message : err);
     return null;
