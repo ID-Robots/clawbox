@@ -54,9 +54,9 @@ export function contentVersion(bytes: Buffer): string {
 function fileVersion(target: string): string | null {
   let fd: number | null = null;
   try {
-    // Asked before the open, which would wait on a pipe.
-    if (!fs.statSync(/* turbopackIgnore: true */ target).isFile()) return null;
-    fd = fs.openSync(/* turbopackIgnore: true */ target, "r");
+    // Without O_NONBLOCK the open would wait on a pipe.
+    fd = fs.openSync(/* turbopackIgnore: true */ target, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
+    if (!fs.fstatSync(fd).isFile()) return null;
     const hash = crypto.createHash("sha256");
     const chunk = Buffer.allocUnsafe(64 * 1024);
     for (let got = 0; (got = fs.readSync(fd, chunk)) > 0;) hash.update(chunk.subarray(0, got));
