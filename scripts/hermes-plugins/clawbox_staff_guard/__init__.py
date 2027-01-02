@@ -27,7 +27,8 @@ approve a job of their own, and change one made elsewhere.
 A PERSON WHO IS NOT THE OWNER (TASK-4301). On a home box with more people each
 has a profile of their own, and the same hook holds its tools to the table's
 ``person`` section. Sessions from before that lie in the owner's store: the
-``transform_tool_result`` hook takes them out of what the owner's search finds.
+``transform_tool_result`` hook takes them out of what the owner's search finds,
+and other people's chats out of a file search that starts above their stores.
 A scheduled job from before does not say who made it, so on such a box it does
 not search past chats; neither does a turn whose profile cannot be told.
 
@@ -54,9 +55,11 @@ from .staff_guard import (
     judge,
     only_one_contact,
     person_of,
+    searches_files,
     searches_past_chats,
     several_people,
     staff_member_of,
+    without_others_files,
     without_others_sessions,
 )
 
@@ -159,14 +162,18 @@ def pre_tool_call(tool_name=None, args=None, session_id=None, task_id=None, **kw
 
 
 def transform_tool_result(tool_name=None, args=None, result=None, **kwargs):
-    """The owner's search of past chats, without what other people wrote before each had a store of their own."""
-    if not searches_past_chats(str(tool_name or ""), args):
+    """The owner's searches without other people's chats: of past chats, what others wrote before each had a
+    store of their own; of files, what lies in the stores they have now."""
+    past_chats, files = (searches(str(tool_name or ""), args) for searches in (searches_past_chats, searches_files))
+    if not past_chats and not files:
         return None
     home = _current_home()
     try:
         if staff_member_of(home) is not None or person_of(home) is not None:
             return None
-        return without_others_sessions(result, home)
+        kept = without_others_sessions(result, home) if past_chats else None
+        found = without_others_files(result if kept is None else kept, home) if files else None
+        return kept if found is None else found
     except Exception as err:
         logger.warning("clawbox_staff_guard: could not tell whose the found chats are (%s)", type(err).__name__)
         return json.dumps({"error": OTHERS_CHATS_REFUSAL["message"]})

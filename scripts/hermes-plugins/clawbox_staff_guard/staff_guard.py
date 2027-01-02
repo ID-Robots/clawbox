@@ -374,9 +374,10 @@ def block(reason: str) -> dict:
 _SESSION_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]*$")
 # The media ClawBox and Hermes keep of a profile's own chat.
 _OWN_MEDIA_FOLDERS = ("cache", "image_cache", "audio_cache", "web_cache")
-# Folders that show in the home folder and hold copies of the runtimes' stores
-# (src/lib/harness-downgrade-backup.ts).
-_STORE_COPIES = ("clawbox-harness-backups",)
+# Folders that show in the home folder and are the owner's alone: copies of the
+# runtimes' stores (src/lib/harness-downgrade-backup.ts) and the screen
+# recordings, which Files shows nobody else (src/lib/files-scope.ts `ownerScope`).
+_OWNER_FOLDERS = ("clawbox-harness-backups", "Recordings")
 
 
 def person_of(hermes_home: Any) -> Optional[str]:
@@ -464,7 +465,7 @@ def _person_may_open(real: Path, person: str, hermes_home: Any, home: Path, reco
     # A search reaches everything below where it starts.
     if whole_folder and (_inside(checkout, real) or _inside(root, real)):
         return False
-    return _visible_inside(real, home) and not any(_inside(real, home / name) for name in _STORE_COPIES)
+    return _visible_inside(real, home) and not any(_inside(real, home / name) for name in _OWNER_FOLDERS)
 
 
 def _shared_folders(home: Path, checkout: Optional[Path]) -> str:
@@ -472,7 +473,7 @@ def _shared_folders(home: Path, checkout: Optional[Path]) -> str:
     names = []
     for name in sorted(_listed(home)):
         folder = home / name
-        if not name.startswith(".") and name not in _STORE_COPIES and folder.is_dir() and not (checkout is not None and _inside(_real(checkout), _real(folder))):
+        if not name.startswith(".") and name not in _OWNER_FOLDERS and folder.is_dir() and not (checkout is not None and _inside(_real(checkout), _real(folder))):
             names.append(str(folder))
     return ", ".join(names[:12])
 
@@ -645,6 +646,100 @@ def _judge_owner(tool_name: str, args: Any, hermes_home: Any, user_home: Optiona
     return OTHERS_CHATS_REFUSAL if any(name in text for name in names) else None
 
 
+def _names_store(found: Any, stores: list, home: Path) -> bool:
+    """Is the path a file search gives one in another person's store? A path that
+    is not a full one is relative to a folder the hook is not told, so it is
+    compared with the end of each store's own path."""
+    if not isinstance(found, str) or not found:
+        return False
+    if found.startswith(("/", "~/")):
+        real = _real(Path(str(home) + found[1:] if found[0] == "~" else found))
+        return any(_inside(real, _real(store)) for store in stores)
+    parts = [part for part in Path(os.path.normpath(found)).parts if part != ".."]
+    for store in stores:
+        # A tab list is named after the person alone, as any file may be.
+        shortest = 2 if store.parent.name == "chat-tabs" else 1
+        for own in {store.parts, _real(store).parts}:
+            if any(own[-n:] == tuple(parts[:n]) for n in range(shortest, min(len(own), len(parts)) + 1)):
+                return True
+    return False
+
+
+def _found_without(found: dict, theirs: Any, named: Any) -> dict:
+    """One answer of ``search_files`` (Hermes' SearchResult) without the files ``theirs``
+    says are another person's, and without a note that names one (``named``)."""
+    out, gone = {}, 0
+    for key, value in found.items():
+        kept, count = value, 0
+        if key == "matches_text" and isinstance(value, str):
+            # A path on its own line, then its rows, each indented.
+            rows, hidden = [], False
+            for line in value.split("\n"):
+                row = line.startswith("  ")
+                hidden = hidden if row else theirs(line)
+                count += hidden and row
+                if not hidden:
+                    rows.append(line)
+            kept = "\n".join(rows)
+        elif isinstance(value, list):
+            kept = [item for item in value if not theirs(item.get("path") if isinstance(item, dict) else item)]
+            count = len(value) - len(kept)
+        elif isinstance(value, dict):
+            kept = {path: n for path, n in value.items() if not theirs(path)}
+            count = sum(n for path, n in value.items() if path not in kept and isinstance(n, int))
+        elif isinstance(value, str) and named(value):
+            if key != "error":
+                continue
+            kept = OTHERS_CHATS_REFUSAL["message"]
+        out[key] = kept
+        gone = max(gone, count)
+    if gone:
+        # Its count of files is of all of them.
+        out.pop("complete", None)
+        if isinstance(out.get("total_count"), int):
+            out["total_count"] = max(0, out["total_count"] - gone)
+    if out.get("matches_text") == "":
+        del out["matches_text"]
+        out.pop("matches_format", None)
+    return out
+
+
+def without_others_files(result: Any, hermes_home: Any, user_home: Optional[str] = None, recorded: Optional[dict] = None) -> Optional[str]:
+    """A file search's result without other people's chats: a search may start
+    above their stores and walk into them. None when it holds none."""
+    stores = _others_stores(hermes_home, recorded_paths() if recorded is None else recorded) if hermes_home else []
+    if not stores:
+        return None
+    home = Path(user_home or os.path.expanduser("~"))
+    names = {f"chat-tabs/{store.name}".lower() if store.parent.name == "chat-tabs" else store.name.lower().removesuffix(".jsonl") for store in stores}
+
+    def named(text: str) -> bool:
+        return any(name in text.lower() for name in names)
+
+    def kept(node: Any) -> Any:
+        if isinstance(node, dict):
+            if "total_count" in node:
+                return _found_without(node, lambda path: _names_store(path, stores, home), named)
+            return {key: OTHERS_CHATS_REFUSAL["message"] if key == "error" and isinstance(value, str) and named(value) else kept(value) for key, value in node.items()}
+        if isinstance(node, list):
+            return [kept(item) for item in node]
+        if isinstance(node, str) and node.lstrip()[:1] in ("{", "["):
+            try:
+                inner = json.loads(node)
+            except ValueError:
+                # Not the answer this Hermes gives: shown only when it names none of them.
+                return json.dumps({"error": OTHERS_CHATS_REFUSAL["message"]}) if named(node) else node
+            left = kept(inner)
+            return node if left == inner else json.dumps(left, ensure_ascii=False)
+        return node
+
+    text = result if isinstance(result, str) else json.dumps(result, ensure_ascii=False)
+    if text.lstrip()[:1] not in ("{", "["):
+        return json.dumps({"error": OTHERS_CHATS_REFUSAL["message"]}) if named(text) else None
+    left = kept(text)
+    return None if left == text else left
+
+
 def several_people(recorded: Optional[dict] = None) -> bool:
     """Has this box, or had it, a person besides the owner? Yes too when ClawBox's record cannot be read."""
     checkout = _path_of(recorded_paths() if recorded is None else recorded, "checkout")
@@ -764,6 +859,7 @@ def without_others_sessions(result: Any, hermes_home: Any, recorded: Optional[di
 
 # Hermes' search over every stored conversation, under both names it goes by.
 PAST_CHAT_TOOLS = ("session_search", "chat_history_lookup")
+FILE_SEARCH_TOOLS = ("search_files",)
 PAST_CHATS_REFUSAL = {
     "action": "block",
     "message": (
@@ -806,24 +902,29 @@ _LID_FILE_RE = re.compile(r"^lid-mapping-(\d+)_reverse\.json$")
 
 def searches_past_chats(tool_name: str, args: Any) -> bool:
     """Is this call, or any call a ``tool_call`` carries, a search of past chats?"""
-    return _names_past_chats(args if tool_name == TOOL_SEARCH_CALL else tool_name)
+    return _names_tool(args if tool_name == TOOL_SEARCH_CALL else tool_name, PAST_CHAT_TOOLS)
 
 
-def _names_past_chats(value: Any) -> bool:
+def searches_files(tool_name: str, args: Any) -> bool:
+    """The same of a search of the box's files."""
+    return _names_tool(args if tool_name == TOOL_SEARCH_CALL else tool_name, FILE_SEARCH_TOOLS)
+
+
+def _names_tool(value: Any, tools: tuple) -> bool:
     """Whichever form the ``tool_call`` has (one call, a batch, JSON text, any
     key for the name), the tool's name is a whole string somewhere in it."""
     if isinstance(value, str):
         text = value.strip()
         if text[:1] in ("[", "{"):
             try:
-                return _names_past_chats(json.loads(text))
+                return _names_tool(json.loads(text), tools)
             except ValueError:
                 # Hermes may repair what json cannot read.
-                return any(name in text.lower() for name in PAST_CHAT_TOOLS)
-        return text.split(":")[-1].lower() in PAST_CHAT_TOOLS
+                return any(name in text.lower() for name in tools)
+        return text.split(":")[-1].lower() in tools
     if isinstance(value, dict):
-        return any(_names_past_chats(v) for v in value.values())
-    return isinstance(value, (list, tuple)) and any(_names_past_chats(v) for v in value)
+        return any(_names_tool(v, tools) for v in value.values())
+    return isinstance(value, (list, tuple)) and any(_names_tool(v, tools) for v in value)
 
 
 def _listed(folder: Path) -> list:

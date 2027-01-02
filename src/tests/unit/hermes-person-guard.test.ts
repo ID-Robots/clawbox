@@ -143,6 +143,8 @@ afterEach(() => {
       put(path.join(data, "chat-transcripts", "desktop.jsonl")), put(path.join(data, "chat-transcripts", "desktop-user-ivan.jsonl")),
       put(path.join(data, "chat-tabs.json")), put(path.join(data, "coding-agent", "runs", "r1.json")), path.join(data, "hermes-chat-sessions.json"),
       put(path.join(home, ".openclaw", "agents", "main", "sessions", "s.jsonl")), put(path.join(home, "clawbox-harness-backups", "1", "hermes.zip")),
+      // The owner's screen recordings, which Files shows nobody else.
+      put(path.join(home, "Recordings", "recording-2027-01-02.png")),
     ];
     const ways = stores.flatMap((file) => {
       const fromHome = path.relative(home, file);
@@ -294,6 +296,45 @@ afterEach(() => {
     ])).toEqual(Array(6).fill("run"));
   });
 
+  it("finds files from above the stores without other people's chats, and all the rest", () => {
+    const checkout = path.join(home, "clawbox");
+    const transcript = put(path.join(data, "chat-transcripts", "desktop-user-maria.jsonl"));
+    const tabs = put(path.join(data, "chat-tabs", "ivan.json"));
+    const own = put(path.join(data, "chat-transcripts", "desktop.jsonl"));
+    // An ordinary file may speak of such a place, and be named like a tab list.
+    const code = put(path.join(checkout, "src", "chat-scope.ts"));
+    const row = (file: string, line: number, content: string) => ({ path: file, line, content });
+    const search = (result: unknown, args: unknown = { pattern: "x", path: checkout }) => ({ home: hermes, tool: "search_files", args, result: typeof result === "string" ? result : JSON.stringify(result) });
+    const mention = "keeps chat-tabs/ivan.json and desktop-user-maria.jsonl apart";
+    const answers = (run([
+      search({ total_count: 4, matches: [row(transcript, 1, "maria's words"), row(code, 7, mention), row(tabs, 1, "ivan's tab"), row(own, 1, "the owner's words")], complete: "Complete: 4 result rows in 4 files" }),
+      search({
+        total_count: 6, matches_format: "path-grouped",
+        matches_text: [transcript, "  1: maria's words", "  2: maria's more words", code, `  7: ${mention}`, "  8: next", path.join(maria, "memories", "MEMORY.md"), "  3: maria's notes", own, "  1: the owner's words"].join("\n"),
+      }),
+      search({ total_count: 3, files: ["data/chat-transcripts/desktop-user-maria.jsonl", "./data/chat-tabs/ivan.json", "src/ivan.json"] }, { pattern: "*", target: "files" }),
+      search({ total_count: 9, counts: { [transcript]: 5, [code]: 4 } }),
+      // Hermes names the matching files git ignores, and those it could not read.
+      search({ total_count: 1, matches: [row(code, 7, mention)], complete: "1 more file(s) match there, not shown: data/chat-tabs/ivan.json", warning: `Skipped 1 unreadable path(s): ${transcript}` }),
+      search({ total_count: 0, error: `Path not found: ${transcript}x. Similar paths: ${transcript}` }),
+      search(`Results: ${transcript}`),
+      { home: hermes, tool: "tool_call", args: { name: "search_files", arguments: { pattern: "x", path: checkout } }, result: JSON.stringify({ output: JSON.stringify({ total_count: 2, files: [tabs, code] }) }) },
+    ]) as string[]).map((answer) => JSON.parse(answer) as Record<string, unknown>);
+    expect(answers[0]).toEqual({ total_count: 2, matches: [row(code, 7, mention), row(own, 1, "the owner's words")] });
+    expect(answers[1]).toEqual({ total_count: 3, matches_format: "path-grouped", matches_text: [code, `  7: ${mention}`, "  8: next", own, "  1: the owner's words"].join("\n") });
+    expect(answers[2]).toEqual({ total_count: 1, files: ["src/ivan.json"] });
+    expect(answers[3]).toEqual({ total_count: 4, counts: { [code]: 4 } });
+    expect(answers[4]).toEqual({ total_count: 1, matches: [row(code, 7, mention)] });
+    expect(answers[5]).toEqual({ total_count: 0, error: expect.stringMatching(/belongs to another person/) });
+    expect(answers[6]).toEqual({ error: expect.stringMatching(/belongs to another person/) });
+    expect(JSON.parse(answers[7].output as string)).toEqual({ total_count: 1, files: [code] });
+    // Nothing of theirs in it: the answer as Hermes gave it.
+    expect(run([
+      search({ total_count: 1, matches: [row(code, 7, mention)], complete: "Complete: 1 result rows in 1 files" }),
+      { home: maria, tool: "search_files", args: { pattern: "x", path: "~/Documents" }, result: JSON.stringify({ total_count: 1, files: [transcript] }) },
+    ])).toEqual([null, null]);
+  });
+
   it("is not changed in any way on a box with one person", () => {
     fs.rmSync(path.join(hermes, "profiles"), { recursive: true });
     fs.rmSync(path.join(data, "hermes-chat-sessions.json"));
@@ -306,6 +347,9 @@ afterEach(() => {
       { tool: "search_files", args: { pattern: "x" } }, { tool: "write_file", args: { path: "a.txt", content: "x" } }, { tool: "mcp__clawbox__coding_agent_run" },
     ].map((call) => ({ home: hermes, ...call }));
     expect(judged(calls)).toEqual(calls.map(() => null));
-    expect(run([{ home: hermes, tool: "session_search", args: { query: "words" }, result: found() }])).toEqual([null]);
+    expect(run([
+      { home: hermes, tool: "session_search", args: { query: "words" }, result: found() },
+      { home: hermes, tool: "search_files", args: { pattern: "x", path: home }, result: JSON.stringify({ total_count: 1, files: [path.join(data, "chat-transcripts", "desktop.jsonl")] }) },
+    ])).toEqual([null, null]);
   });
 });
