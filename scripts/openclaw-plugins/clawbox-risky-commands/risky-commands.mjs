@@ -196,7 +196,8 @@ class Script {
       else if (c === "\n") {
         this.at += 1;
         this.readHeredocs();
-        end(false);
+        // A line that ends in a pipe goes on in the next one.
+        if (piped.length === 0 || stage.length > 1 || cmd.words.length > 0 || cmd.redirs.length > 0) end(false);
       } else if (/\s/.test(c)) {
         this.at += 1;
         this.bare += " ";
@@ -246,7 +247,7 @@ class Script {
     const found = /^(?:\d*(?:<<<|<<-?|<>|<&|>>|>&|>\||<(?!\()|>(?!\())|&>>?)/.exec(this.text.slice(this.at, this.at + 12));
     if (!found) return false;
     this.at += found[0].length;
-    while (/[ \t]/.test(this.text[this.at] ?? "")) this.at += 1;
+    while (/[ \t]/.test(this.text[this.at] ?? "") || this.starts("\\\n")) this.at += this.starts("\\") ? 2 : 1;
     const op = found[0].replace(/^\d+/, "");
     const word = this.word() ?? { text: "", subs: [], process: false, plain: true };
     if (op === "<<" || op === "<<-") this.heredocs.push({ cmd, tabs: op === "<<-", end: word });
@@ -340,7 +341,9 @@ const FORK_BOMB = /([^\s(){};|&]{1,40})\s*\(\s*\)\s*\{\s*\1\s*\|\s*\1\s*&\s*\}/;
 const WRITES = /^(?:>>?|>\||>&|&>>?|<>)$/;
 
 const isOption = (text) => text.startsWith("-") && text !== "-";
-const hasFlag = (args, letters, long) => args.some((a) => new RegExp(`^-[a-zA-Z]*[${letters}]`).test(a) || (long !== undefined && a.startsWith(long)));
+/** The words before `--`: after it, one that starts with a dash is a name. */
+const beforeEnd = (args) => (args.includes("--") ? args.slice(0, args.indexOf("--")) : args);
+const hasFlag = (args, letters, long) => beforeEnd(args).some((a) => new RegExp(`^-[a-zA-Z]*[${letters}]`).test(a) || (long !== undefined && a.startsWith(long)));
 const fetches = (cmd) => FETCH.test(baseName(unwrap(cmd.words).words[0]));
 const fetched = (word) => word !== undefined && word.subs.some(fetches);
 
@@ -441,7 +444,8 @@ export function riskOf(command, cwd) {
     const name = baseName(words[0]);
     const rest = words.slice(1);
     const args = rest.map((word) => word.text);
-    const operands = args.filter((a) => !isOption(a));
+    const options = beforeEnd(args);
+    const operands = [...options.filter((a) => !isOption(a)), ...args.slice(options.length + 1)];
     const path = (p) => posix.normalize(cwd && !/^[/~$]/.test(p) ? `${cwd}/${p}` : p);
     // `2>&1` names a stream, not a file.
     const written = cmd.redirs.filter((r) => WRITES.test(r.op) && !(r.op === ">&" && /^[\d-]+$/.test(r.word.text))).map((r) => r.word.text);
