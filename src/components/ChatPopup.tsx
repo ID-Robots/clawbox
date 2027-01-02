@@ -2342,7 +2342,7 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
   // A run that died in a background tab leaves NOTHING in the transcript to
   // explain itself — the error line is client-side only. It is kept here when
   // the terminal event goes by and handed over when the tab is next shown.
-  const tabErrorsRef = useRef<Map<string, string>>(new Map())
+  const tabErrorsRef = useRef<Map<string, { text: string; failedRun?: string }>>(new Map())
   // Bumped on every tab switch so the sticky reasoning level is pushed to the
   // session that is now bound (the effect below cannot see a ref change).
   const [sessionEpoch, setSessionEpoch] = useState(0)
@@ -2629,14 +2629,15 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
    * at also turns unread and keeps the error for their return: nothing in a
    * transcript explains a run that died, so the line is client-side only.
    * A key with no mark ended in the tab they never left, or in one they have
-   * since closed; nothing to mark either way.
+   * since closed; nothing to mark either way. `failedRun` is the run of a
+   * refusal the box recorded nowhere (see `neverSent` in `dispatchTurn`).
    */
-  const settleRun = useCallback((key: string, error?: string) => {
+  const settleRun = useCallback((key: string, error?: string, failedRun?: string) => {
     if (!busyKeysRef.current.delete(key)) return
     setBusyKeys(new Set(busyKeysRef.current))
     if (key === sessionKeyRef.current) return
     setUnreadKeys(prev => new Set(prev).add(key))
-    if (error) tabErrorsRef.current.set(key, error)
+    if (error) tabErrorsRef.current.set(key, { text: error, ...(failedRun ? { failedRun } : {}) })
   }, [])
   const runIdRef = useRef<string | null>(null)
   // The waits for a starting gateway sends are in (dispatchTurn), one per
@@ -4915,10 +4916,12 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
       // failed turn twice, in two different wordings.
       // The gateway's own record of the failure comes back as a system row
       // tagged with its run (the history projection), Hermes' as an `error` row.
+      // One tagged here is in no record: whatever the replay ends with is an
+      // older failure's, and the tag keeps the line through the reads to come.
       const replayed = loaded?.[loaded.length - 1]
       const replayCarriesIt = replayed?.variant === 'error' || (replayed?.role === 'system' && !!replayed.failedRun)
-      if (!replayCarriesIt) {
-        setMessages(prev => [...prev, { role: 'system', text: storedError, timestamp: Date.now() }])
+      if (storedError.failedRun || !replayCarriesIt) {
+        setMessages(prev => [...prev, { role: 'system', timestamp: Date.now(), ...storedError }])
       }
     }
   }, [input, queuedSends, attachments, clearTranscript, endImageWait, loadHistory, wsRequest, markActiveSeen])
@@ -7125,7 +7128,17 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
                 // What the Hermes route says the turn ran on.
                 ...(err instanceof HarnessError && err.cause ? { failedOn: err.cause } : {}),
               })
-      settleRun(keyAtSend, failure)
+      // A refusal the box gives before it takes the turn (its chat limit, a
+      // file it cannot read) is recorded nowhere, so no history read brings it
+      // back. Tagged with its run, the read a harness without a live connection
+      // repeats every few seconds carries it (`keepFailureNotes`) instead of
+      // dropping it, which on Hermes took the notice off screen at once
+      // (TASK-2826). The trial's
+      // "ClawBox AI is not ready, the message was not sent" is never recorded
+      // either (the turn was held, never sent): tagged the same way.
+      const neverSent = userChatLimitSentence(failure) || err instanceof TrialClawaiNotReadyError
+        || (err instanceof HarnessError && err.code === 'invalid-input')
+      settleRun(keyAtSend, failure, neverSent ? idempotencyKey : undefined)
       // It failed in a tab the owner has left: the composer, the caret and
       // the pills on screen belong to the tab they are looking at now, and
       // the error waits in the left tab for their return (settleRun).
@@ -7182,14 +7195,6 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
         setMessages(prev => [...prev, stoppedMarker()])
         return
       }
-      // The box's own chat-limit refusal is answered before the turn is
-      // recorded anywhere, so no history read brings it back. Tagged with its
-      // run, the read a harness without a live connection repeats every few
-      // seconds carries it (`keepFailureNotes`) instead of dropping it, which
-      // on Hermes took the notice off screen at once (TASK-2826). The trial's
-      // "ClawBox AI is not ready, the message was not sent" is never recorded
-      // either (the turn was held, never sent): tagged the same way.
-      const neverSent = userChatLimitSentence(failure) || err instanceof TrialClawaiNotReadyError
       setMessages(prev => [...prev, {
         role: 'system',
         text: failure,

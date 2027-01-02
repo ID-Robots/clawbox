@@ -739,8 +739,11 @@ export class HermesAdapter implements HarnessAdapter {
       // This box took the message already, before the connection dropped.
       if (data.alreadyTaken === true) return { result: { text: "", acknowledgedOnly: true, settled: true }, fresh: false };
       if (!res.ok) {
+        // 502 is the route's own word for a turn that ran and failed, which it
+        // recorded; 401 signs the page out. Anything else was refused before the
+        // turn was taken, and is written down nowhere.
         throw new HarnessError(
-          data?.code === "conversation_cleared" ? "cleared" : res.status === 409 || res.status === 400 ? "invalid-input" : "upstream",
+          data?.code === "conversation_cleared" ? "cleared" : res.status === 502 || res.status === 401 ? "upstream" : "invalid-input",
           typeof data?.error === "string" && data.error ? data.error : "Hermes chat failed",
         );
       }

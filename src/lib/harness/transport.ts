@@ -194,7 +194,7 @@ export type HarnessErrorCode =
   | "timeout"
   /** The provider or proxy said no — `message` is user-facing. */
   | "upstream"
-  /** 400-class: a bad model, provider, reasoning level or session id. */
+  /** Refused before the turn was taken: a bad model, provider, reasoning level or session id, a limit. */
   | "invalid-input"
   /** The conversation was cleared or deleted since the caller began (`TurnRequest.clears`). */
   | "cleared"
