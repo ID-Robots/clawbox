@@ -724,6 +724,15 @@ export class OpenClawGatewayAdapter implements HarnessAdapter {
     this.historyCommittedSeq = this.historyReadSeq;
   }
 
+  async conversationFree(sessionKey: string): Promise<boolean> {
+    try {
+      const { sessionInfo } = await this.requestHistory(sessionKey, 1, null);
+      return (sessionInfo as { hasActiveRun?: unknown } | null | undefined)?.hasActiveRun === false;
+    } catch {
+      return false;
+    }
+  }
+
   /**
    * The session row's own numbers (`sessions.describe`): the last prompt as
    * measured and the core's pre-prompt estimate, whichever is larger. The

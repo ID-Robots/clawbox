@@ -577,6 +577,13 @@ export interface HarnessAdapter {
   conversationSize?(sessionKey: string): Promise<ConversationSize | null>;
 
   /**
+   * Is no turn running in the conversation on `sessionKey`, on screen or not?
+   * True only when the box said so: false also when it did not answer. Never
+   * rejects.
+   */
+  conversationFree?(sessionKey: string): Promise<boolean>;
+
+  /**
    * Shorten the conversation on `sessionKey` now, with the harness's own
    * compaction (OpenClaw `sessions.compact`, Hermes `/compress`) — the "Shorten
    * this conversation first" of a long chat on Local AI. Resolves with the
