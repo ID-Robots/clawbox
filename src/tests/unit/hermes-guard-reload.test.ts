@@ -159,21 +159,50 @@ afterEach(() => {
     expect(bounceMock).toHaveBeenCalledTimes(1);
   });
 
-  it.each(["staff_guard.py", "org-staff-policy.json"])("restarts a dashboard that started while the new %s was being copied", async (file) => {
-    earlierGuard(Date.now() - HOUR, { [file]: "{}" });
-    // A slow `cp` that notes when the guard's copy began, the old file still there.
+  /** Installs the new guard with a slow `cp`, and starts the dashboard while it is at `file`. */
+  function dashboardStartsDuringInstall(file: string, when: "before" | "after"): void {
     const bin = path.join(home, "bin");
     fs.mkdirSync(bin);
+    const start = `sleep 0.05; date +%s%3N > "${home}/started"; sleep 0.1`;
+    const copy = `PATH="\${PATH#*:}" cp "$@" || exit 1`;
     fs.writeFileSync(
       path.join(bin, "cp"),
-      `#!/bin/sh\ncase "$*" in *${file}*) sleep 0.05; date +%s%3N > "${home}/started"; sleep 0.1 ;; esac\nPATH="\${PATH#*:}" exec cp "$@"\n`,
+      `#!/bin/sh\ncase "$*" in *${file}*) ${when === "before" ? `${start}; ${copy}` : `${copy}; ${start}`} ;; *) ${copy} ;; esac\n`,
       { mode: 0o755 },
     );
     registerMcp(`${bin}:`);
     dashboardStartedAt = Number(fs.readFileSync(path.join(home, "started"), "utf-8"));
     expect(dashboardStartedAt).toBeGreaterThan(0);
+  }
+
+  it.each(["staff_guard.py", "org-staff-policy.json"])("restarts a dashboard that started just before the new %s was copied", async (file) => {
+    earlierGuard(Date.now() - HOUR, { [file]: "{}" });
+    dashboardStartsDuringInstall(file, "before");
     await webServerStarts()();
     expect(bounceMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves a dashboard that started right after the copy, also once the same file is copied again", async () => {
+    earlierGuard(Date.now() - HOUR, { "staff_guard.py": "old" });
+    dashboardStartsDuringInstall("staff_guard.py", "after");
+    await webServerStarts()();
+    const code = path.join(guardDir, "staff_guard.py");
+    fs.copyFileSync(code, `${code}.new`);
+    fs.renameSync(`${code}.new`, code);
+    registerMcp();
+    await webServerStarts()();
+    expect(bounceMock).not.toHaveBeenCalled();
+  });
+
+  it("leaves a stopped dashboard that is started right after the copy, before the change is seen", async () => {
+    earlierGuard(Date.now() - HOUR, { "staff_guard.py": "old" });
+    unitStateMock.mockResolvedValue("down");
+    const run = webServerStarts();
+    await run();
+    dashboardStartsDuringInstall("staff_guard.py", "after");
+    unitStateMock.mockResolvedValue("running");
+    await run();
+    expect(bounceMock).not.toHaveBeenCalled();
   });
 
   it("waits for a copy that is under way, and the next start records one that was cut off", async () => {
@@ -181,8 +210,9 @@ afterEach(() => {
     const run = webServerStarts();
     await run();
     expect(bounceMock).not.toHaveBeenCalled();
-    registerMcp();
+    // Cut off after this file: it is in place, and nothing differs any more.
     fs.utimesSync(path.join(guardDir, "staff_guard.py"), new Date(), new Date());
+    registerMcp();
     await run();
     expect(bounceMock).toHaveBeenCalledTimes(1);
   });
