@@ -77,6 +77,7 @@ import { personSession } from "@/lib/owner-session";
 import { sessionExpiredHeaders } from "@/lib/session-expiry";
 import { chatMediaRoot, resolveInMediaRoot } from "@/lib/harness/media-root";
 import { hermesDocumentPrompt } from "@/lib/harness/hermes-document-prompt";
+import { asCliPrompt, personPictureRule, withoutClosedPictures } from "@/lib/harness/hermes-person-prompt";
 import { boundedFiles, isAudioMedia, mediaUrl, ownAudio, splitAssistantMedia, splitMediaDirectives } from "@/lib/chat-media";
 import { splitEmailRefs } from "@/lib/chat-email-refs";
 import { extractReasoningPanels, stripAgentStatusFrames } from "@/lib/hermes-reasoning-panel";
@@ -1401,13 +1402,14 @@ function noteRoleSession(sessionId: string, install: number): void {
 /**
  * The sessions a slash command opened in the profile of a person who is not the
  * owner. One is theirs also while it is not stored: a command alone opens a
- * session Hermes keeps in memory, with what it set there.
+ * session Hermes keeps in memory, with what it set there. Each with the note of
+ * the earlier conversation its first message still has to take along, or "".
  */
-const personSessions = processStore("hermes-chat.person-sessions", () => new Set<string>());
+const personSessions = processStore("hermes-chat.person-sessions", () => new Map<string, string>());
 
-function notePersonSession(sessionId: string): void {
+function notePersonSession(sessionId: string, earlier: string): void {
   personSessions.delete(sessionId);
-  personSessions.add(sessionId);
+  personSessions.set(sessionId, earlier);
   if (personSessions.size > 500) personSessions.delete(personSessions.keys().next().value!);
 }
 
@@ -1720,11 +1722,14 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold, claim: { relea
   }
   // A conversation from before this person had a profile lies in the owner's
   // store. It goes on in theirs, with what was last said in it put ahead of the
-  // message; their own transcript is where that is read.
-  const earlier = person && rawSessionId && !personSessions.has(rawSessionId) && (await withHermesStateHome(person.home, () => hermesSessionStored(rawSessionId))) === false
-    ? earlierWordsNote(await readTranscript(EARLIER_WORDS, sessionKey))
-    : null;
-  if (earlier !== null) rawSessionId = "";
+  // message; their own transcript is where that is read. A slash command may
+  // come first: the fresh session is then the one it ran in, and keeps what it set.
+  const owed = person && rawSessionId ? personSessions.get(rawSessionId) : undefined;
+  let earlier = owed ?? "";
+  if (person && rawSessionId && owed === undefined && (await withHermesStateHome(person.home, () => hermesSessionStored(rawSessionId))) === false) {
+    earlier = earlierWordsNote(await readTranscript(EARLIER_WORDS, sessionKey));
+    rawSessionId = "";
+  }
 
   // Every value below reaches argv. No shell is involved (spawn takes an array)
   // but a value starting with "-" would still be parsed by hermes as a flag, so
@@ -2028,10 +2033,17 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold, claim: { relea
 
   let note = body.callerSpeaks === true ? spokenTurnNote(typeof body.rangAbout === "string" ? body.rangAbout.slice(0, RING_REASON_MAX) : undefined, body.sharesScreen === true) : "";
   if (earlier) note = [earlier, note].filter(Boolean).join("\n\n");
-  const promptWithImages = [
+  let promptWithImages = [
     documentLines,
     extraImages.length ? `${safeMessage}\n\n${extraImages.join("\n")}` : safeMessage,
   ].filter(Boolean).join("\n\n");
+  // A picture a person names in their own words is held to what they may open,
+  // as the files named beside them are above.
+  if (person) {
+    const mayOpen = await personPictureRule(person.home, theirs);
+    promptWithImages = await withoutClosedPictures(promptWithImages, mayOpen);
+    note = await withoutClosedPictures(note, mayOpen);
+  }
 
   // A slash command (see "A slash command" below) runs only for a session
   // that still holds: one already refused — a revoked paired phone — must not
@@ -2168,7 +2180,7 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold, claim: { relea
         noteHermesSession(ran.sessionId, sessionKey);
         if (/^\/model\s/i.test(message.trim())) forgetFallbackPick(ran.sessionId);
         if (role && ran.sessionId) noteRoleSession(ran.sessionId, roleInstall);
-        if (person && ran.sessionId && !earlier) notePersonSession(ran.sessionId);
+        if (person && ran.sessionId) notePersonSession(ran.sessionId, earlier);
         await appendTranscript(
           { role: "assistant", text, timestamp: Date.now(), ...(ran.sessionId ? { sessionId: ran.sessionId } : {}) },
           sessionKey,
@@ -2202,6 +2214,7 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold, claim: { relea
     let noteSent = false;
     const onPrompt = () => {
       noteSent = true;
+      if (owed) notePersonSession(rawSessionId, "");
     };
     if (!role && !staff && !slimToolsets && !message.trim().startsWith("/") && (await personSession(request))) {
       const asking = { sessionKey, turn: turnId || crypto.randomUUID() };
@@ -2362,7 +2375,8 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold, claim: { relea
 
     // The CLI's argv is built here, beside its one use, rather than before the
     // dashboard is tried: only the fallback reads it.
-    const args = ["chat", "-q", note ? `${note}\n\n${promptWithImages}` : promptWithImages, "-Q"];
+    const cliPrompt = note ? `${note}\n\n${promptWithImages}` : promptWithImages;
+    const args = ["chat", "-q", person ? asCliPrompt(cliPrompt) : cliPrompt, "-Q"];
     // A member of staff's turn runs on their own profile here too: the CLI's
     // global `--profile`, ahead of the subcommand, where Hermes reads it before
     // anything else (hermes_cli/main.py).

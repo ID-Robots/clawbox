@@ -95,6 +95,28 @@ describe("adopting a picture the agent drew", () => {
     const own = writeImage(path.join(profileHome, "cache", "images", "own.png"));
     expect(await adoptHermesGeneratedImages([owners, sent], undefined, { notOwner: true, profileHome })).toEqual([]);
     expect(await adoptHermesGeneratedImages([own], undefined, { notOwner: true, profileHome })).toHaveLength(1);
+    // Where Hermes v1.1 keeps what its picture tool drew.
+    const drawn = writeImage(path.join(profileHome, "cache", "generated", "images", "drawn.png"));
+    expect(await adoptHermesGeneratedImages([drawn], undefined, { notOwner: true, profileHome })).toHaveLength(1);
+  });
+
+  it("takes for them only what Files opens to them: no temp folder, no Recordings (TASK-4301)", async () => {
+    const { adoptHermesGeneratedImages } = await load();
+    const profileHome = path.join(home, ".hermes", "profiles", "clawbox-person-maria");
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "clawbox-temp-"));
+    try {
+      const temp = writeImage(path.join(outside, "shot.png"));
+      const recorded = writeImage(path.join(home, "Recordings", "screen.png"));
+      const shared = writeImage(path.join(home, "Pictures", "dog.png"));
+      const link = path.join(home, "Pictures", "link.png");
+      fs.symlinkSync(recorded, link);
+      expect(await adoptHermesGeneratedImages([temp, recorded, link], undefined, { notOwner: true, profileHome })).toEqual([]);
+      expect(await adoptHermesGeneratedImages([shared], undefined, { notOwner: true, profileHome })).toHaveLength(1);
+      // The owner's turn takes them as before.
+      expect(await adoptHermesGeneratedImages([temp, recorded])).toHaveLength(2);
+    } finally {
+      fs.rmSync(outside, { recursive: true, force: true });
+    }
   });
 
   it("refuses a symlink that points out of the image cache", async () => {

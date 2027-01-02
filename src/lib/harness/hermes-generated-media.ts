@@ -10,6 +10,7 @@ import {
   resolveInMediaRoot,
 } from "@/lib/harness/media-root";
 import { filesBrowseRoot, isProtectedFilePath } from "@/lib/file-guard";
+import { fenceFor, ownerScope } from "@/lib/files-scope";
 import { hermesHome } from "@/lib/hermes-env";
 
 /**
@@ -98,6 +99,15 @@ export function hermesImageCacheDir(): string {
 }
 
 /**
+ * The same of a profile home. Since v1.1 `save_b64_image` writes into
+ * `cache/generated/images` (agent/provider_media.py), and `cache/images` keeps
+ * the pictures an MCP tool answers with.
+ */
+export function hermesPictureDirs(profileHome: string): string[] {
+  return [path.join(profileHome, "cache", "images"), path.join(profileHome, "cache", "generated", "images")];
+}
+
+/**
  * The chat media root, or null when this box cannot say what it is.
  *
  * `chatMediaRoot()` is awaited on the reply path, and NOTHING on the reply path
@@ -147,6 +157,8 @@ interface AdoptionRoot {
   real: string;
   /** Apply `isProtectedFilePath` to what is found inside this root. */
   guarded: boolean;
+  /** What else decides about a file inside this root. */
+  mayOpen?: (real: string) => boolean;
 }
 
 /**
@@ -184,14 +196,14 @@ interface AdoptionRoot {
  */
 async function adoptionRoots(mediaRoot: string | null, cacheOnly = false, profileHome?: string, notOwner = false): Promise<AdoptionRoot[]> {
   const roots: AdoptionRoot[] = [];
-  const add = async (dir: string, guarded: boolean) => {
+  const add = async (dir: string, guarded: boolean, mayOpen?: (real: string) => boolean) => {
     if (!dir) return;
     try {
       const real = await fsp.realpath(dir);
       // A root nested inside an earlier one (the tests' fake HOME lives under
       // the tmp dir) must not be listed twice; first match wins below, so the
       // outer root would never be consulted for it anyway.
-      if (!roots.some((root) => root.real === real)) roots.push({ real, guarded });
+      if (!roots.some((root) => root.real === real)) roots.push({ real, guarded, ...(mayOpen ? { mayOpen } : {}) });
     } catch {
       // A root that does not exist on this box holds nothing to adopt.
     }
@@ -205,7 +217,7 @@ async function adoptionRoots(mediaRoot: string | null, cacheOnly = false, profil
   // An agent role's turn (TASK-3711) runs on its own profile, whose image tool
   // draws into THAT profile's cache: the same kind of root, ahead of the browse
   // root for the same reason.
-  if (profileHome) await add(path.join(profileHome, "cache", "images"), false);
+  for (const dir of profileHome ? hermesPictureDirs(profileHome) : []) await add(dir, false);
   // A member of staff's turn on an organisation box (src/lib/org-mode.ts)
   // adopts from the agent's image cache only. Every argument below rests on
   // "the only reader is the device owner", which is not true for them: the
@@ -224,7 +236,13 @@ async function adoptionRoots(mediaRoot: string | null, cacheOnly = false, profil
   // that works today. Unguarded for the same reason as the cache: `chat/media`
   // already serves this exact tree to this exact session.
   // For the same person it holds everybody's chat files, so it is left out too.
-  if (!notOwner) await add(mediaRoot ?? "", false);
+  // So is the tmp dir below, which is everybody's as well and which Files does
+  // not show them; the browse root is theirs as far as Files opens it to them.
+  if (notOwner) {
+    await add(filesBrowseRoot(), true, fenceFor(ownerScope(filesBrowseRoot(), false)).allows);
+    return roots;
+  }
+  await add(mediaRoot ?? "", false);
   await add(filesBrowseRoot(), true);
   // Where a shell-improvising agent writes when it does not write beside itself.
   await add(os.tmpdir(), true);
@@ -274,6 +292,7 @@ async function resolveInAdoptionRoot(
   for (const root of roots) {
     if (!containedIn(root.real, real)) continue;
     if (root.guarded && isProtectedFilePath(real)) return null;
+    if (root.mayOpen && !root.mayOpen(real)) return null;
     return real;
   }
   return null;
