@@ -133,6 +133,7 @@ class FakeLocks {
       this.next();
     });
   }
+  async query() { return { held: this.held.map(({ name, shared }) => ({ name, mode: shared ? "shared" : "exclusive" })) }; }
   next() {
     const blocked = new Set<string>();
     for (const one of [...this.line]) {
@@ -225,7 +226,7 @@ beforeEach(() => {
     if (method === "GET") await statusRead?.(init?.signal);
     const query = new URL(url, "https://box.example").searchParams;
     const named = (query.get("phrase") ?? WAKE_PHRASES.find((one) => held(one).voice === query.get("voice")) ?? status.phrase) as WakePhrase;
-    if (query.get("setup") === "over") { setupOver = true; return Response.json(status); }
+    if (query.get("setup") === "over") { if (patchFails) return new Response(null, { status: 503 }); setupOver = true; return Response.json(status); }
     if (method === "PATCH") {
       if (patchFails) return new Response(null, { status: 500 });
       const chosen = held(named);
@@ -1814,12 +1815,105 @@ describe("the desktop's offer to set it up", () => {
     // The notices do not wait for a pop-up that is not there.
     expect(noticesWait).toHaveBeenLastCalledWith(false);
     act(() => line!.release());
-    expect(screen.getByTestId("wake-setup")).toBeTruthy();
+    await offered();
     let recorded = () => {};
     act(() => { recorded = markChatRecording(); });
     expect(screen.queryByTestId("wake-setup")).toBeNull();
     act(() => recorded());
-    expect(screen.getByTestId("wake-setup")).toBeTruthy();
+    await offered();
+    // A call in another tab as well.
+    const over = callInAnotherTab();
+    await waitFor(() => expect(screen.queryByTestId("wake-setup")).toBeNull(), { timeout: 4_000 });
+    await notOffered();
+    over();
+    await offered();
+  });
+
+  it("does not come up over a call that began while the box took its time", async () => {
+    let answers = () => {};
+    statusRead = () => new Promise((done) => { answers = done; });
+    startDesktop();
+    await waitFor(() => expect(wakeRequests()).toHaveLength(1));
+    const over = callInAnotherTab();
+    statusRead = null;
+    await act(async () => answers());
+    await notOffered();
+    over();
+    await offered();
+  });
+
+  it.each([
+    ["dismissed", () => { setupOver = true; }],
+    ["trained for another phrase", () => { others.set("Hey Jarvis", { samples: TEN, check: CHECK }); }],
+  ])("%s elsewhere while a call had its place, it does not come back", async (_, elsewhere) => {
+    startDesktop();
+    await offered();
+    let line = claimCallLine();
+    await waitFor(() => expect(screen.queryByTestId("wake-setup")).toBeNull());
+    elsewhere();
+    act(() => line!.release());
+    await notOffered();
+    // Nor a setup that was begun.
+    cleanup();
+    setupOver = false;
+    others.clear();
+    startDesktop();
+    await offered();
+    press("wake-setup-now");
+    act(() => { line = claimCallLine(); });
+    elsewhere();
+    act(() => line!.release());
+    await notOffered();
+  });
+
+  it("begun before a call, it goes on after it with the recordings the box has", async () => {
+    startDesktop();
+    await offered();
+    press("wake-setup-now");
+    press("wake-setup-record");
+    await speak(0, 10, 38);
+    await waitFor(() => expect(screen.getByTestId("wake-setup-record").textContent).toContain("Record ordinary talk"));
+    let line: ReturnType<typeof claimCallLine> = null;
+    act(() => { line = claimCallLine(); });
+    expect(screen.queryByTestId("wake-setup")).toBeNull();
+    act(() => line!.release());
+    expect((await offered()).dataset.step).toBe("voice");
+    expect(screen.getByTestId("wake-setup-record").textContent).toContain("Record ordinary talk");
+  });
+
+  it("leaves when the box's next answer says that it is over", async () => {
+    startDesktop();
+    await offered();
+    setupOver = true;
+    act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+    await waitFor(() => expect(screen.queryByTestId("wake-setup")).toBeNull());
+  });
+
+  it("a Dismiss that the box did not save is said, and can be pressed again", async () => {
+    patchFails = true;
+    startDesktop();
+    await offered();
+    press("wake-setup-dismiss");
+    expect((await screen.findByTestId("wake-setup-not-saved")).textContent).toContain("That could not be saved. Try again.");
+    expect(setupOver).toBe(false);
+    patchFails = false;
+    press("wake-setup-dismiss");
+    await waitFor(() => expect(screen.queryByTestId("wake-setup")).toBeNull());
+    expect(setupOver).toBe(true);
+  });
+
+  it("who listens at the start and stops while a notice is up is not asked after it", async () => {
+    window.localStorage.setItem("clawbox-wake-word", "on");
+    setWakePage({ on: true });
+    const { rerender } = startDesktop(false);
+    await waitFor(() => expect(setupOver).toBe(true));
+    act(() => switchWakeWord(false));
+    rerender(<><WakeWord /><WakeWordSetup clear onUp={noticesWait} /></>);
+    await notOffered();
+    cleanup();
+    startDesktop();
+    await notOffered();
+    expect(status.samples).toEqual([]);
   });
 
   it("leaves a screen with nobody at it until the next start, and stays once it is touched", async () => {

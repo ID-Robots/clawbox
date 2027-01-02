@@ -7,7 +7,7 @@ import { Button, Buttons, Note, Status } from "@/components/kit";
 import { WAKE_TROUBLE } from "@/components/WakeWord";
 import { PHRASES, useWakeVoice } from "@/components/WakeWordSettings";
 import { claimCallLine, isCallLineTaken, watchCallLine } from "@/lib/call/call-state";
-import { callsOver, readWakeWord, sendWakeWord, switchWakeWord, tryWakePhrase, useWakePage, type WakeListening } from "@/lib/call/wake-listen";
+import { callsOver, isCallElsewhere, readWakeWord, sendWakeWord, switchWakeWord, tryWakePhrase, useWakePage, type WakeListening } from "@/lib/call/wake-listen";
 import type { WakeStatus } from "@/lib/call/wake-store";
 import { isChatRecording, readCaptureAvailability, watchChatRecording } from "@/lib/chat-voice-input";
 import { useTr } from "@/lib/i18n-floor";
@@ -21,11 +21,27 @@ export const TRY_MS = 10_000;
 const LOOK_MS = 1_000;
 
 /** For good, and on every browser of the owner's. Not recorded, it comes once more at the next start. */
-const endSetup = () => void sendWakeWord("?setup=over", "PATCH").catch(() => {});
+const endSetup = () => sendWakeWord("?setup=over", "PATCH");
 
+/** So often, and so far apart, the box is told that this browser listens. */
+const TELL_TIMES = 5;
+const TELL_AGAIN_MS = 30_000;
+/** Who listens is not offered the setup later either: recorded at once, whatever is up, for the listening may be off again before the desktop is free. */
+async function tellListening(): Promise<void> {
+  for (let left = TELL_TIMES; left > 0; left -= 1) {
+    try {
+      if ((await readWakeWord()).setup) await endSetup();
+      return;
+    } catch {
+      await new Promise((again) => setTimeout(again, TELL_AGAIN_MS));
+    }
+  }
+}
+
+const asks = () => document.querySelector('[aria-modal="true"], [role="alertdialog"]') !== null;
 /** Until no dialog and no question that waits for an answer is on the page. */
 async function nothingAsks(signal: AbortSignal): Promise<void> {
-  while (!signal.aborted && document.querySelector('[aria-modal="true"], [role="alertdialog"]')) await new Promise((look) => setTimeout(look, LOOK_MS));
+  while (!signal.aborted && asks()) await new Promise((look) => setTimeout(look, LOOK_MS));
 }
 
 /**
@@ -33,8 +49,9 @@ async function nothingAsks(signal: AbortSignal): Promise<void> {
  * has neither a trained voice nor the listening on. At most once per start of
  * the desktop, until it is dismissed or a voice is trained, here or in
  * Settings: the box keeps that. `clear`: no notice is up and none is being
- * waited for. A call and every recording come first too, in another tab as
- * well. `onUp`: whether the other notices have to wait for it.
+ * waited for. A call comes first too, in another tab as well, and every
+ * recording of this page. What comes up meanwhile takes its place, and after
+ * that the box is asked anew. `onUp`: whether the other notices have to wait for it.
  */
 export default function WakeWordSetup({ clear, onUp }: { clear: boolean; onUp: (up: boolean) => void }) {
   const { on } = useWakePage();
@@ -42,39 +59,61 @@ export default function WakeWordSetup({ clear, onUp }: { clear: boolean; onUp: (
   const chatRecords = useSyncExternalStore(watchChatRecording, isChatRecording, () => false);
   const screenRecords = useSyncExternalStore(subscribeRecorder, recorderSnapshot, () => IDLE_RECORDER).phase !== "idle";
   const [offer, setOffer] = useState<WakeStatus | "over" | null>(null);
+  /** "Set up now" was pressed on this start: after a call it goes on there. */
+  const [begun, setBegun] = useState(false);
   const free = clear && !chatRecords && !screenRecords;
+  if (on && offer === null) setOffer("over");
+
+  useEffect(() => { if (on) void tellListening(); }, [on]);
 
   const waits = offer === null && free && !taken;
   useEffect(() => {
     if (!waits) return;
     const gone = new AbortController();
     void (async () => {
-      await callsOver(gone.signal);
-      await nothingAsks(gone.signal);
-      // Only now: a voice may have been trained while it waited.
-      const status = await readWakeWord(gone.signal);
-      if (gone.signal.aborted) return;
-      if (status.setup && on) endSetup();
-      setOffer(status.setup && !on ? status : "over");
+      let status: WakeStatus;
+      do {
+        await callsOver(gone.signal);
+        await nothingAsks(gone.signal);
+        // Only now: it may have been dismissed, or a voice trained, while it waited.
+        status = await readWakeWord(gone.signal);
+        // And once more: a call may have begun while the box took its time.
+      } while (await isCallElsewhere() || asks());
+      if (!gone.signal.aborted) setOffer(status.setup ? status : "over");
     })().catch(() => { if (!gone.signal.aborted) setOffer("over"); });
     return () => gone.abort();
-  }, [waits, on]);
+  }, [waits]);
 
   const close = useCallback(() => setOffer("over"), []);
-  return offer !== null && offer !== "over" ? <SetupDialog start={offer} free={free} taken={taken} onUp={onUp} onClose={close} /> : null;
+  const aside = useCallback(() => setOffer((now) => (now === "over" ? now : null)), []);
+  const begin = useCallback(() => setBegun(true), []);
+  return offer !== null && offer !== "over"
+    ? <SetupDialog start={offer} begun={begun} free={free} taken={taken} onBegin={begin} onUp={onUp} onAside={aside} onClose={close} /> : null;
 }
 
 /** What the test is at, or what came of it. */
 type Trial = { at: WakeListening; over: boolean } | "heard" | "missed" | null;
 
-function SetupDialog({ start, free, taken, onUp, onClose }: { start: WakeStatus; free: boolean; taken: boolean; onUp: (up: boolean) => void; onClose: () => void }) {
+interface SetupDialogProps {
+  start: WakeStatus;
+  begun: boolean;
+  free: boolean;
+  taken: boolean;
+  onBegin: () => void;
+  onUp: (up: boolean) => void;
+  /** Something else comes first. */
+  onAside: () => void;
+  onClose: () => void;
+}
+
+function SetupDialog({ start, begun, free, taken, onBegin, onUp, onAside, onClose }: SetupDialogProps) {
   const tr = useTr();
   const insecure = readCaptureAvailability() === "insecure";
   const voice = useWakeVoice(insecure, start);
   const { phrase } = voice;
   const { on, listening } = useWakePage();
-  const [begun, setBegun] = useState(false);
-  const [touched, setTouched] = useState(false);
+  const [touched, setTouched] = useState(begun);
+  const [dismissal, setDismissal] = useState<"sent" | "failed" | null>(null);
   const [trial, setTrial] = useState<Trial>(null);
   const trialEnd = useRef<AbortController | null>(null);
   const titleId = useId();
@@ -84,23 +123,26 @@ function SetupDialog({ start, free, taken, onUp, onClose }: { start: WakeStatus;
   const trying = trial !== null && typeof trial === "object" && !trial.over;
   const mine = Boolean(voice.progress) || trying;
   const visible = free && (!taken || mine);
-  // Out of sight, as in a call, it holds no notice back: it comes again after them.
   useEffect(() => {
     onUp(visible);
+    if (!visible) onAside();
     return () => onUp(false);
-  }, [visible, onUp]);
+  }, [visible, onUp, onAside]);
+  // A call in another tab is no news here. Twice in a row: this page's own lock is let go a moment after its line.
+  useEffect(() => {
+    let before = false;
+    const look = () => void isCallElsewhere().then((now) => { if (now && before) onAside(); before = now; });
+    const looks = setInterval(look, LOOK_MS);
+    return () => clearInterval(looks);
+  }, [onAside]);
 
   // Nobody at this screen: gone for this start, as What's new.
   const left = useMemo(() => (visible && !touched ? ["setup"] : []), [visible, touched]);
   useAutoHide(left, onClose);
   const trained = Boolean(voice.status?.check);
-  // Trained or switched on elsewhere before anything was begun here; or the phrase was said and the call is up.
-  const settled = begun ? on && taken && !mine : on || trained;
-  useEffect(() => {
-    if (!settled) return;
-    endSetup();
-    onClose();
-  }, [settled, onClose]);
+  // Dismissed, trained or switched on elsewhere before anything was begun here.
+  const settled = !begun && (on || voice.status?.setup === false);
+  useEffect(() => { if (settled) onClose(); }, [settled, onClose]);
   useEffect(() => () => trialEnd.current?.abort(), []);
 
   // The focus comes in with the dialog and goes back with it, and it does not fall out with a button that is gone.
@@ -129,6 +171,13 @@ function SetupDialog({ start, free, taken, onUp, onClose }: { start: WakeStatus;
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   }, [visible, mine, stop, onClose]);
+
+  const dismiss = async () => {
+    setTouched(true);
+    setDismissal("sent");
+    try { await endSetup(); } catch { setDismissal("failed"); return; }
+    onClose();
+  };
 
   const next = () => {
     if (voice.phrases < PHRASES) void voice.add("phrase");
@@ -189,7 +238,7 @@ function SetupDialog({ start, free, taken, onUp, onClose }: { start: WakeStatus;
           <h3 id={titleId} className="k-say min-w-0">
             {step === "ask" ? tr("call.wake.setupTitle", "Start a call with your voice") : step === "voice" ? tr("call.wake.setupVoice", "Teach ClawBox your voice") : tr("call.wake.setupTry", "Try it out")}
           </h3>
-          {step === "ask" && <Button small kind="quiet" icon="close" testId="wake-setup-dismiss" onClick={() => { endSetup(); onClose(); }}>{tr("call.wake.setupDismiss", "Dismiss")}</Button>}
+          {step === "ask" && <Button small kind="quiet" icon="close" testId="wake-setup-dismiss" disabled={dismissal === "sent"} onClick={() => void dismiss()}>{tr("call.wake.setupDismiss", "Dismiss")}</Button>}
           {step === "voice" && <Button small kind="quiet" icon="close" testId="wake-setup-leave" onClick={onClose}>{tr("call.wake.setupLeave", "Finish later")}</Button>}
         </div>
 
@@ -201,9 +250,10 @@ function SetupDialog({ start, free, taken, onUp, onClose }: { start: WakeStatus;
                 path: [tr("settings.title", "Settings"), tr("set.voice", "Voice"), tr("call.settings.title", "Calls"), tr("call.wake.voice", "Your voice")].join(" > "),
               })}
             </p>
+            {dismissal === "failed" && <Note tone="bad" testId="wake-setup-not-saved">{tr("call.settings.saveFailed", "That could not be saved. Try again.")}</Note>}
             <div className="k-dialog-foot">
               <Button testId="wake-setup-later" onClick={onClose}>{tr("call.wake.setupLater", "Remind me later")}</Button>
-              <Button kind="main" testId="wake-setup-now" onClick={() => { setTouched(true); setBegun(true); }}>{tr("call.wake.setupNow", "Set up now")}</Button>
+              <Button kind="main" testId="wake-setup-now" onClick={() => { setTouched(true); onBegin(); }}>{tr("call.wake.setupNow", "Set up now")}</Button>
             </div>
           </>
         )}

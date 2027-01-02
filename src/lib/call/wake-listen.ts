@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { readCaptureAvailability } from "@/lib/chat-voice-input";
 import { CALL_REQUEST_MS } from "@/lib/ui-events";
-import { CALL_LOCK, forgetCall, hadCall, isCallPaused, WAKE_LOCK } from "./call-state";
+import { CALL_LOCK, forgetCall, hadCall, isCallLineTaken, isCallPaused, WAKE_LOCK } from "./call-state";
 import { openWakeMic, type WakeMic } from "./wake-mic";
 import type { WakePhrase } from "./wake-phrases";
 import type { WakeStatus } from "./wake-store";
@@ -264,6 +264,11 @@ const rested = (until: number, signal: AbortSignal) => new Promise<void>((done) 
 
 /** Resolves once no tab has a call. A page that is not secure cannot ask. */
 export const callsOver = async (signal: AbortSignal) => { await navigator.locks?.request(CALL_LOCK, { signal }, () => {}); };
+/** Whether another tab has a call now, or records the owner's voice: this page's own line is not meant. */
+export async function isCallElsewhere(): Promise<boolean> {
+  const { held = [] } = (await navigator.locks?.query().catch(() => null)) ?? {};
+  return held.filter(({ name, mode }) => name === CALL_LOCK && mode === "shared").length > (isCallLineTaken() ? 1 : 0);
+}
 
 /**
  * Listen for the phrase (`heard`) until `signal` ends it, or it cannot. After
