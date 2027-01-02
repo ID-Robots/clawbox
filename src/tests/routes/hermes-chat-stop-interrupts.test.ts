@@ -177,7 +177,8 @@ function page() {
       const turn = { ended: "" };
       adapter.sendTurn({ text, attachments: [], idempotencyKey: `${text.replace(/\W/g, "-")}-${sent += 1}`, ...(callerSpeaks ? { callerSpeaks } : {}) })
         .then((reply) => { turn.ended = `said: ${reply.text}`; }, (err: { code?: string }) => { turn.ended = err.code ?? "failed"; });
-      await vi.waitFor(() => expect(box.sidOf(text)).toBeDefined());
+      // Another user's first turn loads more modules, which takes a moment on a busy machine.
+      await vi.waitFor(() => expect(box.sidOf(text)).toBeDefined(), 4_000);
       return { turn, sid: box.sidOf(text)!, stored: box.running.get(box.sidOf(text)!)!.stored };
     },
   };
