@@ -144,8 +144,7 @@
       "microsoft_mail_search", "microsoft_mail_read", "microsoft_events_list", "microsoft_event_add",
       "microsoft_file_find", "microsoft_file_read", "slack_search", "slack_channels", "slack_read", "slack_post",
       "coding_agent_status", "coding_agent_stop", "coding_run_list", "coding_secret_list", "coding_project_status",
-      "coding_project_create", "coding_project_folders", "coding_settings_get", "coding_settings_set",
-      "coding_team_status", "coding_team_stop", "coding_machine_list", "coding_machine_test"
+      "coding_team_status", "coding_team_stop"
     ],
     "writeFiles": { "write_file": ["path"], "patch": ["path"], "text_to_speech": ["output_path"] },
     "readFiles": {

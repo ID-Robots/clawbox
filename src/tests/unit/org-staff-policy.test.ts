@@ -171,6 +171,11 @@ describe("the table", () => {
       expect(registered.has(name), name).toBe(true);
       expect(person.mcpTools).not.toContain(name);
     }
+    // Their routes answer a person in the app 403 `owner_only`, and the box's own bearer 200.
+    for (const name of ["coding_settings_get", "coding_settings_set", "coding_machine_list", "coding_machine_test", "coding_project_create", "coding_project_folders"]) {
+      expect(registered.has(name), name).toBe(true);
+      expect(person.mcpTools).not.toContain(name);
+    }
     // The Vault's page is the owner's, and so are its tools.
     expect([...registered].filter((name) => name.startsWith("vault_")).length).toBeGreaterThan(5);
     expect(person.mcpTools.filter((name) => name.startsWith("vault_"))).toEqual([]);
