@@ -89,6 +89,29 @@ describe("the time a sign-in lasts", () => {
   });
 });
 
+describe("the box does not say what is saved", () => {
+  it.each(["an error", "no answer"])("%s: that is said, and can be tried again", async (what) => {
+    for (const both of [<SessionTime key="t" who={OWNER} />, <LoginWallpaperCheck key="w" {...props} />]) {
+      if (what === "an error") ask.mockResolvedValueOnce({ ok: false, status: 500, json: async () => ({}) });
+      else ask.mockRejectedValueOnce(new Error("offline"));
+      render(both);
+      await screen.findByTestId("login-screen-unread");
+      fireEvent.click(screen.getByRole("button", { name: "set.tryAgain" }));
+      await waitFor(() => expect(screen.queryByTestId("login-screen-unread")).toBeNull());
+      expect(screen.queryAllByRole("button", { name: /login\.duration/ }).length + screen.queryAllByRole("checkbox").length).toBe(1);
+      cleanup();
+    }
+  });
+
+  it.each([401, 403])("refused with %s, nothing is shown", async (status) => {
+    ask.mockResolvedValue({ ok: false, status, json: async () => ({}) });
+    const { container } = render(<><SessionTime who={OWNER} /><LoginWallpaperCheck {...props} /></>);
+    await waitFor(() => expect(ask).toHaveBeenCalledTimes(2));
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(container).toBeEmptyDOMElement();
+  });
+});
+
 describe("the wallpaper on the sign-in screen", () => {
   it("neither control is drawn or asked for when somebody else is looking", () => {
     const { container } = render(<><SessionTime who={BOB} /><LoginWallpaperCheck {...props} who={BOB} /><SessionTime who={undefined} /></>);

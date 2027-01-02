@@ -43,6 +43,8 @@ function useLoginScreen(who: SettledSessionUser) {
   const owner = who !== undefined && who?.isOwner !== false;
   // Null until the box has answered, and for good when it refuses.
   const [saved, setSaved] = useState<LoginScreenSettings | null>(null);
+  // The box did not answer, which is not the same as refusing.
+  const [unread, setUnread] = useState(false);
   // What the box did not take, for "Try again".
   const [unsaved, setUnsaved] = useState<object | null>(null);
   const [saving, setSaving] = useState(false);
@@ -54,10 +56,12 @@ function useLoginScreen(who: SettledSessionUser) {
     try {
       const res = await fetch("/setup-api/login-screen", { cache: "no-store" });
       const said: LoginScreenSettings | null = res.ok ? await res.json() : null;
+      setUnread(typeof said?.seconds !== "number" && res.status !== 401 && res.status !== 403);
       if (typeof said?.seconds !== "number") return null;
       setSaved(said);
       return said;
     } catch {
+      setUnread(true);
       return null;
     }
   }), [next]);
@@ -77,7 +81,12 @@ function useLoginScreen(who: SettledSessionUser) {
     setSaving(false);
     return ok;
   }), [next]);
-  return { owner, saved, unsaved, saving, save, refresh };
+  return { owner, saved, unread, unsaved, saving, save, refresh };
+}
+
+function NotRead({ again }: { again: () => unknown }) {
+  const { t } = useT();
+  return <Pad><Note tone="bad" title={t("set.noAnswer")} testId="login-screen-unread" action={<Button small icon="refresh" onClick={() => void again()}>{t("set.tryAgain")}</Button>} /></Pad>;
 }
 
 function NotSaved({ unsaved, save }: { unsaved: object | null; save: (change: object) => unknown }) {
@@ -96,7 +105,7 @@ function NotSaved({ unsaved, save }: { unsaved: object | null; save: (change: ob
  */
 export function LoginWallpaperCheck({ who, wallpaperId, look, pictures, picked, removed }: { who: SettledSessionUser; wallpaperId: string; look: Omit<SeenWallpaper, "wp_id">; pictures: readonly string[]; picked: number | boolean; removed?: { picture: string } | null }) {
   const { t } = useT();
-  const { owner, saved, unsaved, saving, save, refresh } = useLoginScreen(who);
+  const { owner, saved, unread, unsaved, saving, save, refresh } = useLoginScreen(who);
   const on = saved?.wallpaper === true;
   const [ticked, setTicked] = useState(false);
   const index = customWallpaperIndex(wallpaperId);
@@ -117,6 +126,8 @@ export function LoginWallpaperCheck({ who, wallpaperId, look, pictures, picked, 
       // Another one was picked meanwhile, or the box was unticked.
       if (sent.current !== one) return;
       await save({ id: one.id, picture: copy ?? "", print: printOf(one.picture), count: now?.count });
+      // Another kind of wallpaper was picked while it was on its way: the box has no use for it.
+      if (sent.current === null) await save({ id: one.id, picture: null, print: printOf(one.picture), count: now?.count });
     });
   }, [refresh, save]);
   // One of this browser's pictures was removed. Whether the sign-in screen shows it is the box's to say: what this page knows may be old.
@@ -149,7 +160,7 @@ export function LoginWallpaperCheck({ who, wallpaperId, look, pictures, picked, 
   };
   // This page has the chosen one, and it is on its way.
   const coming = picked || (ticked && picture !== undefined && saved?.chosen === wallpaperId);
-  if (!saved) return null;
+  if (!saved) return unread ? <NotRead again={refresh} /> : null;
   return (
     <div id="set-login-wallpaper">
       <Check on={on} disabled={saving} testId="login-wallpaper-check" label={t("set.login.wallpaper")} help={t("set.login.wallpaperHelp")} onChange={mark} />
@@ -164,8 +175,8 @@ const WORDS: Record<(typeof SESSION_SECONDS)[number], string> = { 1200: "login.2
 /** How long a new sign-in lasts: the choice that stood under the sign-in form. */
 export function SessionTime({ who }: { who: SettledSessionUser }) {
   const { t } = useT();
-  const { saved, unsaved, save } = useLoginScreen(who);
-  if (!saved) return null;
+  const { saved, unread, unsaved, save, refresh } = useLoginScreen(who);
+  if (!saved) return unread ? <Section id="set-session-time" title={t("set.login.title")}><NotRead again={refresh} /></Section> : null;
   return (
     <Section id="set-session-time" title={t("set.login.title")}>
       <Row label={t("login.duration")} labelId="session-time-label" help={t("set.login.timeHelp")} icon="schedule" stack>

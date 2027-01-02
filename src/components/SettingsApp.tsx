@@ -45,7 +45,8 @@ export interface UISettings {
   liveWallpaperId?: string;
   onLiveWallpaperChange?: (choice: string) => void;
   onWallpaperUpload: () => void;
-  onCustomWallpaperDelete: (idx: number) => void;
+  /** False: it could not be removed, so nothing changed. */
+  onCustomWallpaperDelete: (idx: number) => void | false;
 }
 
 interface SettingsAppProps {

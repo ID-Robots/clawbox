@@ -304,7 +304,7 @@ function useAppearance(enabled: boolean, wallpaperHarness: string | null) {
         const before = customRef.current;
         const next = before.filter((_, i) => i !== idx);
         // Nothing was removed, so nothing is renumbered.
-        if (!storeCustomWallpapers(next)) return;
+        if (!storeCustomWallpapers(next)) return false;
         // `custom-<n>` is an INDEX into that list, so deleting one renumbers
         // every picture after it. Through the SHARED rule, not a fourth
         // spelling of it: this handler and the desktop's write the same

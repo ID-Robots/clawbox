@@ -49,8 +49,10 @@ interface StubUi {
   onWpOpacityChange: (opacity: number) => void;
   onMascotToggle: (hidden: boolean) => void;
   onWallpaperUpload: () => void;
-  onCustomWallpaperDelete: (idx: number) => void;
+  onCustomWallpaperDelete: (idx: number) => void | false;
 }
+/** What the page said to the last removal: false, nothing was removed. */
+let removal: void | false;
 
 vi.mock("@/components/SettingsApp", () => ({
   default: function SettingsStub({ ui }: { ui: StubUi }) {
@@ -71,7 +73,7 @@ vi.mock("@/components/SettingsApp", () => ({
         <button data-testid="ask-upload" onClick={() => ui.onWallpaperUpload()}>upload</button>
         <button data-testid="pick-custom-1" onClick={() => ui.onWallpaperChange("custom-1")}>pick 2nd upload</button>
         <button data-testid="pick-custom-0" onClick={() => ui.onWallpaperChange("custom-0")}>pick 1st upload</button>
-        <button data-testid="delete-custom-0" onClick={() => ui.onCustomWallpaperDelete(0)}>delete 1st upload</button>
+        <button data-testid="delete-custom-0" onClick={() => { removal = ui.onCustomWallpaperDelete(0); }}>delete 1st upload</button>
       </div>
     );
   },
@@ -337,6 +339,7 @@ describe("/app/settings — Appearance", () => {
       setItem.mockRestore();
     }
 
+    expect(removal).toBe(false);
     expect(screen.getByTestId("ui-custom").textContent).toBe("2");
     expect(screen.getByTestId("ui-wallpaper").textContent).toBe("custom-1");
     expect(JSON.parse(localStorage.getItem("clawbox-custom-wallpapers") || "[]")).toHaveLength(2);

@@ -32,11 +32,13 @@ export default function Appearance({ titleId, ui, state, block, sessionUser }: P
   const now = { id: ui.wallpaperId, image: pictures.find((one) => one.id === ui.wallpaperId)?.image };
   const changed = asked !== null && (asked.id !== now.id || asked.image !== now.image);
   const remove = (index: number) => {
+    const picture = ui.customWallpapers[index];
+    // Still there, so the sign-in screen keeps it too.
+    if (ui.onCustomWallpaperDelete(index) === false) return;
     // Removing one chooses none, also of what was chosen here before: somebody may have chosen another since, in another browser.
     setPicked(false);
     setAsked(null);
-    setRemoved({ picture: ui.customWallpapers[index] });
-    ui.onCustomWallpaperDelete(index);
+    setRemoved({ picture });
   };
   return (
     <>

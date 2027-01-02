@@ -4348,7 +4348,7 @@ function ChromeDesktopInner() {
       const before = customWallpapersRef.current;
       const next = before.filter((_, i) => i !== idx);
       // Nothing was removed, so nothing is renumbered.
-      if (!storeCustomWallpapers(next, "Could not remove that wallpaper — this browser is not letting the page store them.")) return;
+      if (!storeCustomWallpapers(next, "Could not remove that wallpaper — this browser is not letting the page store them.")) return false;
       // `custom-<n>` is an INDEX into that list, so deleting one
       // renumbers every picture after it. Through the SHARED rule,
       // which is also what src/app/app/[id]/page.tsx's handler and

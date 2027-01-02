@@ -245,6 +245,34 @@ describe("deleting a custom wallpaper", () => {
     expect(saved.at(-1)).toEqual({ wp_id: "custom-1", picked: false });
   });
 
+  it("says nothing of it to the sign-in screen when the picture could not be removed (TASK-4249)", async () => {
+    const told: string[] = [];
+    const answer = globalThis.fetch;
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      if (!String(url).includes("/setup-api/login-screen")) return answer(url, init);
+      if (init?.method === "PUT") told.push(String(init.body));
+      return Response.json({ seconds: 43200, wallpaper: true, chosen: "custom-2", picture: "custom-2", count: 1, missing: false });
+    });
+    await mountDesktop(WP[2]);
+    await openAppearanceSettings();
+    await screen.findByTestId("login-wallpaper-check", undefined, PAINTS_SOON);
+    const remove = await screen.findByRole("button", { name: /Remove custom 3/i }, PAINTS_SOON);
+    const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("quota", "QuotaExceededError");
+    });
+    try {
+      fireEvent.click(remove);
+      await screen.findByText(/not letting the page store them/i);
+    } finally {
+      setItem.mockRestore();
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(told).toEqual([]);
+    // And says it when it was.
+    fireEvent.click(remove);
+    await waitFor(() => expect(told).toEqual([expect.stringContaining("removed")]));
+  });
+
   it("falls back to the HERMES art on a Hermes box", async () => {
     // A shared surface has to be right on both editions: the mount path
     // deliberately opens a Hermes box on the Hermes wallpaper, and deleting

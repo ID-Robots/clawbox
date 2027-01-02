@@ -27,6 +27,8 @@ let file: typeof import("@/app/login-api/wallpaper/file/route");
 let stores: Record<Name, Record<string, string>>;
 let who: Name;
 let broken: boolean;
+/** The browser does not store the list, so a picture cannot be removed. */
+let full: boolean;
 /** Uploads, or questions, wait for this when a test holds one back. */
 let held: Promise<void> | null;
 let holds: "upload" | "question";
@@ -52,6 +54,7 @@ beforeEach(async () => {
   const preferences = await import("@/app/setup-api/preferences/route");
   stores = { laptop: {}, phone: {} };
   broken = false;
+  full = false;
   asking = 0;
   held = null;
   holds = "upload";
@@ -89,6 +92,7 @@ function Page({ mine, chosen }: { mine: string[]; chosen: string }) {
     wallpapers: [{ id: "hermes", name: "Hermes", image: "/hermes.jpeg" }], customWallpapers: pictures, wallpaperId: id,
     onWallpaperChange: (next: string) => { setId(next); save({ wp_id: next }); },
     onCustomWallpaperDelete: (index: number) => {
+      if (full) return false;
       const left = wallpaperIdAfterDelete(id, index, pictures, "hermes");
       keep(pictures.filter((_, i) => i !== index));
       if (left !== id) { setId(left); save({ wp_id: left, picked: false }); }
@@ -202,6 +206,34 @@ describe("the owner in two browsers", () => {
     release();
     await settle();
     expect(await shown()).toBeNull();
+  });
+
+  it("a photo that could not be removed stays, and can be removed later", async () => {
+    const laptop = await open("laptop", ["red"]);
+    await laptop.pick(0);
+    await laptop.tick();
+    full = true;
+    await laptop.remove(0);
+    expect(await shown()).toBe("red");
+    full = false;
+    await laptop.remove(0);
+    expect(await shown()).toBeNull();
+  });
+
+  it("a photo still on its way when a built-in one is picked leaves no copy on the box", async () => {
+    const laptop = await open("laptop", ["red"]);
+    await laptop.tick();
+    let release = () => {};
+    held = new Promise((resolve) => { release = resolve; });
+    await laptop.pick(0);
+    await laptop.pick("hermes");
+    release();
+    await settle();
+    expect(await shown()).toBe("hermes");
+    expect(fs.existsSync(path.join(session.root, "data", "login-wallpaper.webp"))).toBe(false);
+    held = null;
+    await laptop.pick(0);
+    expect(await shown()).toBe("red");
   });
 
   it("a photo picked just before another one is removed is shown", async () => {
