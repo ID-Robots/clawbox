@@ -17,8 +17,8 @@ import { expect, test } from "@playwright/test";
 const MB = 1024 * 1024;
 const SECRET = "big-upload-e2e";
 const OLD = "the file that was there before";
-const root = path.join(os.tmpdir(), `clawbox-e2e-big-upload-${process.pid}`);
-const files = path.join(root, "files");
+let root = "";
+let files = "";
 const big = crypto.randomBytes(12 * MB);
 let server: ChildProcess;
 let port = 0;
@@ -44,7 +44,8 @@ const put = (name: string, body: Buffer, headers: http.OutgoingHttpHeaders = { c
 
 test.beforeAll(async () => {
   test.setTimeout(120_000);
-  fs.rmSync(root, { recursive: true, force: true });
+  root = fs.mkdtempSync(path.join(os.tmpdir(), "clawbox-e2e-big-upload-"));
+  files = path.join(root, "files");
   for (const dir of ["data", "home", "files"]) fs.mkdirSync(path.join(root, dir), { recursive: true });
   fs.writeFileSync(path.join(root, "data", "config.json"), JSON.stringify({ setup_complete: true, password_configured: true }));
   fs.writeFileSync(path.join(root, "edition.env"), "CLAWBOX_EDITION=hermes\n");
