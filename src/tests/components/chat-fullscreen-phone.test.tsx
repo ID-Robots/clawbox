@@ -668,10 +668,56 @@ describe("a phone held upright", () => {
     fireEvent.click(within(rows[1]).getByTestId("chat-phone-menu-select"));
     fireEvent.click(button);
     await waitFor(() => expect(screen.getAllByTestId("chat-phone-menu-chat")[1]).toHaveAttribute("data-active", "true"));
+    // Read, and so known to be empty: it closes without a question.
+    await waitFor(() => expect(screen.queryByTestId("chat-transcript-loading")).not.toBeInTheDocument());
     fireEvent.click(screen.getByRole("button", { name: "Close tab" }));
     expect(screen.queryByRole("dialog", { name: "Menu" })).not.toBeInTheDocument();
     fireEvent.click(button);
     expect(screen.getAllByTestId("chat-phone-menu-chat")).toHaveLength(1);
+  });
+
+  it("asks before the menu's close deletes a chat with messages, and Back keeps it", async () => {
+    phone();
+    await connected();
+    const button = screen.getByTestId("chat-phone-menu-button");
+    fireEvent.click(button);
+    fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+    const input = screen.getByRole("textbox");
+    fireEvent.change(input, { target: { value: "plan my week" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(sentMessages()).toEqual(["plan my week"]));
+    const deletes = () => sentFrames.filter(f => f.method === "sessions.delete");
+
+    const ask = () => {
+      fireEvent.click(button);
+      fireEvent.click(screen.getByRole("button", { name: "Close tab" }));
+      expect(screen.queryByRole("dialog", { name: "Menu" })).not.toBeInTheDocument();
+      return screen.getByRole("alertdialog", { name: "plan my week" });
+    };
+    expect(within(ask()).getByRole("button", { name: "Keep" })).toHaveFocus();
+    act(() => { expect(runMobileBack(CHAT_MOBILE_BACK)).toBe(true); });
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(deletes()).toHaveLength(0);
+
+    fireEvent.click(within(ask()).getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(deletes()).toHaveLength(1));
+    expect(mobileBackDepth()).toBe(0);
+    fireEvent.click(button);
+    expect(screen.getAllByTestId("chat-phone-menu-chat")).toHaveLength(1);
+  });
+
+  it("asks before the menu's New session resets a main chat with messages", async () => {
+    phone();
+    await connected();
+    const input = screen.getByRole("textbox");
+    fireEvent.change(input, { target: { value: "plan my week" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await screen.findByText("ok");
+    fireEvent.click(screen.getByTestId("chat-phone-menu-button"));
+    fireEvent.click(screen.getByRole("button", { name: "New session" }));
+    expect(sentFrames.some(f => f.method === "sessions.reset")).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(sentFrames.some(f => f.method === "sessions.reset")).toBe(true));
   });
 
   it("steps the conversation's text size from the menu", async () => {

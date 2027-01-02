@@ -121,6 +121,8 @@ import { HarnessError, type HarnessStatus, type TurnEvent, type TurnResult, type
 import { splitMediaDirectives, splitAssistantMedia, mediaFileName, mediaUrl, isAudioMedia, isImageMedia, boundedAudio, boundedFiles, ownAudio } from '@/lib/chat-media'
 import { ChatMessageRow, NO_AUDIO_NOTES, StreamingReplyBubble } from '@/components/ChatMessageRow'
 import { ChatNextReplies } from '@/components/ChatReplySuggestions'
+import { Button, Dialog } from '@/components/kit'
+import { CHAT_MOBILE_BACK, useMobileBack } from '@/lib/mobile-back'
 import { useReplySuggestions, type ReplySuggestion, type ReplySuggestionSource } from '@/lib/chat-reply-suggestions'
 import { useDraftWaiting } from '@/lib/chat-email-draft'
 import { samePlainData } from '@/lib/same-plain-data'
@@ -1204,10 +1206,15 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
     setPlusSheetOpen(false)
     setModelSheetOpen(false)
   }
-  // Read by the hold-to-talk key, which listens on the window: the menu and
-  // the sheets are modal, so the key must not start a recording behind them.
+  // The chat asked to be deleted (its tab closed, or main started anew), until
+  // the question about it is answered.
+  const [deleteAsked, setDeleteAsked] = useState<string | null>(null)
+  useMobileBack(mobile && deleteAsked !== null, () => setDeleteAsked(null), 1, CHAT_MOBILE_BACK)
+  // Read by the hold-to-talk key, which listens on the window: the menu, the
+  // sheets and the question are modal, so the key must not start a recording
+  // behind them.
   const phoneOverlayOpenRef = useRef(false)
-  useEffect(() => { phoneOverlayOpenRef.current = phoneMenuOpen || plusSheetOpen || modelSheetOpen }, [phoneMenuOpen, plusSheetOpen, modelSheetOpen])
+  useEffect(() => { phoneOverlayOpenRef.current = phoneMenuOpen || plusSheetOpen || modelSheetOpen || deleteAsked !== null }, [phoneMenuOpen, plusSheetOpen, modelSheetOpen, deleteAsked])
   const toggleFullscreenChat = useCallback(() => {
     setFullscreenPref(!fullscreenPref)
   }, [fullscreenPref, setFullscreenPref])
@@ -2323,6 +2330,10 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
   /** Is THIS conversation waiting on a composer picture? See `drawingTabs`. */
   const drawing = drawingTabs.has(activeTabKey)
   const [mainSessionKey, setMainSessionKey] = useState('')
+  // The question is about the chat on screen and goes with it: its tab closed
+  // on another device, another chat shown, the popup closed. A reset clears
+  // whichever chat is on screen, so it must not outlive the one it named.
+  if (deleteAsked !== null && (!isOpen || deleteAsked !== (activeTabKey ?? mainSessionKey))) setDeleteAsked(null)
   const mainSessionKeyRef = useRef('')
   // Sessions whose turn is still running while another tab is shown. The
   // popup keeps ONE set of in-flight state, so leaving a tab mid-turn puts
@@ -4712,7 +4723,11 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
     hangUpInRef.current(key)
     // The next turn opens a fresh session on whatever the header names.
     noteConversationModel(key)
-    clearTranscript()
+    // Another chat is on screen by now: blanked, it would pass for an empty one
+    // and close without the question (`askToDelete`). Only the copy kept of the
+    // chat that was reset goes.
+    if (sessionKeyRef.current === key) clearTranscript()
+    else delete tabStashRef.current.get(key)?.messages
   }, [adapter, clearTranscript, dropHeldSends, noteConversationModel])
   const resetSessionRef = useRef(resetSession)
   useEffect(() => { resetSessionRef.current = resetSession }, [resetSession])
@@ -5085,7 +5100,8 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
   /**
    * Close a tab: the popup forgets it and the transport deletes the session
    * behind it — a closed tab cannot be reopened from here, so a session kept
-   * would only clutter it. Main can never be closed.
+   * would only clutter it. Main can never be closed. The person is asked
+   * first (`askToDelete`).
    */
   const closeTab = useCallback((key: string) => {
     const idx = tabs.findIndex(tb => tb.key === key)
@@ -8466,8 +8482,9 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
     if (!(isOpen && visible && status === 'connected')) return
     if (!shouldAutoFocusChatInput(readChatFirstEnvironment(window))) return
     setTimeout(() => {
-      // The role menu may be in use by now, from the keyboard too: the focus stays in it.
-      if (!roleMenuRef.current?.contains(document.activeElement)) inputRef.current?.focus()
+      // The role menu may be in use by now, from the keyboard too, or the delete
+      // question open over the chat: the focus stays in it.
+      if (!phoneOverlayOpenRef.current && !roleMenuRef.current?.contains(document.activeElement)) inputRef.current?.focus()
     }, 100)
   }, [isOpen, visible, status])
 
@@ -9266,6 +9283,18 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
     void switchSession(mainSessionKey)
   }
   const shownSessionKey = activeTabKey ?? mainSessionKey
+  // Both ends of a conversation: a tab is closed, main starts anew.
+  const deleteChat = (key: string) => {
+    if (key !== mainSessionKey) closeTab(key)
+    else if (!startingSession) void startNewSession()
+  }
+  // The chat on screen, asked about first unless it is known to hold nothing:
+  // one that has not been read yet is not known to be empty.
+  const askToDelete = (key: string) => {
+    const empty = messages.length === 0 && !chatCall.hasWords && !streaming && !sending && (transcriptRead || !caps.canListHistory)
+    if (empty) deleteChat(key)
+    else setDeleteAsked(key)
+  }
   // The coding cards this tab draws: the runs and teams asked for from it. A
   // ClawBox user's chat is none the box records a run's origin for.
   const chatCodingCards = cardsForChat(codingCards, chatUser === null ? chatOriginKey(activeTabKey) : null, activeTabKey === null)
@@ -9752,15 +9781,15 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
                     <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0, flex: 1 }}>{tab.label}</span>
                   </div>
                   {!tab.main && active && !pinned && (
-                    /* ONE click closes — the old first tap only armed a red
-                       "Close tab?" in place, which is the confirmation the owner
-                       was seeing and did not want. Neutral, on the plate's own
+                    /* A chat with something in it is asked about first, in a
+                       dialog (TASK-4297): closing deletes it for good. An empty
+                       one closes at the click. Neutral, on the plate's own
                        hover ladder rather than a raw red tint. A native button:
                        focusable in the tab order, Enter and Space for free. */
                     <button
                       type="button"
                       onPointerDown={stopHeaderDrag}
-                      onClick={(e) => { e.stopPropagation(); closeTab(tab.key) }}
+                      onClick={(e) => { e.stopPropagation(); askToDelete(tab.key) }}
                       aria-label={t('chat.tabClose')}
                       title={t('chat.tabClose')}
                       data-testid="chat-tab-close"
@@ -9786,7 +9815,7 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
                     <button
                       type="button"
                       onPointerDown={stopHeaderDrag}
-                      onClick={(e) => { e.stopPropagation(); if (!startingSession) void startNewSession() }}
+                      onClick={(e) => { e.stopPropagation(); if (!startingSession) askToDelete(tab.key) }}
                       aria-label={t('chat.tabRestart')}
                       title={t('chat.tabRestart')}
                       data-testid="chat-tab-restart"
@@ -10870,8 +10899,8 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
             // is already on screen.
             if (chat && !chat.active && key && status === 'connected') void switchSession(key)
           }}
-          onCloseChat={(key) => { closePhoneMenu(); closeTab(key) }}
-          onRestart={() => { closePhoneMenu(); if (!startingSession) void startNewSession() }}
+          onCloseChat={(key) => { closePhoneMenu(); askToDelete(key) }}
+          onRestart={() => { closePhoneMenu(); if (!startingSession) askToDelete(mainSessionKey) }}
           restartDisabled={startingSession}
           onShowDesktop={onClose}
           textSizeId={TEXT_SIZE_BAR_ID}
@@ -10928,6 +10957,24 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
             <ChatPhonePickerGroup key={picker.id} picker={picker} onPicked={closeModelSheet} />
           ))}
         </ChatPhoneSheet>
+      )}
+
+      {deleteAsked !== null && (
+        <Dialog
+          open
+          alert
+          testId="chat-delete-question"
+          title={stripTabs.find(tab => tab.key === deleteAsked)?.label}
+          describedBy={`chat-delete-note${idSuffix}`}
+          onClose={() => setDeleteAsked(null)}
+          // Keep first: the dialog gives the first button the focus.
+          actions={<>
+            <Button onClick={() => setDeleteAsked(null)}>{tr('chat.keep', 'Keep')}</Button>
+            <Button kind="danger" onClick={() => { setDeleteAsked(null); deleteChat(deleteAsked) }}>{tr('chat.delete', 'Delete')}</Button>
+          </>}
+        >
+          <p id={`chat-delete-note${idSuffix}`}>{tr('chat.deleteForGood', 'This deletes the conversation for good.')}</p>
+        </Dialog>
       )}
 
       {/* Where a drop against an edge would land the chat — the same plate the

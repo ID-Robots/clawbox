@@ -335,6 +335,7 @@ describe("the chat strip across devices", () => {
     fireEvent.click(tabs()[1]);
     await waitFor(() => expect(activeTabKey()).toBe(key));
     fireEvent.click(screen.getByRole("button", { name: "Close tab" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(inventory.tabs).toEqual([]));
     expect(inventory.closed.map((c) => c.key)).toEqual([key]);
 
@@ -472,6 +473,7 @@ describe("the chat strip across devices", () => {
       fireEvent.click(tabs()[1]);
       await waitFor(() => expect(activeTabKey()).toBe(key));
       fireEvent.click(screen.getByRole("button", { name: "Close tab" }));
+      fireEvent.click(screen.getByRole("button", { name: "Delete" }));
       await waitFor(() => expect(JSON.parse(fs.readFileSync(file, "utf8")).tabs).toEqual([]));
       await openOn("phone");
       await waitFor(() => expect(tabKeys()).toEqual([MAIN]));

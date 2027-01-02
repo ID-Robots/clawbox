@@ -180,6 +180,7 @@ describe("the Hermes chat after the model pill changes mid-conversation", () => 
     await screen.findByTestId("chat-model-kept");
 
     fireEvent.click(screen.getByTestId("chat-tab-restart"));
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(screen.queryByTestId("chat-model-kept")).toBeNull());
     await sendTurn("hello again");
     expect(box.chatPosts[1]).toMatchObject({ model: "claude-sonnet-5" });
@@ -227,6 +228,7 @@ describe("the Hermes chat after the model pill changes mid-conversation", () => 
     await screen.findByTestId("chat-model-kept");
 
     fireEvent.click(screen.getByTestId("chat-tab-restart"));
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
     fireEvent.click(screen.getAllByTestId("chat-tab")[1]);
     await waitFor(() => expect(screen.getAllByTestId("chat-tab")[1]).toHaveAttribute("aria-selected", "true"));
     release();

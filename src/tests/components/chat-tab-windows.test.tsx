@@ -185,6 +185,7 @@ describe("chat tabs in windows of their own", () => {
     expect(onTabGone).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByTestId("chat-tab-close"));
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
     await settle();
 
     expect(onTabGone).toHaveBeenCalledTimes(1);

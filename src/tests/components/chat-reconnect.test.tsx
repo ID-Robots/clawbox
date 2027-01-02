@@ -656,6 +656,7 @@ describe("the desktop chat's other conversations when its gateway goes away (TAS
     await gatewayGone();
     await type("never mind");
     await act(async () => { fireEvent.click(screen.getAllByTestId("chat-tab-close").at(-1)!); });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Delete" })); });
     await back();
     expect(sends()).toHaveLength(0);
     expect(screen.queryByTitle("chat.stop")).toBeNull();
@@ -671,6 +672,7 @@ describe("the desktop chat's other conversations when its gateway goes away (TAS
     await act(async () => { fireEvent.click(screen.getByTitle("chat.stop")); });
     await advance(100);
     await act(async () => { fireEvent.click(screen.getAllByTestId("chat-tab-close").at(-1)!); });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Delete" })); });
     box.up = true;
     await advance(35_000);
     expect(sends().map((s) => s.text)).toEqual(["write a long story"]);
