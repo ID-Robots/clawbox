@@ -28,6 +28,7 @@ vi.mock("@/lib/clawbox-users", async (importOriginal) => ({
 }));
 
 let put: (req: NextRequest) => Promise<Response>;
+let post: (req: NextRequest) => Promise<Response>;
 
 function session(claims: Record<string, unknown> = {}) {
   const payload = Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 600, gen: 0, ...claims })).toString("base64url");
@@ -63,7 +64,7 @@ beforeAll(async () => {
     clawbox_users: [{ username: "ivan", createdAt: "2027-01-01T00:00:00Z", sv: SV }],
   }));
   vi.resetModules();
-  ({ PUT: put } = await import("@/app/setup-api/files/route"));
+  ({ PUT: put, POST: post } = await import("@/app/setup-api/files/route"));
 });
 
 beforeEach(() => {
@@ -116,6 +117,25 @@ describe("a body shorter than its Content-Length", () => {
     const res = await upload(dir, { cookie: session(claims) }, 12 * 1024 * 1024);
     expect(res.status).toBe(400);
     expect((await res.json()).code).toBe("upload_incomplete");
+    expectUntouched();
+  });
+});
+
+describe("a JSON action", () => {
+  it.each([["the owner", {}, ""], ["a member of staff", { u: "ivan", sv: SV }, ""]])("past 10 MB is refused for %s before it is read into memory", async (_who, claims, dir) => {
+    let sent = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (sent >= 30) return controller.close();
+        sent += 1;
+        controller.enqueue(new Uint8Array(1024 * 1024).fill(32));
+      },
+    });
+    const res = await post(new NextRequest(new URL(`http://localhost/setup-api/files?dir=${dir}`), {
+      method: "POST", headers: { "content-type": "application/json", cookie: session(claims) }, body, duplex: "half",
+    }));
+    expect(res.status).toBe(413);
+    expect((await res.json()).code).toBe("too_large");
     expectUntouched();
   });
 });

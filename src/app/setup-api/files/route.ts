@@ -7,6 +7,7 @@ import { pipeline } from "stream/promises";
 import Busboy from "busboy";
 import { behindProxy } from "@/lib/behind-proxy";
 import { boundedBody } from "@/lib/bounded-body";
+import { readJsonObject } from "@/lib/bounded-json";
 import { DISK_FREE_RESERVE_BYTES } from "@/lib/disk-reserve";
 import { filesBrowseRoot } from "@/lib/file-guard";
 import { openInMemberView, unlinkInMemberView, type FilesFence } from "@/lib/files-scope";
@@ -494,6 +495,13 @@ async function getFiles(req: NextRequest) {
   return NextResponse.json({ files, availableSpace, ...(fence.scope.kind === "member" ? { view: "member" } : {}) });
 }
 
+/** A JSON action's body, held to 10 MB here: a larger one skips the proxy that would cut it there. Anything that is not a plain object carries no action. */
+async function readAction(req: NextRequest): Promise<Record<string, unknown> | NextResponse> {
+  const read = await readJsonObject(req, 10 * 1024 * 1024);
+  if (read.ok) return read.body;
+  return read.reason === "too_long" ? NextResponse.json({ error: "That request body is too large.", code: "too_large" }, { status: 413 }) : {};
+}
+
 // POST /setup-api/files?dir=relative/path
 // Body: multipart (file upload) OR JSON { action: "mkdir", name: "..." }
 export const POST = behindProxy(postFiles);
@@ -513,8 +521,8 @@ async function postFiles(req: NextRequest) {
     // The member's top folder holds their two folders and nothing else: a
     // selection's ZIP may be made there, nothing may be written there.
     if (atVirtualRoot && !contentType.includes("multipart/form-data")) {
-      const parsedBody: unknown = await req.json().catch(() => null);
-      const body = (parsedBody && typeof parsedBody === "object" ? parsedBody : {}) as Record<string, unknown>;
+      const body = await readAction(req);
+      if (body instanceof NextResponse) return body;
       if (body.action === "zip") return selectionZipTicket(fence, null, body.paths);
       if (body.action === "resolve") return resolveAction(fence, body.filePath);
       return NextResponse.json({ error: "Choose Home or Shared first", code: "virtual_root" }, { status: 400 });
@@ -758,9 +766,10 @@ async function postFiles(req: NextRequest) {
     }
   }
 
-  // JSON action. Anything that is not a plain object carries no action.
-  const parsedBody: unknown = await req.json().catch(() => null);
-  const body = (parsedBody && typeof parsedBody === "object" ? parsedBody : {}) as Record<string, unknown> & { name?: string; filePath?: string };
+  // JSON action.
+  const action = await readAction(req);
+  if (action instanceof NextResponse) return action;
+  const body: Record<string, unknown> & { name?: string; filePath?: string } = action;
   if (body.action === "move") return moveAction(fence, abs, body, limitedUser);
   if (body.action === "zip") return selectionZipTicket(fence, abs, body.paths);
   if (body.action === "mkdir") {

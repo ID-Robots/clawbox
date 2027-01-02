@@ -34,6 +34,7 @@ Next keeps the first 10 MB (10,485,760 bytes) of a body that passes `src/proxy.t
 | Route | Limit | A body above 10 MB |
 |---|---|---|
 | `files` PUT (raw) and POST (multipart) | Free disk less a 512 MB reserve; for a user other than the owner also the upload limit (100 MB unless changed) and the home quota | Arrives whole. Over the upload limit 413 `upload_too_large`, over the quota 507 `quota_exceeded`, no room 507 `disk_full`. Shorter than declared: PUT answers 400 `upload_incomplete`, multipart an error; nothing is stored |
+| `files` POST (a JSON action) | 10 MB | 413 `too_large` |
 | `chat/attachments` POST (multipart) | 25 MB a file, or the user's upload limit when lower | Arrives whole up to the limit, then 413 |
 | `/api/*` (the OpenClaw gateway) | 10 MB | 413 `too_large`; with no declared length 502, and the gateway never gets a cut body as a whole one |
 | `/apps/<id>/*` (a server app) | 10 MB | 413 in words; with no declared length 502 |
