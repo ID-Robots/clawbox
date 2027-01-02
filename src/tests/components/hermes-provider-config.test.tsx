@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@/tests/helpers/test-utils";
+import AIModelsStep from "@/components/AIModelsStep";
 import HermesProviderConfig from "@/components/HermesProviderConfig";
 import { providerEn } from "@/lib/edition-translations/en-provider";
 import { notifyProvidersChanged } from "@/lib/ui-events";
@@ -348,5 +349,19 @@ describe("HermesProviderConfig when ClawBox AI refused the box's sign-in (TASK-4
     await waitFor(() => expect(reads()).toBeGreaterThan(before));
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
     expect(screen.getByText("ABCD-1234")).toBeInTheDocument();
+  });
+
+  it("opens the code when the chat asked for the sign-in, whatever the row says by then", async () => {
+    const { fetchMock } = stubClawaiBox("connected");
+    const box = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input) => String(input) === "/setup-api/harness/active"
+      ? { ok: true, json: async () => ({ active: "hermes", edition: "hermes", activeKnown: true }) } as Response
+      : box(input));
+    render(<AIModelsStep embedded startExpanded defaultProviderId="clawai" currentProviderId="clawai" openClawAIOfferRequest={1} testId="hermes-ai" />);
+    // The Hermes panel, not the OpenClaw one.
+    await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => url === "/setup-api/hermes/clawai")).toBe(true));
+    expect(await screen.findByText("ABCD-1234")).toBeInTheDocument();
+    expect(inUse()).toBeNull();
+    expect(fetchMock.mock.calls.filter(([url]) => url === "/setup-api/ai-models/clawai/start")).toHaveLength(1);
   });
 });

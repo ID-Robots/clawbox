@@ -1503,10 +1503,12 @@ export default function AIModelsStep({
   useEffect(() => {
     if (!openClawAIOfferRequest || openClawAIOfferRequest === lastHandledOfferRef.current) return;
     if (!allowedProviders.some((provider) => provider.id === "clawai")) return;
+    // The Hermes panel has a sign-in of its own and starts that one.
+    if (edition === null || (edition === "hermes" && configureScope !== "local")) return;
     lastHandledOfferRef.current = openClawAIOfferRequest;
     selectProvider("clawai");
     void startClawaiLogin();
-  }, [allowedProviders, startClawaiLogin, openClawAIOfferRequest, selectProvider]);
+  }, [allowedProviders, startClawaiLogin, openClawAIOfferRequest, selectProvider, edition, configureScope]);
 
   const lastHandledProviderSelectionRef = useRef(0);
   useEffect(() => {
@@ -2585,6 +2587,7 @@ export default function AIModelsStep({
       description={embedded ? undefined : resolvedDescription}
       requestedProviderId={requestedProviderId}
       providerSelectionRequest={providerSelectionRequest}
+      openClawAIOfferRequest={openClawAIOfferRequest}
       footer={backToEngine}
     />;
   }

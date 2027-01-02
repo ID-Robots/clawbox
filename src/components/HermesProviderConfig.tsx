@@ -145,6 +145,8 @@ interface Props {
    * has moved to another row in the meantime.
    */
   providerSelectionRequest?: number;
+  /** Bumped when a ClawBox AI sign-in was asked for (the chat's button): start it, whatever the row says. */
+  openClawAIOfferRequest?: number;
   /**
    * Drawn under the panel's card: the setup wizard's way back to an external
    * engine that was already connected (AIModelsStep, TASK-2376). It replaces
@@ -201,6 +203,7 @@ export default function HermesProviderConfig({
   description,
   requestedProviderId,
   providerSelectionRequest = 0,
+  openClawAIOfferRequest = 0,
   footer,
   onConfigured,
   onChoosing,
@@ -957,6 +960,17 @@ export default function HermesProviderConfig({
       setClawaiStatus({ kind: "err", msg });
     },
   });
+
+  const startClawaiLogin = login.start;
+  const handledOfferRef = useRef(0);
+  useEffect(() => {
+    if (!openClawAIOfferRequest || openClawAIOfferRequest === handledOfferRef.current) return;
+    handledOfferRef.current = openClawAIOfferRequest;
+    userPickedProviderRef.current = true;
+    setSelectedProvider(CLAWAI_PROVIDER);
+    setChosen(true);
+    void startClawaiLogin();
+  }, [openClawAIOfferRequest, startClawaiLogin]);
 
   // A sign-in the box is running that this panel is not following — saved
   // before Settings was closed, in another tab or on another device — is
