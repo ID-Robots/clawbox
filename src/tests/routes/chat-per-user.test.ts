@@ -143,6 +143,28 @@ describe("which Hermes session a turn may resume", () => {
     scope.forgetHermesSessionsOf("alice");
   });
 
+  it("drops no session from its record, however many there are, and never writes over one it cannot read", async () => {
+    const scope = await import("@/lib/chat-scope-server");
+    const file = path.join(root, "data", "hermes-chat-sessions.json");
+    const id = (n: number) => `20261016_101500_${n.toString(16).padStart(6, "0")}`;
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const full = Object.fromEntries(Array.from({ length: 10_000 }, (_, n) => [id(n), n === 0 ? "removed-user" : "desktop-user-alice"]));
+    fs.writeFileSync(file, JSON.stringify(full));
+    scope.noteHermesSession(id(10_000), "desktop-user-alice");
+    // An entry that left would be the owner's: theirs to resume, and for their assistant to find.
+    const record = JSON.parse(fs.readFileSync(file, "utf-8")) as Record<string, string>;
+    expect(record).toEqual({ ...full, [id(10_000)]: "desktop-user-alice" });
+    expect(scope.hermesSessionFor(OWNER, id(0))).toBe("");
+
+    for (const broken of ["{", "[]"]) {
+      fs.writeFileSync(file, broken);
+      scope.noteHermesSession(id(10_001), "desktop-user-alice");
+      scope.forgetHermesSessionsOf("alice");
+      expect(fs.readFileSync(file, "utf-8")).toBe(broken);
+    }
+    fs.rmSync(file);
+  });
+
   it("names the caller's own transcript, and refuses someone else's or an unsafe one", async () => {
     const scope = await import("@/lib/chat-scope-server");
     const req = new Request("http://localhost/");
