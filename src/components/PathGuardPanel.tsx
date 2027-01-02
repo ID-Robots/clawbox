@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 
 import { useT } from "@/lib/i18n";
 import { Icon, Note, Row, Switch } from "./kit";
@@ -26,8 +26,10 @@ function isStatus(body: unknown): body is PathGuardStatus {
   return typeof b.enabled === "boolean";
 }
 
-export default function PathGuardPanel() {
+/** Somebody other than the owner reads this and cannot press it: the route refuses them. */
+export default function PathGuardPanel({ locked = false }: { locked?: boolean }) {
   const { t } = useT();
+  const lockedId = useId();
   const [status, setStatus] = useState<PathGuardStatus | null>(null);
   const [busy, setBusy] = useState(false);
   // The route's own sentence for a refusal, in its own words; "" for a failure
@@ -81,8 +83,9 @@ export default function PathGuardPanel() {
     <div data-testid="path-guard-panel">
       <Row label={t("settings.pathGuard.title")} help={t("settings.pathGuard.hint")}>
         {busy && <Icon name="" spin />}
-        <Switch on={status.enabled} label={t("settings.pathGuard.title")} busy={busy} testId="path-guard-switch" onChange={(on) => void toggle(on)} />
+        <Switch on={status.enabled} label={t("settings.pathGuard.title")} busy={busy} disabled={locked} describedBy={locked ? lockedId : undefined} testId="path-guard-switch" onChange={(on) => void toggle(on)} />
       </Row>
+      {locked && <p id={lockedId} className="k-small" style={{ padding: "0 18px 12px" }}>{t("set.harness.ownerOnly")}</p>}
       {/* Read out as it changes; the switch says on or off to everybody else. */}
       <span className="k-sr" data-testid="path-guard-state">{t(status.enabled ? "settings.pathGuard.on" : "settings.pathGuard.off")}</span>
       {busy && <p className="k-small" role="status" style={{ padding: "0 18px 12px" }} data-testid="path-guard-restarting">{t("settings.pathGuard.applying")}</p>}

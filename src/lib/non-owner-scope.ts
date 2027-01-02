@@ -39,6 +39,11 @@
 //      polls `/setup-api/ai-models/status`, and the box follows it exactly as
 //      it would for the owner's own poll (src/lib/clawai-plan-follow.ts).
 //
+// THE BOX'S SWITCHES are the owner's to change as well (TASK-4318): the
+// assistant's tools, the protection of ClawBox's files, what the box does by
+// itself, and stopping the work Settings started (`BOX_SWITCHES_API`). Each
+// holds for everybody on the box, so a user reads them and a WRITE answers 403.
+//
 // THE OWNER'S CLUSTER is the owner's too (TASK-2670): Settings → System →
 // Cluster, which reads a Workstation's other Sparks over ssh, answers a user 403
 // on every method (`OWNER_CLUSTER_API`) and is not drawn for them.
@@ -184,6 +189,14 @@ const BOX_AI_SETTINGS_API: ReadonlySet<string> = new Set([
   "/setup-api/tts/install",
   "/setup-api/stt",
   "/setup-api/stt/endpoint",
+]);
+
+/** The box's switches (the header): a WRITE is the owner's; reading them is everybody's. */
+const BOX_SWITCHES_API: ReadonlySet<string> = new Set([
+  "/setup-api/harness/mcp",
+  "/setup-api/settings/path-guard",
+  "/setup-api/background-jobs",
+  "/setup-api/background-jobs/tasks",
 ]);
 
 /** Trees where every write is one of the box's AI settings: model and provider config, sign-ins, account pools. */
@@ -351,7 +364,7 @@ export function nonOwnerVerdict(req: NonOwnerRequest): NonOwnerVerdict {
 
   // The exceptions first, on the canonical path.
   if (OWNER_ACCOUNT_API.has(canon) || OWNER_CLUSTER_API.has(canon)) return "deny";
-  if (!isRead && (BOX_AI_SETTINGS_API.has(canon) || BOX_AI_SETTINGS_PREFIXES.some((p) => underPrefix(canon, p)))) {
+  if (!isRead && (BOX_SWITCHES_API.has(canon) || BOX_AI_SETTINGS_API.has(canon) || BOX_AI_SETTINGS_PREFIXES.some((p) => underPrefix(canon, p)))) {
     return "deny";
   }
   if ((underPrefix(canon, UPDATE_API_TREE) || UPDATE_API_PATHS.has(canon)) && !(isRead && canon === UPDATE_STATUS_API)) {

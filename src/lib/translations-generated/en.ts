@@ -5357,6 +5357,7 @@ const table: Record<string, string> = {
   "set.harness.about": "The program behind your assistant, and what it may touch on the box.",
   "set.harness.engine": "Engine",
   "set.harness.may": "What the assistant may do",
+  "set.harness.ownerOnly": "Only the owner of the box can change this.",
   "set.health": "Health",
   "set.health.about": "How the box is doing, and why it may feel slow.",
   "set.health.about1": "About this device",

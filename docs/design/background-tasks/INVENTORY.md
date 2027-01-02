@@ -333,7 +333,7 @@ All three now read ✅ in section 1.
 
 - **Cancel**, for work that can stop safely.
   - A task started with `cancellable: true` gets an `AbortSignal` (`ctx.signal`). `cancelBackgroundTask(id)` aborts it, the record says `cancelRequested` until the work has really stopped, and the task ends in a new state, `cancelled`. That is not `failed`: nothing went wrong.
-  - `POST /setup-api/background-jobs/tasks {id, action:"cancel"}` answers `409 not_cancellable` / `not_running` otherwise. Like dismiss, it needs a person's browser on the same origin.
+  - `POST /setup-api/background-jobs/tasks {id, action:"cancel"}` answers `409 not_cancellable` / `not_running` otherwise. Like dismiss, it needs the owner's browser on the same origin.
   - A follower's stream closes with `{error, code:"cancelled", cancelled:true}`, so readers that predate Cancel still read it as "not a success", and current ones (`readInstallStream`) tell it apart.
   - Root steps are never cancellable: the web server may start the launcher's steps, not stop them, and none of them has a safe stop half-way.
 - **Re-adoption after a restart of the web server.**

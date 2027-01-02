@@ -298,6 +298,7 @@ export const zh: Record<string, string> = {
   "set.harness.about": "助手背后的程序，以及它可以在设备上接触什么。",
   "set.harness.engine": "引擎",
   "set.harness.may": "助手可以做什么",
+  "set.harness.ownerOnly": "只有这台 ClawBox 的所有者才能更改此项。",
   "set.jobs": "它自己会做的事",
   "set.jobs.about": "助手不用你开口就会做的工作，以及出错时的通知。",
   "set.performance": "性能和存储",

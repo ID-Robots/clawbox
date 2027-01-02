@@ -5357,6 +5357,7 @@ const table: Record<string, string> = {
   "set.harness.about": "助手背后的程序，以及它可以在设备上接触什么。",
   "set.harness.engine": "引擎",
   "set.harness.may": "助手可以做什么",
+  "set.harness.ownerOnly": "只有这台 ClawBox 的所有者才能更改此项。",
   "set.health": "健康状况",
   "set.health.about": "设备的状态，以及它为什么可能变慢。",
   "set.health.about1": "关于这台设备",

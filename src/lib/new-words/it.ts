@@ -298,6 +298,7 @@ export const it: Record<string, string> = {
   "set.harness.about": "Il programma dietro il tuo assistente e cosa può toccare sul box.",
   "set.harness.engine": "Motore",
   "set.harness.may": "Cosa può fare l'assistente",
+  "set.harness.ownerOnly": "Solo il proprietario di questo ClawBox può cambiarlo.",
   "set.jobs": "Cosa fa da solo",
   "set.jobs.about": "Il lavoro che il tuo assistente fa senza che glielo chiedi, e un avviso quando qualcosa non riesce.",
   "set.performance": "Potenza e archiviazione",

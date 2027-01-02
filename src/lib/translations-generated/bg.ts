@@ -5357,6 +5357,7 @@ const table: Record<string, string> = {
   "set.harness.about": "Програмата зад асистента и до какво има достъп в кутията.",
   "set.harness.engine": "Двигател",
   "set.harness.may": "Какво може асистентът",
+  "set.harness.ownerOnly": "Само собственикът на кутията може да променя това.",
   "set.health": "Състояние",
   "set.health.about": "Как е кутията и защо може да е бавна.",
   "set.health.about1": "За устройството",

@@ -13,6 +13,7 @@ import {
   type BackgroundTaskView,
 } from "@/lib/background-task-client";
 import { EMBED_MODEL_DOWNLOAD_KIND } from "@/lib/background-task-kinds";
+import { useSessionUser } from "@/lib/use-session-user";
 import DeskGlyph from "@/components/DeskGlyph";
 import { Bar, Button, Status, useInKit } from "@/components/kit";
 
@@ -123,7 +124,9 @@ export function BackgroundTaskProgress({
   const current = task.steps.find((s) => s.state === "running") ?? null;
   const stepIndex = current ? task.steps.indexOf(current) + 1 : null;
   const stopping = running && (task.cancelRequested === true || cancelAsked);
-  const cancellable = onCancel !== undefined && canCancelBackgroundTask(task) && !cancelAsked;
+  // Stopping it is the owner's: the route refuses anybody else (TASK-4318).
+  const mayStop = useSessionUser()?.isOwner !== false;
+  const cancellable = mayStop && onCancel !== undefined && canCancelBackgroundTask(task) && !cancelAsked;
   // Where Cancel would be, on work that has none (a root step: the box may
   // start it, never stop it half-way) — so the owner is not left looking for
   // a button that is not there.

@@ -169,6 +169,15 @@ describe("nonOwnerVerdict — what stays the owner's", () => {
     }
   });
 
+  it("the box's switches (TASK-4318): only the owner changes them, and every user still reads them", () => {
+    for (const url of ["/setup-api/harness/mcp", "/setup-api/settings/path-guard", "/setup-api/background-jobs", "/setup-api/background-jobs/tasks"]) {
+      expect(verdict(url, "POST"), url).toBe("deny");
+      expect(verdict(`${url}/`, "POST"), url).toBe("deny");
+      expect(verdict(url, "GET"), url).toBe("allow");
+    }
+    expect(verdict("/setup-api/background-jobs/tasks/follow", "GET")).toBe("allow");
+  });
+
   it("the box's AI settings: a user's own chat, its speech and the local engines' inference stay theirs", () => {
     for (const url of [
       "/setup-api/chat/tabs",

@@ -19,7 +19,7 @@ vi.mock("@/lib/hermes-config-yaml", () => ({
   patchHermesConfig: vi.fn(),
   readHermesConfigValue: vi.fn(),
 }));
-vi.mock("@/lib/owner-session", () => ({ hasPersonSession: vi.fn() }));
+vi.mock("@/lib/owner-session", () => ({ hasOwnerSession: vi.fn() }));
 
 // OpenClaw 2 arrives with heartbeat DMs, memory dreaming and self-learning all
 // on, spending the owner's subscription and messaging him without being asked
@@ -46,7 +46,7 @@ let runOpenclawConfigSet: Mock;
 let runOpenclawConfigUnset: Mock;
 let patchHermesConfig: Mock;
 let readHermesConfigValue: Mock;
-let hasPersonSession: Mock;
+let hasOwnerSession: Mock;
 
 function post(body: unknown) {
   return POST(new Request("http://x/setup-api/background-jobs", {
@@ -73,7 +73,7 @@ beforeEach(async () => {
     (await import("@/lib/openclaw-core-generation")) as unknown as { installedOpenclawCoreVersion: Mock });
   ({ patchHermesConfig, readHermesConfigValue } =
     (await import("@/lib/hermes-config-yaml")) as unknown as { patchHermesConfig: Mock; readHermesConfigValue: Mock });
-  ({ hasPersonSession } = (await import("@/lib/owner-session")) as unknown as { hasPersonSession: Mock });
+  ({ hasOwnerSession } = (await import("@/lib/owner-session")) as unknown as { hasOwnerSession: Mock });
   getActiveHarness.mockResolvedValue("openclaw");
   readConfigStrict.mockResolvedValue({});
   // A core that still has the heartbeat key, unless a test says it retired it.
@@ -84,7 +84,7 @@ beforeEach(async () => {
   runOpenclawConfigUnset.mockResolvedValue(undefined);
   readHermesConfigValue.mockResolvedValue(null);
   patchHermesConfig.mockResolvedValue({ mode: "merge", backupPath: null });
-  hasPersonSession.mockResolvedValue(true);
+  hasOwnerSession.mockResolvedValue(true);
   ({ GET, POST } = await import("@/app/setup-api/background-jobs/route"));
 });
 
@@ -176,7 +176,7 @@ describe("background-jobs — a single-engine box", () => {
 
 describe("background-jobs — the switches", () => {
   it("refuses the agent", async () => {
-    hasPersonSession.mockResolvedValue(false);
+    hasOwnerSession.mockResolvedValue(false);
     const r = await post({ id: "checkIns", enabled: true });
     expect(r.status).toBe(403);
     expect(runOpenclawConfigSet).not.toHaveBeenCalled();

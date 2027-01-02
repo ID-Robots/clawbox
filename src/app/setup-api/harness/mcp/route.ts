@@ -5,7 +5,7 @@ import { NextResponse } from "next/server";
 import { applyClawboxMcpSwitch, readClawboxMcpRegistration } from "@/lib/clawbox-mcp-registration";
 import { CLAWBOX_MCP_ENABLED_KEY, readClawboxMcpEnabled } from "@/lib/clawbox-mcp-switch";
 import { set } from "@/lib/config-store";
-import { hasPersonSession } from "@/lib/owner-session";
+import { hasOwnerSession } from "@/lib/owner-session";
 import { isSameOriginRequest } from "@/lib/same-origin";
 
 /**
@@ -47,8 +47,8 @@ export async function GET() {
 }
 
 export async function POST(req: Request) {
-  if (!(await hasPersonSession(req))) {
-    return refuse(403, "owner_only", "Switching the assistant's device tools needs a signed-in browser session.");
+  if (!(await hasOwnerSession(req))) {
+    return refuse(403, "owner_only", "Only the box owner can switch the assistant's device tools, from their own browser.");
   }
   if (!isSameOriginRequest(req)) {
     return refuse(403, "cross_origin", "The assistant's device tools can only be switched from this ClawBox's own pages.");

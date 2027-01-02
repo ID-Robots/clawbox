@@ -3,13 +3,13 @@ import os from "os";
 import path from "path";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
-vi.mock("@/lib/owner-session", () => ({ hasPersonSession: vi.fn() }));
+vi.mock("@/lib/owner-session", () => ({ hasOwnerSession: vi.fn() }));
 vi.mock("@/lib/route-auth", () => ({ requireSession: vi.fn() }));
 
 import { GET as followGET } from "@/app/setup-api/background-jobs/tasks/follow/route";
 import { GET, POST } from "@/app/setup-api/background-jobs/tasks/route";
 import { BackgroundTaskCancelled, resetBackgroundTasksForTests, startBackgroundTask } from "@/lib/background-tasks";
-import { hasPersonSession } from "@/lib/owner-session";
+import { hasOwnerSession } from "@/lib/owner-session";
 import { requireSession } from "@/lib/route-auth";
 
 // The list the desktop's corner card polls and a reopened Settings reads, the
@@ -53,7 +53,7 @@ beforeEach(() => {
   vi.stubEnv("CLAWBOX_ROOT", root);
   resetBackgroundTasksForTests();
   (requireSession as Mock).mockResolvedValue(null);
-  (hasPersonSession as Mock).mockResolvedValue(true);
+  (hasOwnerSession as Mock).mockResolvedValue(true);
 });
 
 afterEach(() => {
@@ -94,8 +94,8 @@ describe("GET /setup-api/background-jobs/tasks", () => {
 });
 
 describe("POST /setup-api/background-jobs/tasks (dismiss)", () => {
-  it("is a person's browser's, from this box's own pages", async () => {
-    (hasPersonSession as Mock).mockResolvedValue(false);
+  it("is the owner's browser's, from this box's own pages", async () => {
+    (hasOwnerSession as Mock).mockResolvedValue(false);
     expect((await POST(sameOrigin({ id: "x", action: "dismiss" }))).status).toBe(403);
   });
 
@@ -132,11 +132,11 @@ describe("POST /setup-api/background-jobs/tasks (cancel)", () => {
     return started.task.id;
   }
 
-  it("is a person's browser's, from this box's own pages — never the agent's bearer", async () => {
+  it("is the owner's browser's, from this box's own pages — never the agent's bearer", async () => {
     const id = startStoppable();
-    (hasPersonSession as Mock).mockResolvedValue(false);
+    (hasOwnerSession as Mock).mockResolvedValue(false);
     expect((await POST(sameOrigin({ id, action: "cancel" }))).status).toBe(403);
-    (hasPersonSession as Mock).mockResolvedValue(true);
+    (hasOwnerSession as Mock).mockResolvedValue(true);
     const crossSite = new Request("http://box/setup-api/background-jobs/tasks", {
       method: "POST",
       headers: { "Content-Type": "application/json", Origin: "http://evil.example", Host: "box" },

@@ -298,6 +298,7 @@ export const ja: Record<string, string> = {
   "set.harness.about": "アシスタントを動かすプログラムと、ボックスで触れてよいもの。",
   "set.harness.engine": "エンジン",
   "set.harness.may": "アシスタントに許すこと",
+  "set.harness.ownerOnly": "これを変更できるのは、この ClawBox の所有者だけです。",
   "set.jobs": "自分で行うこと",
   "set.jobs.about": "頼まなくてもアシスタントが行う仕事と、失敗したときのお知らせ。",
   "set.performance": "電力とストレージ",

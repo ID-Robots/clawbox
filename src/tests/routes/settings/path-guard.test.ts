@@ -20,7 +20,7 @@ const h = vi.hoisted(() => ({
   restartGateway: vi.fn(async () => {}),
 }));
 
-vi.mock("@/lib/owner-session", () => ({ hasPersonSession: h.owner }));
+vi.mock("@/lib/owner-session", () => ({ hasOwnerSession: h.owner }));
 vi.mock("@/lib/same-origin", () => ({ isSameOriginRequest: h.sameOrigin }));
 vi.mock("@/lib/openclaw-config", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/openclaw-config")>()),

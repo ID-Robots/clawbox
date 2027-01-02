@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 
 import { useT } from "@/lib/i18n";
 import { Note, Pad, Row, Section, Switch } from "./kit";
@@ -83,8 +83,10 @@ function isJob(job: unknown): boolean {
   );
 }
 
-export default function BackgroundJobsPanel() {
+/** Somebody other than the owner reads this and cannot press it: the route refuses them. */
+export default function BackgroundJobsPanel({ locked = false }: { locked?: boolean }) {
   const { t } = useT();
+  const lockedId = useId();
   const [status, setStatus] = useState<BackgroundJobsStatus | null>(null);
   const [busy, setBusy] = useState<BackgroundJobId | null>(null);
   const [failed, setFailed] = useState<BackgroundJobId | null>(null);
@@ -151,6 +153,7 @@ export default function BackgroundJobsPanel() {
   return (
     <div data-testid="settings-background-jobs">
       <Section title={t("settings.bgTitle")} about={t("settings.bgHelper")}>
+        {locked && <Pad><p id={lockedId} className="k-small">{t("set.harness.ownerOnly")}</p></Pad>}
         {status.degraded && <Pad><Note tone="warn" live={false} testId="bg-jobs-degraded">{t("settings.bgDegraded")}</Note></Pad>}
         {ROWS.map((row) => {
           const job = status.jobs.find((j) => j.id === row.id);
@@ -162,7 +165,7 @@ export default function BackgroundJobsPanel() {
                     the gateway — seconds on an Orin — and each answer replaces the whole status, so a second write
                     started meanwhile can land its older answer last and leave a switch showing a state the box is not in. */}
                 {job.supported
-                  ? <Switch on={job.enabled} label={t(row.labelKey)} busy={busy === row.id} disabled={busy !== null} testId={`bg-job-switch-${row.id}`} onChange={() => void toggle(row.id, !job.enabled)} />
+                  ? <Switch on={job.enabled} label={t(row.labelKey)} busy={busy === row.id} disabled={locked || busy !== null} describedBy={locked ? lockedId : undefined} testId={`bg-job-switch-${row.id}`} onChange={() => void toggle(row.id, !job.enabled)} />
                   : <span className="k-small" data-testid={`bg-job-unsupported-${row.id}`}>{t("settings.bgUnsupported")}</span>}
               </Row>
               {job.supported && status.singleEngine === true && SINGLE_ENGINE_ROWS.has(row.id) && <Pad><p className="k-small" data-testid={`bg-job-single-engine-${row.id}`}>{t("settings.bgSingleEngine")}</p></Pad>}
