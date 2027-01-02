@@ -48,4 +48,55 @@ describe("the chat limit on Hermes", () => {
     expect(screen.getByText("one more question")).toBeInTheDocument();
     expect(screen.getByText(LIMIT)).toBeInTheDocument();
   });
+
+  // TASK-4295: the same re-read took the reason of every OTHER refusal off
+  // screen, so a picture sent without words sat there with nothing under it.
+  it.each([
+    [400, "message is required"],
+    [503, "Your assistant is being set up on this ClawBox. Try again in a minute."],
+  ])("keeps a picture sent from the queue, and why it was refused (%i), through the re-read", async (status, error) => {
+    const PICTURE = "/home/clawbox/clawbox/data/chat-media/chat-attachments/paste-1.png";
+    const box = installHermesBox();
+    box.facts.hermesSupportsImages = true;
+    box.facts.hermesHasVisionRoute = true;
+    const inner = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn(async (input: unknown, init?: RequestInit) => (String(input).includes("/setup-api/chat/attachments")
+      ? { ok: true, status: 200, json: async () => ({ name: "paste-1.png", path: PICTURE }) }
+      : inner(input as RequestInfo, init))));
+    let answerFirst: (reply: unknown) => void = () => {};
+    box.chatResponse = (body) => (body.message === "first"
+      ? new Promise((resolve) => { answerFirst = resolve; })
+      : { ok: false, status, headers: { get: () => "application/json" }, json: async () => ({ error }) });
+    const textarea = await mountHermesChat(box);
+    fireEvent.change(textarea, { target: { value: "first" } });
+    fireEvent.keyDown(textarea, { key: "Enter" });
+    await waitFor(() => expect(box.chatPosts).toHaveLength(1));
+
+    const file = new File([new Uint8Array([1, 2, 3])], "screenshot.png", { type: "image/png" });
+    await waitFor(() => {
+      fireEvent.paste(textarea, { clipboardData: { items: [{ kind: "file", type: "image/png", getAsFile: () => file }] } });
+      expect(vi.mocked(globalThis.fetch).mock.calls.some(([url]) => String(url).includes("/setup-api/chat/attachments"))).toBe(true);
+    });
+    await waitFor(() => {
+      fireEvent.keyDown(textarea, { key: "Enter" });
+      expect(screen.getByTestId("chat-queued-send")).toBeInTheDocument();
+    });
+    await act(async () => {
+      answerFirst({ ok: true, json: async () => ({ text: "first answer" }) });
+    });
+    await waitFor(() => expect(box.chatPosts).toHaveLength(2));
+    expect(box.chatPosts[1]).toMatchObject({ message: "", imagePaths: [PICTURE] });
+    await screen.findByText(`Error: ${error}`);
+
+    const reads = box.historyReads.length;
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    await waitFor(() => expect(box.historyReads.length).toBeGreaterThan(reads));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(document.querySelector(`img[src*="paste-1.png"]`)).not.toBeNull();
+    expect(screen.getByText(`Error: ${error}`)).toBeInTheDocument();
+  });
 });

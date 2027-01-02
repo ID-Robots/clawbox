@@ -7182,14 +7182,16 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
         setMessages(prev => [...prev, stoppedMarker()])
         return
       }
-      // The box's own chat-limit refusal is answered before the turn is
-      // recorded anywhere, so no history read brings it back. Tagged with its
-      // run, the read a harness without a live connection repeats every few
-      // seconds carries it (`keepFailureNotes`) instead of dropping it, which
-      // on Hermes took the notice off screen at once (TASK-2826). The trial's
+      // A refusal the box gives before it takes the turn (its chat limit, a
+      // file it cannot read) is recorded nowhere, so no history read brings it
+      // back. Tagged with its run, the read a harness without a live connection
+      // repeats every few seconds carries it (`keepFailureNotes`) instead of
+      // dropping it, which on Hermes took the notice off screen at once
+      // (TASK-2826). The trial's
       // "ClawBox AI is not ready, the message was not sent" is never recorded
       // either (the turn was held, never sent): tagged the same way.
       const neverSent = userChatLimitSentence(failure) || err instanceof TrialClawaiNotReadyError
+        || (err instanceof HarnessError && err.code === 'invalid-input')
       setMessages(prev => [...prev, {
         role: 'system',
         text: failure,

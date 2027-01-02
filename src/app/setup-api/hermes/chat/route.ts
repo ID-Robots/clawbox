@@ -134,6 +134,9 @@ import { isSameOriginRequest } from "@/lib/same-origin";
  */
 const MAX_IMAGES_PER_TURN = capabilitiesFor("hermes", UNKNOWN_FACTS).maxAttachmentsPerTurn;
 
+/** The prompt of a file sent without words: Hermes takes no turn without text. Never recorded as the person's. */
+const WORDLESS_FILE_LINE = "[The user attached this without any words.]";
+
 // Chat turn against the Hermes harness, via `hermes chat -q <message> -Q`
 // (single query, non-interactive). The message is passed as an argv element
 // (no shell), so user input can't inject a command.
@@ -1518,7 +1521,10 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold, claim: { relea
   }
 
   const message = typeof body.message === "string" ? body.message.trim() : "";
-  if (!message) {
+  // A file needs no words. Whether one named here can be read is asked below.
+  const carriesFile = (Array.isArray(body.imagePaths) && body.imagePaths.length > 0)
+    || (Array.isArray(body.documentPaths) && body.documentPaths.length > 0);
+  if (!message && !carriesFile) {
     return NextResponse.json({ error: "message is required" }, { status: 400 });
   }
 
@@ -1840,8 +1846,6 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold, claim: { relea
   // for them here. The bare command is recorded with its answer, like any
   // other command's output. A turn carrying a file is left alone: no command
   // is read off one below either.
-  const carriesFile = (Array.isArray(body.imagePaths) && body.imagePaths.length > 0)
-    || (Array.isArray(body.documentPaths) && body.documentPaths.length > 0);
   // Nor is one read off words said in a call: nobody typed them, and a clear
   // would end the call they were said in.
   const fresh = carriesFile || body.callerSpeaks === true ? null : typedResetCommand(message);
@@ -1875,7 +1879,7 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold, claim: { relea
 
   // A message starting with "-" gets a leading space so hermes reads it as the
   // prompt value (the UI shows ClawBox's own copy of the message, not this one).
-  const safeMessage = message.startsWith("-") ? ` ${message}` : message;
+  const safeMessage = message.startsWith("-") ? ` ${message}` : message || WORDLESS_FILE_LINE;
   // `chat -q` (single query, non-interactive) NOT `-z` (one-shot). Verified
   // on-device: `-z` starts a brand-new session every invocation and ignores
   // --resume, so every turn met an agent with no history — a follow-up like
@@ -1941,6 +1945,10 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold, claim: { relea
   for (const requested of requestedDocuments) {
     const safe = await resolveInMediaRoot(requested);
     if (safe && theirs(safe) && !documentPaths.includes(safe) && !imagePaths.includes(safe)) documentPaths.push(safe);
+  }
+  // No words, and none of its files is there to be read: nothing to answer.
+  if (!message && imagePaths.length === 0 && documentPaths.length === 0) {
+    return NextResponse.json({ error: "message is required" }, { status: 400 });
   }
   const documentLines = await hermesDocumentPrompt(documentPaths);
 
@@ -2008,7 +2016,7 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold, claim: { relea
       // A document is shown as the composer labels it (`📎 name`), the way the
       // OpenClaw history relabels its `[Attached file: …]` lines; a sound file
       // is played (`audio`).
-      text: [...documentPaths.filter((p) => !isAudioMedia(p)).map((p) => `📎 ${path.basename(p)}`), shownText].join("\n"),
+      text: [...documentPaths.filter((p) => !isAudioMedia(p)).map((p) => `📎 ${path.basename(p)}`), shownText].filter(Boolean).join("\n"),
       timestamp: Date.now(),
       ...(turnId ? { turnId } : {}),
       ...(imagePaths.length ? { media: imagePaths.map((p) => mediaUrl(p)) } : {}),

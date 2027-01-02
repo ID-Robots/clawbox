@@ -429,6 +429,57 @@ describe("POST /setup-api/hermes/chat", () => {
     expect(user.media[0]).toContain("/setup-api/chat/media");
   });
 
+  // ── A file sent without words (TASK-4295) ─────────────────────────────────
+
+  const WORDLESS = "[The user attached this without any words.]";
+
+  it("runs a turn for a picture without words, and records the picture alone", async () => {
+    const res = await post({ message: "", imagePaths: [staged("one.png")] });
+    expect(res.status).toBe(200);
+    const args = lastArgs();
+    expect(args[args.indexOf("-q") + 1]).toBe(WORDLESS);
+    expect(args[args.indexOf("--image") + 1]).toBe(staged("one.png"));
+    const [user, answer] = transcript();
+    expect(user.text).toBe("");
+    expect(user.media).toHaveLength(1);
+    expect(user.media[0]).toContain("one.png");
+    expect(answer.text).toBe("hello back");
+  });
+
+  it("does the same for a document, shown by its name alone", async () => {
+    fs.writeFileSync(staged("notes.txt"), "the secret word is otter");
+    const res = await post({ message: "  ", documentPaths: [staged("notes.txt")] });
+    expect(res.status).toBe(200);
+    const prompt = lastArgs()[lastArgs().indexOf("-q") + 1];
+    expect(prompt).toContain("the secret word is otter");
+    expect(prompt.endsWith(WORDLESS)).toBe(true);
+    expect(transcript()[0].text).toBe("📎 notes.txt");
+  });
+
+  it("does the same for several files at once", async () => {
+    fs.writeFileSync(staged("notes.txt"), "the secret word is otter");
+    const res = await post({ imagePaths: [staged("one.png"), staged("two.png")], documentPaths: [staged("notes.txt")] });
+    expect(res.status).toBe(200);
+    const args = lastArgs();
+    const prompt = args[args.indexOf("-q") + 1];
+    expect(args[args.indexOf("--image") + 1]).toBe(staged("one.png"));
+    expect(prompt).toContain(`${WORDLESS}\n\n${staged("two.png")}`);
+    expect(prompt).toContain(`[Attached file: ${staged("notes.txt")}]`);
+    const [user] = transcript();
+    expect(user.text).toBe("📎 notes.txt");
+    expect(user.media).toHaveLength(2);
+  });
+
+  it("still refuses no words with no file, or with none that can be read", async () => {
+    for (const files of [{}, { imagePaths: [], documentPaths: [] }, { imagePaths: [staged("vanished.png")] }, { documentPaths: ["../../etc/passwd"] }]) {
+      const res = await post({ message: "", ...files });
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ error: "message is required" });
+    }
+    expect(spawned).toHaveLength(0);
+    expect(fs.existsSync(path.join(root, "data", "chat-transcripts", "desktop.jsonl"))).toBe(false);
+  });
+
   // ── The CLI's reasoning panel ─────────────────────────────────────────────
   //
   // `display.show_reasoning` defaults to true, so `chat -q … -Q` prints the
