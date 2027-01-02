@@ -475,24 +475,26 @@ export async function installClawboxApp(app: ClawboxStoreApp, keptData?: KeptDat
     return failure("no_space", `Not enough free space on the box for ${app.name}.`, 507);
   }
 
-  // CLAIMED with a mkdir that fails when the name exists, so two installs of
-  // one app cannot both pass the check above; the loser is refused here and
-  // the winner removes only the folder it made.
+  // Unpacked in a folder of this install's own, then put in place with ONE
+  // rename, which fails over a folder with anything in it. So two installs of
+  // one app cannot both land, and what a failed one cleans up is never the
+  // app's folder: an uninstalled copy may have been brought back there, with
+  // its data, while this one was unpacking.
+  let unpacking: string | null = null;
   try {
-    await fs.promises.mkdir(directory, { mode: 0o755 });
+    unpacking = await fs.promises.mkdtemp(path.join(root, `.installing-${appId}-`));
+    await fs.promises.chmod(unpacking, 0o755);
+    await writeEntries(unpacking, layout.entries);
+    const marker: StoreMarker = { source: CLAWBOX_APP_SOURCE, slug: appId, version: app.version, sha256: app.sha256, installedAt: new Date().toISOString() };
+    await fs.promises.mkdir(path.join(unpacking, path.dirname(STORE_MARKER)), { recursive: true });
+    await fs.promises.writeFile(path.join(unpacking, STORE_MARKER), JSON.stringify(marker, null, 2) + "\n", { mode: 0o644 });
+    await fs.promises.rename(unpacking, directory);
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "EEXIST") {
+    if (unpacking) await fs.promises.rm(unpacking, { recursive: true, force: true }).catch(() => undefined);
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === "ENOTEMPTY" || code === "EEXIST") {
       return failure("exists", `There is already a "${appId}" in your project folder. Try again in a moment.`, 409, true);
     }
-    return failure("failed", `Could not make the project folder: ${err instanceof Error ? err.message : String(err)}`.slice(0, 300), 500, true);
-  }
-  try {
-    await writeEntries(directory, layout.entries);
-    const marker: StoreMarker = { source: CLAWBOX_APP_SOURCE, slug: appId, version: app.version, sha256: app.sha256, installedAt: new Date().toISOString() };
-    await fs.promises.mkdir(path.join(directory, path.dirname(STORE_MARKER)), { recursive: true });
-    await fs.promises.writeFile(path.join(directory, STORE_MARKER), JSON.stringify(marker, null, 2) + "\n", { mode: 0o644 });
-  } catch (err) {
-    await fs.promises.rm(directory, { recursive: true, force: true }).catch(() => undefined);
     return failure("failed", `Unpacking the app failed: ${err instanceof Error ? err.message : String(err)}`.slice(0, 300), 500, true);
   }
 

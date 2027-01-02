@@ -428,6 +428,32 @@ describe("the Store's receipt and the uninstall", () => {
     expect(fs.readFileSync(path.join(dir, "notes.db"), "utf-8")).toBe("what I saved later");
   });
 
+  it.each([["starting fresh comes last", "fresh", "restore"], ["bringing it back comes last", "restore", "fresh"]] as const)("loses no data when both answers arrive at once and %s", async (_what, slow, quick) => {
+    const { app, dir } = await installedWithData();
+    await keepStoreInstalledFolder("hello-app");
+    // The slow one is held on its way to the app's folder, and the quick one runs there whole.
+    const step = slow === "fresh" ? "writeFile" : "rename";
+    const real = fs.promises[step] as (...args: unknown[]) => Promise<void>;
+    let first: Awaited<ReturnType<typeof installClawboxApp>> | undefined;
+    const held = vi.spyOn(fs.promises, step).mockImplementationOnce((async (...args: unknown[]) => {
+      first = await installClawboxApp(app, quick);
+      return real(...args);
+    }) as never);
+    let second: Awaited<ReturnType<typeof installClawboxApp>>;
+    try {
+      second = await installClawboxApp(app, slow);
+    } finally {
+      held.mockRestore();
+    }
+    expect(first).toMatchObject({ ok: true });
+    expect(second).toMatchObject({ ok: false, retryable: true });
+    const shelf = path.join(projectsRoot, ".deleted-projects", "apps");
+    const data = quick === "restore" ? dir : path.join(shelf, fs.readdirSync(shelf)[0]);
+    expect(fs.readFileSync(path.join(data, "notes.db"), "utf-8")).toBe("what I saved");
+    expect(fs.existsSync(path.join(dir, "index.html"))).toBe(true);
+    expect(fs.readdirSync(projectsRoot).filter((name) => name.startsWith(".installing-"))).toEqual([]);
+  });
+
   it.skipIf(process.getuid?.() === 0)("installs nothing over kept data it cannot read, and says so", async () => {
     const { app, dir } = await installedWithData();
     await keepStoreInstalledFolder("hello-app");
