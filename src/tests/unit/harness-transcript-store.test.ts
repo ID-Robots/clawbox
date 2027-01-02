@@ -199,18 +199,32 @@ describe("transcript store", () => {
     warn.mockRestore();
   });
 
-  it("sweeps a transcript nobody has touched in a month", async () => {
+  it("keeps a chat nobody has used for 400 days through a server start", async () => {
     await store.appendTranscript({ role: "user", text: "old", timestamp: 1 });
-    const later = Date.now() + store.TRANSCRIPT_LIMITS.MAX_AGE_MS + 1;
+    await store.appendTranscript({ role: "user", text: "old tab", timestamp: 1 }, "desktop-old");
+    const longAgo = new Date(Date.now() - 400 * 24 * 60 * 60 * 1000);
+    for (const name of fs.readdirSync(dir())) fs.utimesSync(path.join(dir(), name), longAgo, longAgo);
 
-    expect(await store.sweepTranscripts(later)).toBe(1);
-    expect(fs.existsSync(file())).toBe(false);
+    // Whatever the boot file takes from the store, run as it runs it.
+    const boot = fs.readFileSync(path.join(process.cwd(), "src", "instrumentation.ts"), "utf8");
+    const taken = [...boot.matchAll(/const \{([^}]+)\} = require\('\.\/lib\/harness\/transcript-store'\)/g)]
+      .flatMap((match) => match[1].split(",").map((name) => name.trim()).filter(Boolean));
+    expect(taken.length).toBeGreaterThan(0);
+    for (const name of taken) await (store as unknown as Record<string, () => Promise<unknown>>)[name]();
+
+    expect((await store.readTranscript()).map((r) => r.text)).toEqual(["old"]);
+    expect((await store.readTranscript(50, "desktop-old")).map((r) => r.text)).toEqual(["old tab"]);
   });
 
-  it("leaves a recent transcript alone", async () => {
-    await store.appendTranscript({ role: "user", text: "recent", timestamp: 1 });
-    expect(await store.sweepTranscripts(Date.now())).toBe(0);
-    expect(fs.existsSync(file())).toBe(true);
+  it("sweeps only the old temp file a crash mid-trim left behind", async () => {
+    await store.appendTranscript({ role: "user", text: "kept", timestamp: 1 });
+    fs.writeFileSync(`${file()}.tmp`, "leftover");
+    expect(await store.sweepTranscriptTemps()).toBe(0);
+
+    const later = Date.now() + store.TRANSCRIPT_LIMITS.TMP_MAX_AGE_MS + 1000;
+    expect(await store.sweepTranscriptTemps(later)).toBe(1);
+    expect(fs.existsSync(`${file()}.tmp`)).toBe(false);
+    expect((await store.readTranscript()).map((r) => r.text)).toEqual(["kept"]);
   });
 
   it("refuses a key that would name a file outside the store", async () => {
