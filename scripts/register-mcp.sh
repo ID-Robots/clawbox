@@ -364,16 +364,18 @@ STAFF_GUARD_SRC="$PROJECT_DIR/scripts/hermes-plugins/$STAFF_GUARD_PLUGIN"
 STAFF_GUARD_DST="$HERMES_PLUGINS_DIR/$STAFF_GUARD_PLUGIN"
 STAFF_GUARD_SOURCES=("$STAFF_GUARD_SRC/__init__.py" "$STAFF_GUARD_SRC/plugin.yaml" "$STAFF_GUARD_SRC/staff_guard.py" "$PROJECT_DIR/config/org-staff-policy.json")
 STAFF_GUARD_INSTALLED=0
-# A file that is already the same is left alone. Before a different one is replaced,
+# A file that is already the same is left alone. Once every different one is replaced,
 # the time is recorded (milliseconds): a dashboard started before it is restarted to
-# load the new guard (src/lib/hermes-plugin-set.ts). Not the files' own times: an
-# earlier ClawBox copied them anew at every boot, changed or not.
+# load the new guard (src/lib/hermes-plugin-set.ts). Until then the record is empty,
+# and a copy that was cut off is recorded by the next run. Not the files' own times:
+# an earlier ClawBox copied them anew at every boot, changed or not.
 install_staff_guard() {
-  local file
+  local file record="$STAFF_GUARD_DST/clawbox-changed-at"
   for file in "${STAFF_GUARD_SOURCES[@]}"; do
     cmp -s "$file" "$STAFF_GUARD_DST/${file##*/}" && continue
-    date +%s%3N > "$STAFF_GUARD_DST/clawbox-changed-at" && cp -f "$file" "$STAFF_GUARD_DST/" || return 1
+    : > "$record" && cp -f "$file" "$STAFF_GUARD_DST/" || return 1
   done
+  [ ! -e "$record" ] || [ -s "$record" ] || date +%s%3N > "$record"
 }
 
 if [ "${1:-}" = "--config-only" ]; then :

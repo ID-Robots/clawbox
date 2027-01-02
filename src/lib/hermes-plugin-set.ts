@@ -52,7 +52,7 @@ const GUARD_FILES = ["__init__.py", "plugin.yaml", "staff_guard.py", "org-staff-
 /**
  * The guard's content hash, when its files were last written, and when
  * register-mcp.sh last replaced one that differed (null: never, as far as this
- * ClawBox knows). A guard that is not whole (a copy that failed takes it away)
+ * ClawBox knows; 0: it is at it now). A guard that is not whole (a copy that failed takes it away)
  * keeps the last hash seen: nothing newer is there to load, and a restart would
  * only lose the guard that is running.
  */
@@ -63,8 +63,12 @@ async function readInstalledGuard(): Promise<{ hash: string; writtenAt: number |
   const mtimes = files.map((f) => f.mtimeMs).filter((m): m is number => m !== null);
   if (mtimes.length < files.length) return { hash: last.hash, writtenAt: null, changedAt: null };
   last.hash = crypto.createHash("sha256").update(JSON.stringify(files.map((f) => f.text))).digest("hex");
-  const changedAt = Number((await readIfPresent(path.join(dir, "clawbox-changed-at"))).text);
-  return { hash: last.hash, writtenAt: Math.max(...mtimes), changedAt: changedAt > 0 ? changedAt : null };
+  const record = await readIfPresent(path.join(dir, "clawbox-changed-at"));
+  return {
+    hash: last.hash,
+    writtenAt: Math.max(...mtimes),
+    changedAt: record.mtimeMs === null ? null : Number(record.text) || 0,
+  };
 }
 
 function hermesConfigPath(): string {
@@ -176,7 +180,7 @@ export interface HermesPluginDeclaration {
   readonly signature: string;
   /** Newest mtime of the inputs, for reporting only. Null when unreadable. */
   readonly changedAt: number | null;
-  /** When the installed guard's content last changed. Null when that is not recorded. */
+  /** When the installed guard's content last changed. Null when that is not recorded, 0 while it is changing. */
   readonly guardChangedAt: number | null;
 }
 
@@ -759,7 +763,7 @@ export interface HermesPluginState {
    * same reason. The watcher's first look requires both.
    */
   readonly changedAfterStart: boolean | null;
-  /** The guard has changed at some time, and systemd did not say when the dashboard started. */
+  /** The guard changed, and it cannot be told yet whether that was before the dashboard started. */
   readonly guardUnchecked: boolean;
   /** The declaration's content hash, so a caller can record what it acted on. */
   readonly signature: string;
@@ -804,7 +808,7 @@ export async function readHermesPluginState(): Promise<HermesPluginState> {
   }
   const guardIsNewer =
     run.startedAtMs !== null && declaration.guardChangedAt !== null && declaration.guardChangedAt > run.startedAtMs;
-  const guardUnchecked = declaration.guardChangedAt !== null && !run.answered;
+  const guardUnchecked = declaration.guardChangedAt === 0 || (declaration.guardChangedAt !== null && !run.answered);
   const stale = guardIsNewer || missing ? true : running === null || unknown || guardUnchecked ? null : false;
   return {
     declared: declaration.names,

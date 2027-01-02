@@ -54,11 +54,11 @@ let dashboardStartedAt: number;
 let systemdTimeouts: number;
 
 /** What clawbox-setup does at every start: this checkout's guard, installed by the real script. */
-function registerMcp(): void {
+function registerMcp(pathFirst = ""): void {
   const r = spawnSync("bash", [path.join(REPO, "scripts/register-mcp.sh")], {
     encoding: "utf-8",
     env: testEnv({
-      PATH: process.env.PATH ?? "",
+      PATH: pathFirst + (process.env.PATH ?? ""),
       HOME: home,
       CLAWBOX_ROOT: REPO,
       HERMES_CONFIG: path.join(home, ".hermes", "config.yaml"),
@@ -156,6 +156,34 @@ afterEach(() => {
     registerMcp();
     systemdTimeouts = 3;
     await webServerStarts()(10);
+    expect(bounceMock).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["staff_guard.py", "org-staff-policy.json"])("restarts a dashboard that started while the new %s was being copied", async (file) => {
+    earlierGuard(Date.now() - HOUR, { [file]: "{}" });
+    // A slow `cp` that notes when the guard's copy began, the old file still there.
+    const bin = path.join(home, "bin");
+    fs.mkdirSync(bin);
+    fs.writeFileSync(
+      path.join(bin, "cp"),
+      `#!/bin/sh\ncase "$*" in *${file}*) sleep 0.05; date +%s%3N > "${home}/started"; sleep 0.1 ;; esac\nPATH="\${PATH#*:}" exec cp "$@"\n`,
+      { mode: 0o755 },
+    );
+    registerMcp(`${bin}:`);
+    dashboardStartedAt = Number(fs.readFileSync(path.join(home, "started"), "utf-8"));
+    expect(dashboardStartedAt).toBeGreaterThan(0);
+    await webServerStarts()();
+    expect(bounceMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("waits for a copy that is under way, and the next start records one that was cut off", async () => {
+    fs.writeFileSync(path.join(guardDir, "clawbox-changed-at"), "");
+    const run = webServerStarts();
+    await run();
+    expect(bounceMock).not.toHaveBeenCalled();
+    registerMcp();
+    fs.utimesSync(path.join(guardDir, "staff_guard.py"), new Date(), new Date());
+    await run();
     expect(bounceMock).toHaveBeenCalledTimes(1);
   });
 
