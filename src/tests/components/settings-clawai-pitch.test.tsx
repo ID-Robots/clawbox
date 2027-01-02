@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen, waitFor } from "@/tests/helpers/test-ut
 import SettingsApp, { type UISettings } from "@/components/SettingsApp";
 import { resetHarnessCache } from "@/lib/client-harness";
 import { translations } from "@/lib/translations";
-import { OPEN_CLAWAI_OFFER_EVENT } from "@/lib/ui-events";
+import { dispatchClawaiSignIn, OPEN_CLAWAI_OFFER_EVENT } from "@/lib/ui-events";
 
 /**
  * Settings → Providers on a box with NO ClawBox AI subscription.
@@ -187,19 +187,31 @@ describe("Settings → Providers: the ClawBox AI pitch on an unlinked box", () =
     );
   });
 
-  it("puts a Hermes box in front of its own ClawBox AI sign-in when a chat asks for it", async () => {
-    serve(false, "hermes");
+  // TASK-4319: the box keeps a refused token, and has forgotten the refusal
+  // (30 s) by the time the button is pressed, so its row reads "connected".
+  it.each([["already open", false], ["opened by the button", true]])("starts a Hermes box's own ClawBox AI sign-in when a chat asks for it, with Settings %s", async (_how, cold) => {
+    serve(true, "hermes");
+    const box = globalThis.fetch;
+    const fetchMock = vi.fn((input: string | URL | undefined) => {
+      const url = String(input ?? "");
+      if (url.startsWith("/setup-api/hermes/clawai")) return jsonResponse({ active: true, hasToken: true, tier: "flash", tierStored: "flash", model: "deepseek-v4-flash" });
+      if (url === "/setup-api/providers/status") {
+        return jsonResponse({ harness: "hermes", defaultProvider: "clawai", degraded: false, providers: [{ id: "clawai", label: "ClawBox AI", state: "connected", isDefault: true }] });
+      }
+      if (url === "/setup-api/ai-models/clawai/start") return jsonResponse({ user_code: "ABCD-1234", verification_url: "https://clawbox.com/portal/connect", interval: 5 });
+      return box(url);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    if (cold) dispatchClawaiSignIn();
     render(<SettingsApp ui={defaultUi} />);
-    openProviders();
-    await screen.findByTestId("clawai-pitch-card");
+    if (!cold) {
+      openProviders();
+      await screen.findByTestId("ai-provider-list");
+      act(() => dispatchClawaiSignIn());
+    }
 
-    act(() => { window.dispatchEvent(new Event(OPEN_CLAWAI_OFFER_EVENT)); });
-
-    expect(await screen.findByTestId("clawai-plan-summary")).toBeInTheDocument();
-    expect(
-      (globalThis.fetch as unknown as ReturnType<typeof vi.fn>).mock.calls
-        .some(([input]) => String(input ?? "").startsWith("/setup-api/ai-models/clawai/start")),
-    ).toBe(false);
+    expect(await screen.findByText("ABCD-1234")).toBeInTheDocument();
+    expect(fetchMock.mock.calls.filter(([input]) => String(input ?? "") === "/setup-api/ai-models/clawai/start")).toHaveLength(1);
   });
 
   it("says nothing on a box that already holds a ClawBox AI credential", async () => {

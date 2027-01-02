@@ -70,16 +70,16 @@ export function useDeepLinks() {
     setProviderRequest((n) => n + 1);
     setLastRequest("provider");
   }, []);
-  /** Start the ClawBox AI sign-in, where this edition has it. */
-  const offerClawai = useCallback(() => {
-    // Two panels answer this page, and only one of them acts on the offer
-    // counter. A Hermes box draws its own ClawBox AI sign-in once the provider
-    // is SELECTED; the counter there is read by an AIModelsStep that renders
-    // nothing — it would start a device login with no card on screen to show the code.
-    if (editionRef.current === "hermes") { selectProvider("clawai"); return; }
+  /** Start the ClawBox AI sign-in: a turn it refused asks for a new one, whatever its row says by now. */
+  const startClawai = useCallback(() => {
     setOfferRequest((n) => n + 1);
     setLastRequest("offer");
-  }, [selectProvider]);
+  }, []);
+  /** The offer to a box that has none: a Hermes box shows its plan and the sign-in button first. */
+  const offerClawai = useCallback(() => {
+    if (editionRef.current === "hermes") selectProvider("clawai");
+    else startClawai();
+  }, [selectProvider, startClawai]);
 
   useEffect(() => {
     const open = (next: PageId) => { setMonitorsAsked(false); setPage(next); setAtList(false); };
@@ -94,7 +94,7 @@ export function useDeepLinks() {
       setShowAccounts(next === "ai" && focus === "anthropicAccounts");
       setShowJobAlerts(next === "jobs" && focus === "jobAlerts");
     };
-    const offer = () => { open("ai"); offerClawai(); };
+    const offer = () => { open("ai"); startClawai(); };
     const provider = (id: unknown) => {
       if (typeof id !== "string" || !id.trim()) return;
       open("ai");
@@ -139,7 +139,7 @@ export function useDeepLinks() {
       window.removeEventListener("clawbox:select-ai-provider", onProvider);
       window.removeEventListener(OPEN_CLAWAI_OFFER_EVENT, onOffer);
     };
-  }, [offerClawai, selectProvider]);
+  }, [startClawai, selectProvider]);
 
   /** The owner went somewhere by hand: what a link still waited for is dropped. */
   const forget = useCallback(() => {
