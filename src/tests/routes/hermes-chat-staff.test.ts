@@ -326,11 +326,11 @@ describe("the owner (and a home box's user)", () => {
     expect(profileMock).not.toHaveBeenCalled();
   });
 
-  it("keeps the model they pick and the approvals the box answers", async () => {
+  it("keeps the model they pick, and denies approvals in a turn no signed-in owner follows live", async () => {
     await POST(post({ message: "hello", model: "claude-opus", provider: "anthropic" }));
     const req = openTurnMock.mock.calls[0][0];
     expect(req.profile).toBeUndefined();
-    expect(req.denyApprovals).toBeUndefined();
+    expect(req.denyApprovals).toBe(true);
     expect(stateHomes.every((h) => h == null)).toBe(true);
     expect(req.model).toBe("claude-opus");
   });

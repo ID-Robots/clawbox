@@ -94,6 +94,8 @@ export interface ApprovalCard {
   readonly busy?: ApprovalDecision;
   /** Why the last attempt did not reach the gateway. Never a decision. */
   readonly error?: string;
+  /** Hermes asked, over its own turn (`hermesApprovalCard` in chat-approvals.tsx): answered through the Approvals app's route, and gone with the turn. */
+  readonly hermes?: true;
 }
 
 /** The params for the one call this rides on. */

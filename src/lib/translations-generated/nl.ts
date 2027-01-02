@@ -596,6 +596,7 @@ const table: Record<string, string> = {
   "chat.approval.handoffLocal": "Lokaal doen",
   "chat.approval.handoffNo": "Nee",
   "chat.approval.handoffSummary": "Een chat met het eigen model van deze box vroeg om een codeerrun in de cloud die bestaande bestanden kan versturen uit de map van de run, uit mappen of paden die in de taak staan, of uit de meegegeven invoerbestanden. Er start niets tot je antwoordt.",
+  "chat.approval.rejectOnly": "Het is te lang om helemaal te tonen, dus je kunt het alleen afwijzen.",
   "chat.approval.summary": "De assistent wil dit doen. Er gebeurt niets tot je antwoordt.",
   "chat.approval.title": "Wacht op je goedkeuring",
   "chat.approval.unreadable": "De gateway heeft geen beslissing vastgelegd.",

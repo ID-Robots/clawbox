@@ -337,6 +337,20 @@ async function readStreamedTurn(
     } else if (name === "clarifyExpire") {
       const requestId = typeof payload.requestId === "string" ? payload.requestId : "";
       if (requestId) onEvent?.({ kind: "clarifyExpire", requestId });
+    } else if (name === "approval") {
+      const requestId = typeof payload.requestId === "string" ? payload.requestId : "";
+      const command = typeof payload.command === "string" ? payload.command : "";
+      if (!requestId || !command) return;
+      onEvent?.({
+        kind: "approval",
+        requestId,
+        command,
+        reason: typeof payload.reason === "string" ? payload.reason : "",
+        approvable: payload.approvable === true,
+      });
+    } else if (name === "approvalClosed") {
+      const requestId = typeof payload.requestId === "string" ? payload.requestId : "";
+      if (requestId) onEvent?.({ kind: "approvalClosed", requestId, expired: payload.expired === true });
     } else if (name === "status") {
       const text = typeof payload.text === "string" ? payload.text : "";
       if (text) onEvent?.({ kind: "status", text });

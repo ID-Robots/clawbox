@@ -450,6 +450,7 @@ export const desktopTranslations: Record<Locale, Record<string, string>> = {
     "chat.approval.expired": "Nobody answered in time. The window closed and it did not go ahead.",
     "chat.approval.unreadable": "The gateway recorded no decision.",
     "chat.approval.failed": "The box could not record that answer.",
+    "chat.approval.rejectOnly": "It is too long to show in full, so it can only be rejected.",
     "chat.approval.handoff": "Send a coding task to the cloud?",
     "chat.approval.handoffSummary": "A chat on this box's own model asked for a cloud coding run that can send existing files from the run folder, from folders or paths named in the task, or from the supplied inputs. Nothing starts until you answer.",
     "chat.approval.handoffNo": "No",

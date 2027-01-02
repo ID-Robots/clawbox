@@ -28,7 +28,8 @@ import {
   retryWhileAgentStarting,
 } from '@/lib/chat-gateway-starting'
 import { ClarifyPrompt, expireClarifyCard, upsertClarifyCard, type ClarifyCardState } from '@/lib/chat-clarify'
-import { ApprovalPrompt } from '@/lib/chat-approvals'
+import { ApprovalPrompt, approvalsAfterHermesAnswer, approvalsAfterHermesClosed, approvalsAfterHermesTurn, hermesApprovalCard } from '@/lib/chat-approvals'
+import { postApprovalAnswer } from '@/components/CodingDecisionInbox'
 import { PROGRESS_CARD_CHANGED_EVENT, useGatewayProgressCard } from '@/lib/chat-progress-card'
 import { ChatConnectionLine } from '@/components/ChatConnectionLine'
 import { ChatProgressCard } from '@/components/ChatProgressCard'
@@ -1507,9 +1508,6 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
   // worse than no card at all. So it lives here, in transient state, and
   // `chat-history-cache.ts` gains no field for it.
   const [clarifies, setClarifies] = useState<ClarifyCardState[]>([])
-  const clearClarifies = useCallback(() => {
-    setClarifies(prev => (prev.length === 0 ? prev : []))
-  }, [])
   // Outgoing mail the agent has queued and the owner has not agreed to yet.
   //
   // ONE CARD, however many drafts — see chat-email-batch.tsx for why the
@@ -1526,6 +1524,12 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
   // our own: the harness owns the queue, its expiry and its first-answer-wins
   // resolution, and the next subscribe replays whatever is still open.
   const [approvals, setApprovals] = useState<ApprovalCard[]>([])
+  // What a Hermes turn was parked on goes with that turn: its question, and a
+  // command that still waited for a yes.
+  const clearClarifies = useCallback(() => {
+    setClarifies(prev => (prev.length === 0 ? prev : []))
+    setApprovals(approvalsAfterHermesTurn)
+  }, [])
   // The clock the cards judge their own window against.
   //
   // A pending approval's window closes on its own, and the card has to stop
@@ -6756,6 +6760,11 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
    */
   const decideApproval = useCallback(async (card: ApprovalCard, decision: ApprovalDecision) => {
     setApprovals(prev => markApprovalBusy(prev, card.id, decision))
+    if (card.hermes) {
+      const result = await postApprovalAnswer('hermes-exec', card.id, decision === 'deny' ? 'reject' : 'approve')
+      setApprovals(prev => approvalsAfterHermesAnswer(prev, card.id, result))
+      return
+    }
     try {
       const result = await wsRequest('approval.resolve', {
         id: card.id,
@@ -7037,6 +7046,13 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
         // answerable after it would take an answer nothing could deliver.
         else if (event.kind === 'clarifyExpire') {
           setClarifies(prev => expireClarifyCard(prev, event.requestId))
+        }
+        // A command Hermes wants a yes for, held and ended like a clarify.
+        else if (event.kind === 'approval' && runIdRef.current === idempotencyKey) {
+          setApprovals(prev => mergeApprovalCard(prev, hermesApprovalCard(event, failureWordsRef.current.t)))
+        }
+        else if (event.kind === 'approvalClosed') {
+          setApprovals(prev => approvalsAfterHermesClosed(prev, event.requestId, event.expired))
         }
       }
       // A gateway that is still starting (every restart, a network switch's
@@ -9432,10 +9448,9 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
         ))}
 
         {/* Operator approvals, one card each, beside the mail they resemble.
-            OpenClaw only, and not by a harness check here but by construction:
-            they arrive on the gateway socket, and a Hermes box has none — its
-            own approvals are answered by `hermes-dashboard-turn.ts` the moment
-            they are raised, so there is never one of these waiting there. */}
+            OpenClaw's arrive on the gateway socket, a Hermes command that waits
+            for a yes on the turn that asked (TASK-4302). Each Hermes command is
+            answered on its own. */}
         {!reloadingSkill && approvals.map(card => (
           <ApprovalPrompt
             key={card.id}
@@ -9443,7 +9458,7 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
             nowMs={approvalNow}
             onDecide={decideApproval}
             pendingCount={actionableApprovals.length}
-            onAllowAll={allowAllApprovals}
+            onAllowAll={card.hermes ? undefined : allowAllApprovals}
           />
         ))}
   </>

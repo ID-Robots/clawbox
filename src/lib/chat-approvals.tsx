@@ -14,9 +14,59 @@ import { useT } from "@/lib/i18n";
 import {
   APPROVAL_NO_DECISION_RECORDED,
   approvalIsActionable,
+  approvalsAfterResolve,
   type ApprovalCard,
   type ApprovalDecision,
 } from "@/lib/gateway-approvals";
+import type { TurnEvent } from "@/lib/harness/transport";
+
+// ── Hermes (TASK-4302) ──────────────────────────────────────────────────────
+//
+// The same card for a command a Hermes turn waits on. It lives in the turn:
+// Hermes says when it is over, so the card has no clock of its own, and once
+// answered it goes: the turn beside it shows the command run, or not.
+
+export function hermesApprovalCard(event: Extract<TurnEvent, { kind: "approval" }>, t: (key: string) => string): ApprovalCard {
+  return {
+    id: event.requestId,
+    kind: "exec",
+    headline: event.reason,
+    detail: event.command,
+    context: event.approvable ? [] : [t("chat.approval.rejectOnly")],
+    decisions: event.approvable ? ["allow-once", "deny"] : ["deny"],
+    severity: "warning",
+    createdAtMs: Date.now(),
+    expiresAtMs: Number.POSITIVE_INFINITY,
+    status: "pending",
+    hermes: true,
+  };
+}
+
+/** Hermes is done with it: gone when it was answered, kept and said when nobody did in time. */
+export function approvalsAfterHermesClosed(cards: readonly ApprovalCard[], id: string, expired = false): ApprovalCard[] {
+  return cards.flatMap((card) => {
+    if (card.id !== id || card.status !== "pending") return [card];
+    return expired ? [{ ...card, status: "expired" as const, busy: undefined, error: undefined }] : [];
+  });
+}
+
+/** The turn is over, and nothing of it can be answered any more. */
+export function approvalsAfterHermesTurn(cards: ApprovalCard[]): ApprovalCard[] {
+  const over = (card: ApprovalCard) => card.hermes === true && card.status === "pending";
+  return cards.some(over) ? cards.filter((card) => !over(card)) : cards;
+}
+
+/** What the answer came to: a card Hermes already closed keeps what it says, and a refusal puts the buttons back. */
+export function approvalsAfterHermesAnswer(
+  cards: ApprovalCard[],
+  id: string,
+  result: { ok: true } | { ok: false; error: string | null },
+): ApprovalCard[] {
+  if (result.ok) return approvalsAfterHermesClosed(cards, id);
+  if (!cards.some((card) => card.id === id && card.status === "pending")) return cards;
+  return approvalsAfterResolve(cards, id, new Error(result.error || APPROVAL_NO_DECISION_RECORDED));
+}
+
 /** The label for each decision the request offered, in the gateway's order. */
 const DECISION_LABEL: Record<ApprovalDecision, string> = {
   "allow-once": "chat.approval.allowOnce",
@@ -174,7 +224,7 @@ export function ApprovalPrompt({ card, nowMs, onDecide, pendingCount = 1, onAllo
                 className="chat-button"
                 data-kind={decision === "deny" ? "danger" : decision === "allow-once" ? "primary" : undefined}
               >
-                {card.busy === decision ? t("chat.approval.working") : t(DECISION_LABEL[decision])}
+                {card.busy === decision ? t("chat.approval.working") : t(card.hermes && decision === "deny" ? "codingAgent.approvals.reject" : DECISION_LABEL[decision])}
               </button>
             ))}
             {onAllowAll && pendingCount > 1 && card.decisions.includes("allow-once") ? (

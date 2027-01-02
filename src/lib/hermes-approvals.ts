@@ -1,7 +1,7 @@
 import crypto from "crypto";
 import fs from "fs";
 import path from "@/lib/runtime-path";
-import { MAX_APPROVAL_ACTION_CHARS, MAX_APPROVAL_DETAIL_CHARS, shownWhole, type ApprovalAnswer, type ApprovalChoice, type ApprovalRow } from "@/lib/coding-decision-state";
+import { MAX_APPROVAL_ACTION_CHARS, MAX_APPROVAL_DETAIL_CHARS, keptText, shownWhole, type ApprovalAnswer, type ApprovalChoice, type ApprovalRow } from "@/lib/coding-decision-state";
 import { getActiveHarness } from "@/lib/harness";
 
 /**
@@ -117,9 +117,8 @@ const PLATFORM_RE = /^[a-z0-9_.-]{1,40}$/;
 
 /**
  * What Hermes is told. `once` covers the one call it was asked about and
- * nothing after it — the same grant ClawBox's own chat gives
- * (`APPROVAL_CHOICE` in hermes-dashboard-turn.ts). Never `session` or `always`:
- * those widen what later calls may do, and the plugin refuses them too.
+ * nothing after it. Never `session` or `always`: those widen what later calls
+ * may do, and the plugin refuses them too.
  */
 const HERMES_CHOICE: Record<ApprovalChoice, "once" | "deny"> = { approve: "once", reject: "deny" };
 
@@ -141,6 +140,7 @@ interface Report {
 }
 
 interface PendingAnswer {
+  /** The process that holds the request; "" for one the chat shows and no report has named yet. */
   origin: string;
   choice: "once" | "deny";
   /**
@@ -153,17 +153,20 @@ interface PendingAnswer {
   taken: boolean;
   /**
    * Hermes' resolve said whether it found the request; null: the answer timed
-   * out; "conflict": an earlier answer to the request, not this one, resolved it.
+   * out; "conflict": an earlier answer to the request, not this one, resolved it;
+   * "incomplete": its row came, and may only be rejected.
    */
   done: Promise<Settled>;
   finish: (resolved: Settled) => void;
 }
 
-type Settled = boolean | null | "conflict";
+type Settled = boolean | null | "conflict" | "incomplete";
 
 interface MirrorState {
   reports: Map<string, Report>;
   answers: Map<string, PendingAnswer>;
+  /** The requests a chat turn is showing right now (`announceHermesExecApproval`), and whether each may be approved. */
+  announced: Map<string, boolean>;
 }
 
 const STATE_KEY = Symbol.for("clawbox.hermes-exec-approvals");
@@ -172,7 +175,7 @@ function state(): MirrorState {
   const holder = globalThis as unknown as Record<symbol, MirrorState | undefined>;
   let current = holder[STATE_KEY];
   if (!current) {
-    current = { reports: new Map(), answers: new Map() };
+    current = { reports: new Map(), answers: new Map(), announced: new Map() };
     holder[STATE_KEY] = current;
   }
   return current;
@@ -183,6 +186,7 @@ export function resetHermesApprovalMirrorForTests(): void {
   const s = state();
   s.reports.clear();
   s.answers.clear();
+  s.announced.clear();
 }
 
 function text(value: unknown, max = MAX_TEXT): string {
@@ -217,6 +221,38 @@ function parseRow(value: unknown): ReportedRow | null {
     createdAt,
     expiresAt: time(row.expiresAt),
   };
+}
+
+/**
+ * A chat turn shows this approval (TASK-4302). The plugin's first report of it
+ * comes about a second later, and until then an answer given on the card waits
+ * for that report: an id this mirror does not know would otherwise read as one
+ * already answered. Returns what the card shows: the words as the Approvals app
+ * draws them, and whether they are whole, so that it may be approved.
+ */
+export function announceHermesExecApproval(
+  asked: { requestId: string; command: string; reason: string; approvable?: false },
+): { requestId: string; command: string; reason: string; approvable: boolean } {
+  const { requestId, command, reason } = asked;
+  const row = parseRow({ id: requestId, command, description: reason, createdAt: Date.now() });
+  const approvable = row?.complete === true && asked.approvable !== false;
+  state().announced.set(requestId, approvable);
+  return {
+    requestId,
+    command: keptText(command, MAX_COMMAND),
+    reason: keptText(reason, MAX_APPROVAL_DETAIL_CHARS),
+    approvable,
+  };
+}
+
+/** The chat turn no longer shows it: an answer no report has claimed yet has nothing left to answer. */
+export function withdrawHermesExecApproval(id: string): void {
+  const s = state();
+  s.announced.delete(id);
+  const pending = s.answers.get(id);
+  if (pending?.origin !== "") return;
+  s.answers.delete(id);
+  pending.finish(false);
 }
 
 /**
@@ -267,6 +303,18 @@ export function reportHermesExecApprovals(
   if (parsed.length) s.reports.set(origin, { rows: parsed, at: now });
   else s.reports.delete(origin);
 
+  // An answer given on a chat card before any process had reported its row: this one holds it.
+  for (const row of parsed) {
+    const pending = s.answers.get(row.id);
+    if (pending?.origin !== "") continue;
+    if (pending.choice === "once" && !row.complete) {
+      s.answers.delete(row.id);
+      pending.finish("incomplete");
+    } else {
+      pending.origin = origin;
+    }
+  }
+
   // An answer whose approval left Hermes' queue before the plugin took it was
   // answered elsewhere (Telegram, the dashboard) or ran out of time: nothing to do.
   // Not from a full report, which may be cut (the plugin sends its oldest
@@ -311,7 +359,7 @@ function agentLabel(row: ReportedRow): string {
 }
 
 /** Said in the row of a command cut to fit (see `MAX_COMMAND`). */
-const INCOMPLETE_NOTE = "This command, or its reason, is too long to show here in full: approve it in the chat that asked, or reject it here.";
+const INCOMPLETE_NOTE = "This command, or its reason, is too long to show here in full, so it can only be rejected here.";
 
 /**
  * `action` is the command exactly as it will run, line breaks and all — the
@@ -345,8 +393,9 @@ export async function listHermesExecApprovals(): Promise<ApprovalRow[]> {
 /**
  * Answer one: approve is Hermes' `once`, reject its `deny`, carried out by the
  * plugin with Hermes' own resolve. `already: true` when it is no longer pending
- * in Hermes — answered elsewhere, out of time, or never known here. A command
- * too long to show here in full may only be rejected (409).
+ * in Hermes — answered elsewhere, out of time, or never known here. One a chat
+ * shows and the plugin has not reported yet is none of those: the answer waits
+ * for its row. A command too long to show here in full may only be rejected (409).
  */
 export async function answerHermesExecApproval(id: string, choice: ApprovalChoice): Promise<ApprovalAnswer> {
   const hermesChoice = Object.prototype.hasOwnProperty.call(HERMES_CHOICE, choice) ? HERMES_CHOICE[choice] : null;
@@ -355,18 +404,17 @@ export async function answerHermesExecApproval(id: string, choice: ApprovalChoic
   }
   if ((await getActiveHarness()) !== "hermes") return { ok: true, already: true };
   const row = liveRows(Date.now()).find((r) => r.id === id);
-  if (!row) return { ok: true, already: true };
-  if (hermesChoice === "once" && !row.complete) {
-    return { ok: false, status: 409, code: "hermes_command_incomplete", error: INCOMPLETE_NOTE };
-  }
-
   const s = state();
+  if (!row && !s.announced.has(id)) return { ok: true, already: true };
+  if (hermesChoice === "once" && (row?.complete === false || s.announced.get(id) === false)) return INCOMPLETE();
+
   const earlier = s.answers.get(id);
   if (earlier) {
     // Someone answered it a moment ago: theirs is the answer, this one changes
     // nothing — unless theirs never reached Hermes, which is no answer at all.
     const settled = await withTimeout(earlier.done, HERMES_ANSWER_TIMEOUT_MS);
     if (settled === "conflict") return CONFLICT();
+    if (settled === "incomplete") return INCOMPLETE();
     return settled === null ? timedOut(earlier) : { ok: true, already: true };
   }
 
@@ -375,7 +423,7 @@ export async function answerHermesExecApproval(id: string, choice: ApprovalChoic
     finish = resolve;
   });
   const attempt = crypto.randomBytes(8).toString("hex");
-  const pending: PendingAnswer = { origin: row.origin, choice: hermesChoice, attempt, taken: false, done, finish };
+  const pending: PendingAnswer = { origin: row?.origin ?? "", choice: hermesChoice, attempt, taken: false, done, finish };
   s.answers.set(id, pending);
 
   const resolved = await withTimeout(done, HERMES_ANSWER_TIMEOUT_MS);
@@ -386,9 +434,10 @@ export async function answerHermesExecApproval(id: string, choice: ApprovalChoic
     return timedOut(pending);
   }
   if (resolved === "conflict") return CONFLICT();
+  if (resolved === "incomplete") return INCOMPLETE();
   if (resolved) {
     // Gone from Hermes' queue: off the list now, not at the plugin's next report.
-    const report = s.reports.get(row.origin);
+    const report = s.reports.get(pending.origin);
     if (report) report.rows = report.rows.filter((r) => r.id !== id);
   }
   return { ok: true, already: !resolved };
@@ -401,6 +450,10 @@ export async function answerHermesExecApproval(id: string, choice: ApprovalChoic
  */
 function timedOut(pending: PendingAnswer): ApprovalAnswer {
   return pending.taken ? UNCONFIRMED() : NO_ANSWER();
+}
+
+function INCOMPLETE(): ApprovalAnswer {
+  return { ok: false, status: 409, code: "hermes_command_incomplete", error: INCOMPLETE_NOTE };
 }
 
 function UNCONFIRMED(): ApprovalAnswer {

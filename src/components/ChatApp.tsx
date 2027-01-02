@@ -96,7 +96,9 @@ import {
   type HistoryReadOrder,
   type ReconcileTimer,
 } from '@/lib/chat-transcript-reconcile'
-import { subscribeSessionMessages } from '@/lib/gateway-approvals'
+import { markApprovalBusy, mergeApprovalCard, subscribeSessionMessages, type ApprovalCard, type ApprovalDecision } from '@/lib/gateway-approvals'
+import { ApprovalPrompt, approvalsAfterHermesAnswer, approvalsAfterHermesClosed, approvalsAfterHermesTurn, hermesApprovalCard } from '@/lib/chat-approvals'
+import { postApprovalAnswer } from '@/components/CodingDecisionInbox'
 import { AskUserPrompt } from '@/lib/chat-ask-user'
 import { ChatNextReplies } from '@/components/ChatReplySuggestions'
 import { useReplySuggestions, type ReplySuggestion, type ReplySuggestionSource } from '@/lib/chat-reply-suggestions'
@@ -352,6 +354,9 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
   // until then a message nobody pressed Send on could go out as the answer to a question not drawn yet.
   const [questionsRead, setQuestionsRead] = useState(false)
   const [clarifies, setClarifies] = useState<ClarifyCardState[]>([])
+  // The commands a Hermes turn waits for a yes on (TASK-4302); OpenClaw's are not drawn here.
+  const [approvals, setApprovals] = useState<ApprovalCard[]>([])
+  const approvalOpen = approvals.some(card => card.status === 'pending')
   // One timeout at the earliest expiry still ahead, never a ticker — as ChatPopup.
   const [questionNow, setQuestionNow] = useState(() => Date.now())
   useEffect(() => {
@@ -368,9 +373,9 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
   // Where the answered cards stand. At the end of the transcript while anything
   // waits, and there still when it is answered (the outcome is announced where
   // the person is); above the reply once that reply has landed after them.
-  const asksOpen = clarifies.length > 0 || questions.some(card => card.status === 'pending')
+  const asksOpen = clarifies.length > 0 || approvalOpen || questions.some(card => card.status === 'pending')
   const [asksSettledAt, setAsksSettledAt] = useState<number | null>(null)
-  if (asksOpen ? asksSettledAt !== null : asksSettledAt === null && questions.length > 0) setAsksSettledAt(asksOpen ? null : messages.length)
+  if (asksOpen ? asksSettledAt !== null : asksSettledAt === null && questions.length + approvals.length > 0) setAsksSettledAt(asksOpen ? null : messages.length)
   const asksBeforeLast = asksSettledAt !== null && !sending && messages.length > asksSettledAt
     && messages[messages.length - 1]?.role === 'assistant'
   // The question the agent is parked on: a message sent now takes it back
@@ -645,6 +650,13 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
         return { ...card, answered, failed: true }
       }))
     }
+  }, [])
+
+  /** The owner's answer to one Hermes command, through the Approvals app's own route — as ChatPopup's `decideApproval`. */
+  const decideApproval = useCallback(async (card: ApprovalCard, decision: ApprovalDecision) => {
+    setApprovals(prev => markApprovalBusy(prev, card.id, decision))
+    const result = await postApprovalAnswer('hermes-exec', card.id, decision === 'deny' ? 'reject' : 'approve')
+    setApprovals(prev => approvalsAfterHermesAnswer(prev, card.id, result))
   }, [])
 
   // Reject everything still waiting on the socket. `connect` clears the map
@@ -1835,6 +1847,10 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
         } else if (event.kind === 'clarifyExpire') {
           // Not gated on the run: an expiry may arrive after everything else.
           setClarifies(prev => expireClarifyCard(prev, event.requestId))
+        } else if (event.kind === 'approval' && runIdRef.current === idempotencyKey) {
+          setApprovals(prev => mergeApprovalCard(prev, hermesApprovalCard(event, failureWordsRef.current.t)))
+        } else if (event.kind === 'approvalClosed') {
+          setApprovals(prev => approvalsAfterHermesClosed(prev, event.requestId, event.expired))
         }
       }
       // A trial ClawBox's claim may still be setting up ClawBox AI (TASK-3377):
@@ -1873,6 +1889,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
       })).finally(() => {
         // A clarify is a question the turn was parked on: it ends with it.
         setClarifies(prev => (prev.length === 0 ? prev : []))
+        setApprovals(approvalsAfterHermesTurn)
         setStartingUp(false)
         if (startingWaitRef.current === startingWait) startingWaitRef.current = null
       })
@@ -2517,7 +2534,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     sessionKey: sessionKeyRef,
     messages,
     busy: sending || !!streaming,
-    aside: status === 'error' || restoreState !== null || clarifies.length > 0 || questions.some(card => card.status === 'pending' && card.expiresAtMs > questionNow)
+    aside: status === 'error' || restoreState !== null || clarifies.length > 0 || approvalOpen || questions.some(card => card.status === 'pending' && card.expiresAtMs > questionNow)
       || draftWaiting || input.trim() !== '' || pendingAttachments.length > 0,
   })
   const sendReply = (reply: ReplySuggestion, keyboard: boolean) => {
@@ -2587,6 +2604,9 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
         ))}
         {questions.map(card => (
           <AskUserPrompt key={card.id} card={card} nowMs={questionNow} onAnswer={answerQuestion} />
+        ))}
+        {approvals.map(card => (
+          <ApprovalPrompt key={card.id} card={card} nowMs={questionNow} onDecide={decideApproval} />
         ))}
   </>
 

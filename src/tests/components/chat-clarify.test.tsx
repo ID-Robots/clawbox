@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import ChatApp from "@/components/ChatApp";
 import { installHermesBox, mountHermesChat, type HermesBox } from "@/tests/helpers/hermes-chat-box";
 import { resetHarnessCache } from "@/lib/client-harness";
+import en from "@/lib/translations-generated/en";
 
 /**
  * The agent asking a question, on screen and answerable.
@@ -22,6 +23,9 @@ let releaseChunk: ((chunk: string | null) => void) | null = null;
 let clarifyPosts: Record<string, unknown>[] = [];
 /** What that route answers next. Replaced by the test that wants an expiry. */
 let clarifyReply: () => { ok: boolean; status: number; payload: unknown };
+/** Bodies POSTed to the decisions route (an approval's answer), and what it answers next. */
+let decisionPosts: Record<string, unknown>[] = [];
+let decisionReply: () => Promise<{ ok: boolean; status: number; payload: unknown }>;
 
 function frame(event: string, data: unknown): string {
   return `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
@@ -70,7 +74,12 @@ function installStreamingBox(): HermesBox {
         const answer = clarifyReply();
         return { ok: answer.ok, status: answer.status, json: async () => answer.payload };
       }
-      if (url.includes("/setup-api/hermes/chat")) return pacedStream();
+      if (url.includes("/setup-api/hermes/chat") && init?.method !== "DELETE") return pacedStream();
+      if (url.includes("/setup-api/coding-agent/decisions") && init?.method === "POST") {
+        decisionPosts.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+        const answer = await decisionReply();
+        return { ok: answer.ok, status: answer.status, json: async () => answer.payload };
+      }
       return inner(input as RequestInfo, init);
     }),
   );
@@ -109,6 +118,8 @@ const SINGLE = {
 beforeEach(() => {
   releaseChunk = null;
   clarifyPosts = [];
+  decisionPosts = [];
+  decisionReply = async () => ({ ok: true, status: 200, payload: { answered: true, already: false } });
   clarifyReply = () => ({ ok: true, status: 200, payload: { status: "ok" } });
   resetHarnessCache();
   window.localStorage.clear();
@@ -420,4 +431,81 @@ describe("the desktop Chat app (TASK-2943)", () => {
       expect(box.fetchedUrls.length).toBeGreaterThan(sentBefore);
     });
   }
+});
+
+/** TASK-4302: the same card in both chats, answered through the owner-only decisions route. */
+describe.each(["popup", "app"] as const)("a Hermes command that waits for a yes (%s)", (surface) => {
+  const ASKED = { requestId: "r1", command: "rm -rf ./tmp", reason: "recursive delete", approvable: true };
+
+  async function ask(payload: unknown = ASKED): Promise<void> {
+    const box = installStreamingBox();
+    let textarea: HTMLElement;
+    if (surface === "popup") textarea = await mountHermesChat(box);
+    else {
+      render(<ChatApp />);
+      textarea = await screen.findByRole("textbox");
+      await waitFor(() => expect(textarea).not.toBeDisabled());
+    }
+    await send(textarea, "Clean up");
+    await push(frame("approval", payload));
+    await waitFor(() => expect(screen.getByTestId("chat-approval")).toBeTruthy());
+  }
+  const buttons = () => screen.queryAllByTestId("chat-approval-decision");
+  // This render has no language provider, so a label comes out as its key.
+  const labels = () => buttons().map((b) => en[b.textContent ?? ""]);
+
+  it("shows the command, the reason, Allow once and Reject, and Allow once sends approve for that request", async () => {
+    await ask();
+    const card = screen.getByTestId("chat-approval");
+    expect(card.textContent).toContain("rm -rf ./tmp");
+    expect(card.textContent).toContain("recursive delete");
+    expect(labels()).toEqual(["Allow once", "Reject"]);
+    fireEvent.click(buttons()[0]);
+    await waitFor(() => expect(screen.queryByTestId("chat-approval")).toBeNull());
+    expect(decisionPosts).toEqual([{ source: "hermes-exec", id: "r1", choice: "approve" }]);
+  });
+
+  it("offers no answer for several at once", async () => {
+    await ask();
+    await push(frame("approval", { ...ASKED, requestId: "r2", command: "rm -rf ./out" }));
+    await waitFor(() => expect(screen.getAllByTestId("chat-approval")).toHaveLength(2));
+    expect(screen.queryByTestId("chat-approval-allow-all")).toBeNull();
+  });
+
+  it("stays, and can be answered again, when the answer reached nobody", async () => {
+    decisionReply = async () => ({ ok: false, status: 504, payload: { error: "Hermes did not take the answer in time.", code: "hermes_no_answer" } });
+    await ask();
+    fireEvent.click(buttons()[1]);
+    await waitFor(() => expect(screen.getByTestId("chat-approval-error").textContent).toContain("Hermes did not take the answer in time."));
+    expect(screen.getByTestId("chat-approval").getAttribute("data-approval-status")).toBe("pending");
+    decisionReply = async () => ({ ok: true, status: 200, payload: { answered: true, already: false } });
+    fireEvent.click(buttons()[1]);
+    await waitFor(() => expect(screen.queryByTestId("chat-approval")).toBeNull());
+    expect(decisionPosts.map((p) => p.choice)).toEqual(["reject", "reject"]);
+  });
+
+  it("goes when it was answered elsewhere, and says so when nobody answered in time", async () => {
+    await ask();
+    await push(frame("approvalClosed", { requestId: "r1", expired: false }));
+    await waitFor(() => expect(screen.queryByTestId("chat-approval")).toBeNull());
+    await push(frame("approval", { ...ASKED, requestId: "r2" }));
+    await waitFor(() => expect(buttons()).toHaveLength(2));
+    await push(frame("approvalClosed", { requestId: "r2", expired: true }));
+    await waitFor(() => expect(screen.getByTestId("chat-approval").getAttribute("data-approval-status")).toBe("expired"));
+    expect(buttons()).toEqual([]);
+    expect(decisionPosts).toEqual([]);
+  });
+
+  it("offers only Reject for a command it cannot show whole, and says why", async () => {
+    await ask({ ...ASKED, approvable: false });
+    expect(labels()).toEqual(["Reject"]);
+    expect(screen.getByTestId("chat-approval").textContent).toContain("chat.approval.rejectOnly");
+  });
+
+  it("leaves nothing to answer once the turn is over", async () => {
+    await ask();
+    await push(frame("done", { text: "Left it.", harness: "hermes" }));
+    await push(null);
+    await waitFor(() => expect(screen.queryByTestId("chat-approval")).toBeNull());
+  });
 });

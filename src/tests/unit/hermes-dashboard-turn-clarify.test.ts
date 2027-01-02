@@ -118,8 +118,8 @@ async function settle(): Promise<void> {
  * clarify actually reaches a client: it is NOT an event, it is a member of the
  * `session.resume` / `session.info` RESULT.
  */
-async function connect(extraResult: Record<string, unknown> = {}, note?: string, onPrompt?: () => void) {
-  const opening = openDashboardTurn({ text: "Hey", note, onPrompt, model: "deepseek-v4-flash", provider: "clawai" });
+async function connect(extraResult: Record<string, unknown> = {}, note?: string, onPrompt?: () => void, signal?: AbortSignal) {
+  const opening = openDashboardTurn({ text: "Hey", note, onPrompt, signal, model: "deepseek-v4-flash", provider: "clawai" });
   const socket = await latest();
   socket.open();
   await Promise.resolve();
@@ -253,12 +253,9 @@ describe("carrying the agent's question out to a person", () => {
   });
 
   it("never answers the question itself", async () => {
-    // THE difference from `approval.request`, which this reader answers
-    // immediately. An approval asks whether a tool this route already permits
-    // may run, so "once" grants nothing new. A clarify asks the customer
-    // something only they know, and any default this file could pick would be
-    // a guess put in their mouth — a confidently wrong turn, which is worse
-    // than the wait it would be curing.
+    // A clarify asks the customer something only they know, and any default
+    // this file could pick would be a guess put in their mouth — a confidently
+    // wrong turn, which is worse than the wait it would be curing.
     const { turn, socket } = await connect();
     const running = turn!.run(() => {});
     await settle();
@@ -994,14 +991,13 @@ describe("a question Hermes asks as a server request", () => {
 
   it("refuses every other server request as 'no handler', as before it advertised", async () => {
     const { turn, socket } = await connect();
-    const running = turn!.run(() => {});
+    const running = turn!.run(() => {}, () => {});
     await settle();
-    socket.deliver({ jsonrpc: "2.0", id: "srq-aaaaaaaaaaaa", method: "approval", params: { command: "rm x" } });
-    await settle();
-    expect(socket.sent.find((f) => f.id === "srq-aaaaaaaaaaaa")).toMatchObject({
-      jsonrpc: "2.0",
-      error: { code: -32601 },
-    });
+    for (const method of ["sudo", "secret"]) {
+      socket.deliver({ jsonrpc: "2.0", id: `srq-${method}`, method, params: { request_id: "r1", command: "rm x" } });
+      await settle();
+      expect(socket.sent.find((f) => f.id === `srq-${method}`)).toMatchObject({ jsonrpc: "2.0", error: { code: -32601 } });
+    }
     socket.event("message.complete", { text: "ok", status: "complete" });
     await running;
   });
@@ -1066,5 +1062,130 @@ describe("a question Hermes asks as a server request", () => {
     expect(sent?.params).toEqual({ request_id: "srq-0123456789ab", answer: "Dropbox", question_id: "q0" });
     socket.deliver({ jsonrpc: "2.0", id: sent?.id, result: { status: "ok", remaining: [] } });
     await expect(answering).resolves.toBeUndefined();
+  });
+});
+
+/**
+ * TASK-4302. Hermes asks for a yes to a risky command as a server request
+ * (`approval`), or, before that, as an `approval.request` event. On the
+ * owner's own turn it is shown and waits; nothing in the transport says yes.
+ */
+describe("a command Hermes wants a yes for", () => {
+  const WIRE = "srq-0123456789ab";
+  const REQ = "0123456789abcdef0123456789abcdef";
+  const params = { session_id: "e0719549", request_id: REQ, command: "rm -rf /tmp/build", description: "delete in root path" };
+  const ASKED = { jsonrpc: "2.0", id: WIRE, method: "approval", params };
+  const SHOWN = { kind: "approval", requestId: REQ, command: "rm -rf /tmp/build", reason: "delete in root path" };
+
+  async function asked(signal?: AbortSignal) {
+    const { turn, socket } = await connect({}, undefined, undefined, signal);
+    const seen: DashboardActivity[] = [];
+    const running = turn!.run(() => {}, (activity) => seen.push(activity));
+    await settle();
+    const approvals = () => seen.filter((a) => a.kind === "approval" || a.kind === "approvalClosed");
+    return { socket, running, approvals };
+  }
+  /** Everything this socket said that could be an answer to an approval. */
+  const answers = (socket: FakeSocket) => socket.sent.filter((f) => f.id === WIRE || f.method === "approval.respond");
+
+  it("shows the server request and answers nothing", async () => {
+    const { socket, running, approvals } = await asked();
+    socket.deliver(ASKED);
+    await settle();
+    expect(approvals()).toEqual([SHOWN]);
+    expect(answers(socket)).toEqual([]);
+    // Answered in the Approvals app: Hermes withdraws the request.
+    socket.event("request.cancel", { id: WIRE, method: "approval", reason: "resolved" });
+    await settle();
+    expect(approvals()[1]).toEqual({ kind: "approvalClosed", requestId: REQ, expired: false });
+    socket.event("message.complete", { text: "ok", status: "complete" });
+    await running;
+    expect(approvals()).toHaveLength(2);
+    expect(answers(socket)).toEqual([]);
+  });
+
+  it("shows the older event the same way, until the turn goes on", async () => {
+    const { socket, running, approvals } = await asked();
+    socket.event("approval.request", params);
+    await settle();
+    expect(approvals()).toEqual([SHOWN]);
+    expect(answers(socket)).toEqual([]);
+    // Another tool of the same step says nothing about this one.
+    socket.event("tool.complete", { name: "web_search", tool_id: "t1" });
+    await settle();
+    expect(approvals()).toHaveLength(1);
+    socket.event("message.delta", { text: "ok" });
+    await settle();
+    expect(approvals()[1]).toEqual({ kind: "approvalClosed", requestId: REQ, expired: false });
+    socket.event("message.complete", { text: "ok", status: "complete" });
+    await running;
+    expect(answers(socket)).toEqual([]);
+  });
+
+  it("keeps one that still waits while another step of the turn finishes", async () => {
+    const { socket, running, approvals } = await asked();
+    socket.deliver(ASKED);
+    socket.event("tool.complete", { name: "web_search", tool_id: "t2" });
+    await settle();
+    expect(approvals()).toEqual([SHOWN]);
+    socket.event("message.complete", { text: "ok", status: "complete" });
+    await running;
+  });
+
+  it("waits on the long window, and says it expired when Hermes gives up", async () => {
+    vi.useFakeTimers();
+    try {
+      const { socket, running, approvals } = await asked();
+      socket.deliver(ASKED);
+      await settle();
+      // Far past the three-minute idle window of a turn nobody is asked in.
+      await vi.advanceTimersByTimeAsync(600_000);
+      expect(approvals()).toHaveLength(1);
+      socket.event("request.cancel", { id: WIRE, method: "approval", reason: "timeout" });
+      await settle();
+      expect(approvals()[1]).toEqual({ kind: "approvalClosed", requestId: REQ, expired: true });
+      expect(answers(socket)).toEqual([]);
+      socket.event("message.complete", { text: "Nobody answered.", status: "complete" });
+      await running;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("Stop denies what still waits, and closes its card", async () => {
+    const stop = new AbortController();
+    const { socket, running, approvals } = await asked(stop.signal);
+    socket.deliver(ASKED);
+    socket.event("approval.request", { ...params, request_id: "older1" });
+    await settle();
+    stop.abort();
+    await expect(running).rejects.toMatchObject({ name: "AbortError" });
+    expect(answers(socket)).toEqual([
+      { jsonrpc: "2.0", id: WIRE, result: { choice: "deny" } },
+      expect.objectContaining({ method: "approval.respond", params: { session_id: "e0719549", request_id: "older1", choice: "deny" } }),
+    ]);
+    expect(approvals().filter((a) => a.kind === "approvalClosed")).toHaveLength(2);
+  });
+
+  it("refuses at once one no card could carry, or whose yes would cover more than the one command", async () => {
+    const { socket, running, approvals } = await asked();
+    for (const bad of [{ command: "rm x" }, { request_id: REQ, command: "  " }, { ...params, kind: "access", path: "/srv" }, { ...params, kind: "network", host: "example.com" }]) {
+      socket.sent.length = 0;
+      socket.deliver({ ...ASKED, params: bad });
+      await settle();
+      expect(answers(socket)).toEqual([{ jsonrpc: "2.0", id: WIRE, error: expect.objectContaining({ code: -32601 }) }]);
+    }
+    expect(approvals()).toEqual([]);
+    socket.event("message.complete", { text: "ok", status: "complete" });
+    await running;
+  });
+
+  it("says so when Hermes itself offers no yes", async () => {
+    const { socket, running, approvals } = await asked();
+    socket.deliver({ ...ASKED, params: { ...params, choices: ["deny"] } });
+    await settle();
+    expect(approvals()).toEqual([{ ...SHOWN, approvable: false }]);
+    socket.event("message.complete", { text: "ok", status: "complete" });
+    await running;
   });
 });
