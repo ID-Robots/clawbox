@@ -59,6 +59,10 @@ describe("a member of staff's conversations live on their own agent", () => {
   it("passes their keys on their own agent and refuses their old key on the owner's agent", () => {
     expect(relay.filterClientFrame(member(), { type: "req", id: "h", method: "chat.history", params: { sessionKey: TAB } }).toGateway).toBeDefined();
     expect(refused(relay.filterClientFrame(member(), { type: "req", id: "h", method: "chat.history", params: { sessionKey: OLD_MAIN } }))).toMatch(/someone else/);
+    // An older page of theirs passes with its cursor; one of another's is refused like the newest.
+    const older = { limit: 200, cursor: "history-page:abc" };
+    expect(relay.filterClientFrame(member(), { type: "req", id: "h", method: "chat.history", params: { sessionKey: TAB, ...older } }).toGateway).toMatchObject({ params: { sessionKey: TAB, ...older } });
+    expect(refused(relay.filterClientFrame(member(), { type: "req", id: "h", method: "chat.history", params: { sessionKey: OLD_MAIN, ...older } }))).toMatch(/someone else/);
     expect(refused(relay.filterClientFrame(member(), send("hi", { sessionKey: OLD_MAIN })))).toMatch(/someone else/);
     expect(refused(relay.filterClientFrame(member(), send("hi", { sessionKey: "agent:clawbox-staff-bob:clawbox-user-alice" })))).toMatch(/someone else/);
   });

@@ -267,6 +267,7 @@
 .chat-aside { margin: 4px 0 10px; padding-left: 14px; border-left: 1px solid var(--chat-line-2); color: var(--chat-ink-2); font-size: 13px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; }
 
 .chat-status { display: flex; align-items: center; gap: 8px; min-height: 24px; font-size: 13px; line-height: 1.4; color: var(--chat-ink-2); }
+.chat-older { display: flex; justify-content: center; }
 .chat-status[data-tone="wait"] { color: var(--chat-wait-ink); }
 .chat-status .material-symbols-rounded { font-size: 16px; flex-shrink: 0; }
 .chat-status [aria-hidden="true"] { font-variant-numeric: tabular-nums; }

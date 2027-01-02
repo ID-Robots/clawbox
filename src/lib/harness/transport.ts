@@ -445,6 +445,11 @@ export interface HistoryOptions {
   /** Newest-last, capped here. Defaults to 50 — today's gateway limit. */
   readonly limit?: number;
   /**
+   * Read the page before everything loaded so far, and answer with the lot.
+   * Only where the last page said `hasOlder`; a plain read anywhere else.
+   */
+  readonly older?: boolean;
+  /**
    * When a picture is being waited on, the moment the wait began. Anything at
    * or before it is a PREVIOUS generation's outcome, not this one's, which is
    * why the window is passed in rather than inferred: every history read
@@ -483,6 +488,11 @@ export interface HistoryPage {
    * reply that ended meanwhile. Absent when the harness does not say.
    */
   readonly activeRun?: boolean;
+  /**
+   * Whether the conversation goes on before `messages` (`HistoryOptions.older`
+   * reads it), or starts with them. Absent on a harness that cannot page.
+   */
+  readonly hasOlder?: boolean;
 }
 
 export type HarnessStatus = "idle" | "connecting" | "connected" | "error";

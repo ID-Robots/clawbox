@@ -28,6 +28,7 @@ import {
   uuid,
 } from '@/lib/chat-history-cache'
 import { useStickToBottom } from '@/lib/use-stick-to-bottom'
+import { useOlderMessages } from '@/lib/use-older-messages'
 import { samePlainData } from '@/lib/same-plain-data'
 
 import { PROGRESS_CARD_CHANGED_EVENT, useGatewayProgressCard } from '@/lib/chat-progress-card'
@@ -37,7 +38,7 @@ import { ChatProgressCard } from '@/components/ChatProgressCard'
 import { ChatMessageRow, NO_AUDIO_NOTES, StreamingReplyBubble } from '@/components/ChatMessageRow'
 import { ChatAttachedPicture, ChatImagePreview } from '@/components/ChatImagePreview'
 import { useKeptMessage } from '@/lib/use-kept-message'
-import { ChatConnectingState, ChatEmptyState, ChatReadingState, ChatRestoreRunsChip, ChatSpinner, ChatStatusLine } from '@/components/ChatStates'
+import { ChatConnectingState, ChatEmptyState, ChatOlderMessages, ChatReadingState, ChatRestoreRunsChip, ChatSpinner, ChatStatusLine } from '@/components/ChatStates'
 import { OwnTurnClock } from '@/components/ChatStatusClocks'
 import { stopSpokenReply } from '@/lib/spoken-reply-playback'
 import { extractImageFilesFromClipboard } from '@/lib/clipboard'
@@ -509,6 +510,9 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
   // they were.
   const transcriptRef = useRef<HTMLDivElement>(null)
   const scrollToBottom = useStickToBottom(transcriptRef, true)
+  const loadOlderRef = useRef<() => Promise<unknown>>(async () => {})
+  const older = useOlderMessages(transcriptRef, loadOlderRef)
+  const { noteRead: noteOlder, holdPlace } = older
 
   // A calm notice's one-click move to another provider the box has set up:
   // this page has no header picker, so the picker's request is sent here, and
@@ -847,7 +851,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
   // Until the conversation has been read, an empty list is not an empty
   // conversation — see ChatPopup's.
   const [transcriptRead, setTranscriptRead] = useState(false)
-  const loadHistory = useCallback(async (opts?: { restore?: boolean; change?: { moved: boolean } }) => {
+  const loadHistory = useCallback(async (opts?: { restore?: boolean; older?: boolean; change?: { moved: boolean } }) => {
     const transport = adapterRef.current
     // A harness with no replay has nothing to read, and asking would be a call
     // the adapter's own contract answers `unsupported`.
@@ -879,9 +883,9 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
       // It used to be this single read with its failure sent to the console: a
       // conversation the gateway was still rebuilding came back empty, looking
       // exactly like a new one, with nothing to press.
-      const read = () => transport.loadHistory({ failureWords: failureWordsRef.current })
+      const read = () => transport.loadHistory({ older: opts?.older, failureWords: failureWordsRef.current })
       const cutOff = cutOffRunRef.current
-      const { messages: chatMsgs, liveTurn, activeRun } = restoreCtl
+      const { messages: chatMsgs, liveTurn, activeRun, hasOlder } = restoreCtl
         ? await restoreWithRetry(read, {
           signal: restoreCtl.signal,
           attemptTimeoutMs: HISTORY_ATTEMPT_TIMEOUT_MS,
@@ -898,7 +902,10 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
       // schedules, the ack-only refetch — and they can overlap. An answer that
       // lost the race to a later read's must not paint the older transcript
       // over it: that took the stored reply and its card back off the screen.
-      if (!claimHistoryRead(historyReadOrderRef.current, seq)) return
+      // An older page is never late: the adapter answers it with everything
+      // loaded by then, a later read's rows included.
+      if (!opts?.older && !claimHistoryRead(historyReadOrderRef.current, seq)) return
+      noteOlder(hasOlder, opts?.older === true)
       // Server is canonical for everything it knows about, but a user turn
       // typed between connect-ack and history-arrival ("optimistic local")
       // hasn't reached the server yet. The mascot chat's merge, shared: such a
@@ -910,6 +917,11 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
       // a reply for that turn), and this page's own notes (a failed turn, a
       // fallback model).
       const keep = { keepLocalNotes: true, keepUnconfirmedReplies: true }
+      if (opts?.older) {
+        const added = holdPlace(messagesRef.current, mergeRestoredTranscript(messagesRef.current, chatMsgs, keep))
+        // What counts from the top of the list moves down with it.
+        setAsksSettledAt(at => at === null ? null : at + added)
+      }
       // Whether this read moves what is on screen, for the refresh beat's
       // back-off: asked here, because the updater runs at the next render.
       if (opts?.change) {
@@ -941,8 +953,9 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     }
     // No dependencies on purpose: the socket's hello handler closes over this
     // callback for the life of the connection, so it has to keep one identity
-    // and read the adapter through the ref above.
-  }, [])
+    // and read the adapter through the ref above. (The two named here never change.)
+  }, [noteOlder, holdPlace])
+  useEffect(() => { loadOlderRef.current = () => loadHistory({ older: true }) }, [loadHistory])
 
   // The session is over: end the socket and the timer that would open a new
   // one. Same reasons and same three triggers as ChatPopup's.
@@ -2557,9 +2570,9 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
 
   // One row of the transcript, keyed by position.
   const renderRow = (msg: ChatMessage, i: number) => {
-          const longKey = `${i}:${msg.timestamp}`
+          const longKey = `${i - older.above}:${msg.timestamp}`
           return (
-            <Fragment key={i}>
+            <Fragment key={i - older.above}>
             <ChatMessageRow
               msg={msg}
               longKey={longKey}
@@ -2690,7 +2703,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
       {localAiLean && <LocalAiLeanNote />}
 
       {/* Messages area */}
-      <div ref={transcriptRef} data-testid="chatapp-transcript" data-chat-text-scale={textScale !== 1 ? textScale : undefined} className="chat-transcript" style={textScale !== 1 ? { '--chat-text-scale': String(textScale) } as React.CSSProperties : undefined}>
+      <div ref={transcriptRef} data-testid="chatapp-transcript" data-chat-text-scale={textScale !== 1 ? textScale : undefined} className="chat-transcript" onScroll={older.onScroll} style={textScale !== 1 ? { '--chat-text-scale': String(textScale) } as React.CSSProperties : undefined}>
         {status === 'connecting' && !away && messages.length === 0 && (
           // The label names the GATEWAY only on a box that runs one — elsewhere
           // the wait is the harness resolving.
@@ -2736,6 +2749,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
           </ChatEmptyState>
         )}
 
+        {messages.length > 0 && <ChatOlderMessages older={older} />}
         {/* One memoised row per message, the mascot chat's own (ChatMessageRow):
             a render of this page no longer parses the conversation. On
             `/app/<id>` no desktop listens for a Terminal, so Copy alone there. */}

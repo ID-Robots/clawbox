@@ -36,6 +36,21 @@ export function ChatStatusLine({ children, clock, testId, icon, tone }: {
   )
 }
 
+/** The top of a conversation that goes on before what is shown: loads more, and says when that was all of it. */
+export function ChatOlderMessages({ older }: { older: { place: 'more' | 'start' | null; loading: boolean; load: () => Promise<void> } }) {
+  const tr = useTr()
+  if (older.place === null) return null
+  if (older.place === 'start') return <div className="chat-whisper" data-testid="chat-older-start" role="status"><span>{tr('chat.olderStart', 'This is the start of the conversation')}</span></div>
+  return (
+    <div className="chat-older">
+      <button type="button" className="chat-button" data-testid="chat-older" aria-busy={older.loading} onClick={() => { void older.load() }}>
+        {older.loading && <ChatSpinner />}
+        {older.loading ? tr('chat.olderLoading', 'Loading older messages…') : tr('chat.olderLoad', 'Load older messages')}
+      </button>
+    </div>
+  )
+}
+
 export function ChatConnectingState({ children }: { children: React.ReactNode }) {
   return (
     <div className="chat-state" role="status" aria-live="polite">
